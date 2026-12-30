@@ -16,6 +16,8 @@ pub enum Experiment {
     MessageWhileWorking,
     /// Commands for MCP servers in the shell and the interactive mode.
     McpCommands,
+    /// Rows and a live view for the threads of subagents.
+    AgentView,
 }
 
 impl Experiment {
@@ -26,6 +28,7 @@ impl Experiment {
             Experiment::AskUser => "Questions during the work",
             Experiment::MessageWhileWorking => "Messages while the agent works",
             Experiment::McpCommands => "MCP commands",
+            Experiment::AgentView => "Agent view",
         }
     }
 
@@ -36,6 +39,7 @@ impl Experiment {
             Experiment::AskUser => "The agent asks you a question and continues with your answer",
             Experiment::MessageWhileWorking => "You write to the agent without stopping it",
             Experiment::McpCommands => "Commands such as mcp and mcp-login for your MCP servers",
+            Experiment::AgentView => "You see each subagent in a row and can watch it work",
         }
     }
 
@@ -46,6 +50,7 @@ impl Experiment {
             Experiment::AskUser => "ask_user",
             Experiment::MessageWhileWorking => "message_while_working",
             Experiment::McpCommands => "mcp_commands",
+            Experiment::AgentView => "agent_view",
         }
     }
 }
