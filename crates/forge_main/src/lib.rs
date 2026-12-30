@@ -1,3 +1,5 @@
+mod agent_threads;
+mod agent_view;
 pub mod banner;
 mod cli;
 mod clipboard;
@@ -10,6 +12,7 @@ mod experiments;
 mod highlighter;
 mod info;
 mod input;
+mod key;
 #[cfg(unix)]
 mod key_listener;
 #[cfg(not(unix))]
