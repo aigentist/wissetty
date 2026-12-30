@@ -44,6 +44,7 @@ use crate::error::UIError;
 use crate::experiments::experiment_rows;
 use crate::info::{Info, format_path_for_display};
 use crate::input::Console;
+use crate::key::Key;
 use crate::key_listener::KeyListener;
 use crate::live_input::ask_for_message;
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
@@ -4712,7 +4713,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut listener = None;
         if self.config.message_while_working {
             let messages = MessageQueue::new();
-            listener = KeyListener::new(messages.clone(), !self.cli.is_one_shot());
+            listener = KeyListener::new(Some(messages.clone()), !self.cli.is_one_shot(), || {});
             if listener.is_some() {
                 chat = chat.messages(messages.clone());
                 self.messages = Some(messages);
@@ -4823,6 +4824,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         None => break,
                     },
                     key = listener.next_key() => {
+                        let Key::Message(key) = key else {
+                            continue;
+                        };
                         is_ended = self
                             .write_message(key, listener, &mut writer, &mut stream, &mut buffer)
                             .await?;
