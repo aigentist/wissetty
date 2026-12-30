@@ -26,7 +26,7 @@ First pull request, branch `feat/236-agent-core`. Nothing sets a thread id yet e
 
 - [x] 1. Agree on the design. Reviewed in five rounds, no blocking finding left.
 - [x] 2. Shared types, so that the other tasks can run in parallel: `ThreadId` and the event `Subagent` in `crates/forge_domain/src/chat_response.rs`, the thread in `ChatRequest` and `ToolCallContext`, the method `execute_command_detached` in `crates/forge_app/src/infra.rs`, the sender of `ShellService::execute`, all implementations and test doubles, and the type `Key`.
-- [ ] 3. Commands without a terminal in `crates/forge_infra/src/executor.rs`: own session, no input, output sent in pieces, the group ends when the call is dropped, a background process survives the normal end. A process-wide list of the groups with `stop_detached_commands`, and a signal task with a clean-up callback. Tests run real commands and real signals.
+- [x] 3. Commands without a terminal in `crates/forge_infra/src/executor.rs`: own session, no input, output sent in pieces, the group ends when the call is dropped, a background process survives the normal end. A process-wide list of the groups with `stop_detached_commands`, and a signal task with a clean-up callback. Tests run real commands and real signals.
 - [ ] 4. Events in `crates/forge_app`: `AgentExecutor` creates a thread for each run if the caller has one and wraps all events, `ToolExecutor` forwards command output before the end of the call. Tests compare the events with and without a thread, also for nested subagents and forks.
 
 Second pull request, branch `feat/236-agent-view`, based on the first.

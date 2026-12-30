@@ -11,9 +11,12 @@ use forge_domain::{CommandOutput, ConsoleWriter as OutputPrinterTrait, Environme
 use forge_select::TerminalUser;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use tokio::sync::mpsc::Sender;
 use tokio::sync::{Mutex, watch};
+use tokio::time::Instant;
 
 use crate::console::StdConsoleWriter;
+use crate::process_tree::{DetachedChild, ProcessTreeGuard};
 
 /// How long the output is still read after a command has ended. A background
 /// process that the command started can keep the output open for much longer.
@@ -200,43 +203,6 @@ impl ForgeCommandExecutorService {
     }
 }
 
-/// Ends a command together with all processes it started when it is dropped,
-/// unless the command has already ended.
-struct ProcessTreeGuard {
-    pid: Option<u32>,
-}
-
-impl ProcessTreeGuard {
-    /// Marks the command as ended, so that nothing is killed any more.
-    fn disarm(&mut self) {
-        self.pid = None;
-    }
-}
-
-impl Drop for ProcessTreeGuard {
-    fn drop(&mut self) {
-        let Some(pid) = self.pid else { return };
-
-        // The command leads a process group of its own
-        #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(pid) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
-        }
-
-        // Finds the children through the shell, which therefore must still run
-        #[cfg(windows)]
-        let _ = std::process::Command::new("taskkill")
-            .args(["/T", "/F", "/PID", &pid.to_string()])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-}
-
 /// Writer that delegates to OutputPrinter for synchronized writes.
 struct OutputPrinterWriter {
     printer: Arc<StdConsoleWriter>,
@@ -342,20 +308,54 @@ fn discard_rest<A: AsyncRead + Unpin + Send + 'static>(pipe: Option<A>) {
     }
 }
 
-/// Reads the output from A and writes it to W. Stops at the end of the output,
-/// or [`OUTPUT_GRACE_PERIOD`] after `ended` became true. Returns the output
-/// shortened to [`MAX_CAPTURED_BYTES`].
-async fn stream<A: AsyncReadExt + Unpin, W: Write>(
+/// Gets the decoded output of a command while the command runs.
+trait OutputTarget {
+    /// Takes the next piece of valid UTF-8 text.
+    fn write_text(&mut self, text: &[u8]) -> impl Future<Output = io::Result<()>> + Send;
+}
+
+impl<W: Write + Send> OutputTarget for W {
+    async fn write_text(&mut self, text: &[u8]) -> io::Result<()> {
+        self.write_all(text)?;
+        // note: flush is necessary else we get the cursor could not be
+        // found error.
+        self.flush()
+    }
+}
+
+/// Sends the output of a command to a channel. Waits while the channel is full,
+/// and drops the output when nobody receives it any more.
+struct OutputPieces(Sender<String>);
+
+impl OutputTarget for OutputPieces {
+    async fn write_text(&mut self, text: &[u8]) -> io::Result<()> {
+        let _ = self.0.send(text.to_str_lossy().into_owned()).await;
+        Ok(())
+    }
+}
+
+/// Waits until [`OUTPUT_GRACE_PERIOD`] after `ended` became true. Keeps the end
+/// of the period in `deadline`, so a new call continues a cancelled one.
+async fn grace_period_over(ended: &mut watch::Receiver<bool>, deadline: &mut Option<Instant>) {
+    let deadline = match *deadline {
+        Some(deadline) => deadline,
+        None => {
+            let _ = ended.wait_for(|ended| *ended).await;
+            *deadline.insert(Instant::now() + OUTPUT_GRACE_PERIOD)
+        }
+    };
+    tokio::time::sleep_until(deadline).await;
+}
+
+/// Reads the output from A and writes it to the target. Stops at the end of the
+/// output, or [`OUTPUT_GRACE_PERIOD`] after `ended` became true. Returns the
+/// output shortened to [`MAX_CAPTURED_BYTES`].
+async fn stream<A: AsyncReadExt + Unpin, T: OutputTarget>(
     io: &mut Option<A>,
-    mut writer: W,
+    mut target: T,
     mut ended: watch::Receiver<bool>,
 ) -> io::Result<Vec<u8>> {
-    let grace_period_over = async move {
-        let _ = ended.wait_for(|ended| *ended).await;
-        tokio::time::sleep(OUTPUT_GRACE_PERIOD).await;
-    };
-    tokio::pin!(grace_period_over);
-
+    let mut deadline = None;
     let mut output = CapturedOutput::new(MAX_CAPTURED_BYTES);
     if let Some(io) = io.as_mut() {
         let mut buff = [0; 1024];
@@ -366,7 +366,7 @@ async fn stream<A: AsyncReadExt + Unpin, W: Write>(
         loop {
             let n = tokio::select! {
                 n = io.read(&mut buff) => n?,
-                _ = &mut grace_period_over => break,
+                _ = grace_period_over(&mut ended, &mut deadline) => break,
             };
             if n == 0 {
                 break;
@@ -376,15 +376,21 @@ async fn stream<A: AsyncReadExt + Unpin, W: Write>(
 
             let mut working = std::mem::take(&mut pending);
             working.extend_from_slice(chunk);
-            pending = write_lossy_utf8(&mut writer, &working)?;
-            // note: flush is necessary else we get the cursor could not be
-            // found error.
-            writer.flush()?;
+            let mut text = Vec::new();
+            pending = write_lossy_utf8(&mut text, &working)?;
+            if !text.is_empty() {
+                let start = Instant::now();
+                target.write_text(&text).await?;
+                // A slow target must not use up the time for reading, otherwise
+                // output that the command has already written would be lost
+                if let Some(deadline) = deadline.as_mut() {
+                    *deadline += start.elapsed();
+                }
+            }
         }
         // Flush dangling bytes from a stream that ended mid-codepoint.
         if !pending.is_empty() {
-            writer.write_all(pending.to_str_lossy().as_bytes())?;
-            writer.flush()?;
+            target.write_text(pending.to_str_lossy().as_bytes()).await?;
         }
     }
     Ok(output.into_bytes())
@@ -458,7 +464,7 @@ impl CommandInfra for ForgeCommandExecutorService {
 
         let mut child = prepared_command.spawn()?;
         // Declared after the child to be dropped before it
-        let mut guard = ProcessTreeGuard { pid: child.id() };
+        let mut guard = ProcessTreeGuard::new(child.id());
 
         let mut stdin_pipe = child.stdin.take();
         let mut stdout_pipe = child.stdout.take();
@@ -508,12 +514,41 @@ impl CommandInfra for ForgeCommandExecutorService {
 
     async fn execute_command_detached(
         &self,
-        _command: String,
-        _working_dir: PathBuf,
-        _env_vars: Option<Vec<String>>,
-        _output: tokio::sync::mpsc::Sender<String>,
+        command: String,
+        working_dir: PathBuf,
+        env_vars: Option<Vec<String>>,
+        output: Sender<String>,
     ) -> anyhow::Result<CommandOutput> {
-        anyhow::bail!("Commands without a terminal are not implemented yet")
+        let mut prepared_command = self.prepare_command(&command, &working_dir, env_vars);
+        let mut child = DetachedChild::spawn(&mut prepared_command)?;
+
+        let mut stdout_pipe = child.child_mut().stdout.take();
+        let mut stderr_pipe = child.child_mut().stderr.take();
+
+        let (ended, _) = watch::channel(false);
+        let wait = async {
+            let status = child.wait().await;
+            ended.send_replace(true);
+            status
+        };
+
+        let stdout_pieces = OutputPieces(output.clone());
+        let stderr_pieces = OutputPieces(output);
+        let (status, stdout_buffer, stderr_buffer) = tokio::try_join!(
+            wait,
+            stream(&mut stdout_pipe, stdout_pieces, ended.subscribe()),
+            stream(&mut stderr_pipe, stderr_pieces, ended.subscribe())
+        )?;
+
+        discard_rest(stdout_pipe);
+        discard_rest(stderr_pipe);
+
+        Ok(CommandOutput {
+            stdout: stdout_buffer.to_str_lossy().into_owned(),
+            stderr: stderr_buffer.to_str_lossy().into_owned(),
+            exit_code: status.code(),
+            command,
+        })
     }
 }
 
@@ -523,6 +558,10 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    #[cfg(unix)]
+    use crate::test_process::{
+        child_pid, command_with_child, ends, is_in_terminal, is_running, run_in_terminal,
+    };
 
     fn test_env() -> Environment {
         use fake::{Fake, Faker};
@@ -944,42 +983,6 @@ mod tests {
             .await
     }
 
-    /// Command that writes the id of a child process to a file and waits for it
-    #[cfg(unix)]
-    fn command_with_child(pid_file: &Path) -> String {
-        format!("sleep 60 & echo $! > '{}'; wait", pid_file.display())
-    }
-
-    /// Waits until the child process has written its id
-    #[cfg(unix)]
-    async fn child_pid(pid_file: &Path) -> nix::unistd::Pid {
-        loop {
-            let pid = std::fs::read_to_string(pid_file).unwrap_or_default();
-            if let Ok(pid) = pid.trim().parse() {
-                return nix::unistd::Pid::from_raw(pid);
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    }
-
-    /// Whether a process ends within a few seconds
-    #[cfg(unix)]
-    async fn ends(pid: nix::unistd::Pid) -> bool {
-        for _ in 0..500 {
-            // A killed process can stay as a zombie until it is reaped
-            let state = std::process::Command::new("ps")
-                .args(["-o", "stat=", "-p", &pid.to_string()])
-                .output()
-                .unwrap();
-            let state = state.stdout.to_str_lossy().trim().to_string();
-            if state.is_empty() || state.starts_with('Z') {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        false
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn test_command_with_input_gets_input_and_exit_code() {
@@ -1050,5 +1053,202 @@ mod tests {
         task.abort();
 
         assert!(ends(pid).await);
+    }
+
+    /// Runs a command without a terminal and returns its output and all pieces.
+    /// Ends only when the sender was dropped.
+    #[cfg(unix)]
+    async fn run_detached(command: impl ToString) -> (CommandOutput, Vec<String>) {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let run =
+            fixture.execute_command_detached(command.to_string(), PathBuf::from("."), None, sender);
+        let receive = async {
+            let mut pieces = Vec::new();
+            while let Some(piece) = receiver.recv().await {
+                pieces.push(piece);
+            }
+            pieces
+        };
+        let (output, pieces) = tokio::join!(run, receive);
+        (output.unwrap(), pieces)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_has_no_terminal() {
+        if is_in_terminal() {
+            assert!(std::fs::File::open("/dev/tty").is_ok());
+            let fixture = "(: < /dev/tty) 2> /dev/null && echo terminal || echo none";
+            let actual = run_detached(fixture).await.0.stdout;
+            let expected = "none\n";
+            assert_eq!(actual, expected);
+            return;
+        }
+
+        let actual =
+            run_in_terminal("executor::tests::test_detached_command_has_no_terminal").unwrap();
+
+        let expected = "0";
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_has_no_input() {
+        let fixture = "wc -c | tr -d ' '";
+
+        let actual = run_detached(fixture).await.0.stdout;
+
+        let expected = "0\n";
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_returns_the_same_as_a_normal_one() {
+        let fixture = r"printf 'out\377\303'; echo problem >&2; exit 3";
+
+        let (actual, pieces) = run_detached(fixture).await;
+
+        let expected = CommandOutput {
+            command: fixture.to_string(),
+            stdout: "out\u{FFFD}\u{FFFD}".to_string(),
+            stderr: "problem\n".to_string(),
+            exit_code: Some(3),
+        };
+        assert_eq!(actual, expected);
+        let normal = ForgeCommandExecutorService::new(test_env(), test_printer())
+            .execute_command(fixture.to_string(), PathBuf::from("."), true, None)
+            .await
+            .unwrap();
+        assert_eq!(normal, expected);
+        // Both streams are read at the same time, so their order can differ
+        let (stderr, stdout): (Vec<_>, Vec<_>) =
+            pieces.into_iter().partition(|piece| piece == "problem\n");
+        assert_eq!(
+            (stdout.concat(), stderr.concat()),
+            (expected.stdout, expected.stderr)
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_sends_output_while_it_runs() {
+        let fixture = tempfile::tempdir().unwrap();
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let dir = fixture.path().to_path_buf();
+        let task = tokio::spawn(async move {
+            ForgeCommandExecutorService::new(test_env(), test_printer())
+                .execute_command_detached(
+                    "echo first; until [ -e go ]; do sleep 0.05; done; echo second".to_string(),
+                    dir,
+                    None,
+                    sender,
+                )
+                .await
+        });
+
+        // The command waits for the file, so the first piece must arrive before
+        let first = receiver.recv().await;
+        std::fs::write(fixture.path().join("go"), "").unwrap();
+        let actual = [first, receiver.recv().await, receiver.recv().await];
+
+        let expected = [
+            Some("first\n".to_string()),
+            Some("second\n".to_string()),
+            None,
+        ];
+        assert_eq!(actual, expected);
+        assert_eq!(task.await.unwrap().unwrap().stdout, "first\nsecond\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_sends_split_characters_whole() {
+        let fixture = r"printf 'a\303'; sleep 0.3; printf '\251b'";
+
+        let (_, actual) = run_detached(fixture).await;
+
+        let expected = vec!["a".to_string(), "éb".to_string()];
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_does_not_need_a_receiver() {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        drop(receiver);
+
+        let actual = fixture
+            .execute_command_detached(
+                "head -c 300000 /dev/zero | tr '\\0' x".to_string(),
+                PathBuf::from("."),
+                None,
+                sender,
+            )
+            .await
+            .unwrap();
+
+        let expected = (300_000, Some(0));
+        assert_eq!((actual.stdout.len(), actual.exit_code), expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_loses_nothing_with_a_slow_receiver() {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let run = fixture.execute_command_detached(
+            "head -c 30000 /dev/zero | tr '\\0' x".to_string(),
+            PathBuf::from("."),
+            None,
+            sender,
+        );
+        // The command has ended long before all of its output is received
+        let receive = async {
+            let mut length = 0;
+            while let Some(piece) = receiver.recv().await {
+                length += piece.len();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            length
+        };
+
+        let (output, received) = tokio::join!(run, receive);
+
+        let actual = (output.unwrap().stdout.len(), received);
+        let expected = (30_000, 30_000);
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_detached_command_kills_children_when_dropped() {
+        let fixture = tempfile::tempdir().unwrap();
+        let pid_file = fixture.path().join("pid");
+        let task = tokio::spawn(run_detached(command_with_child(&pid_file)));
+        let pid = child_pid(&pid_file).await;
+
+        task.abort();
+
+        assert!(ends(pid).await);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_background_process_survives_a_detached_command() {
+        let fixture = "sleep 30 & echo $!";
+        let start = std::time::Instant::now();
+
+        let (output, _) = run_detached(fixture).await;
+
+        let elapsed = start.elapsed();
+        let pid = nix::unistd::Pid::from_raw(output.stdout.trim().parse().unwrap());
+        let actual = is_running(pid);
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+        assert!(actual);
+        assert!(elapsed.as_secs() < 5, "took {elapsed:?}");
     }
 }
