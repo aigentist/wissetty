@@ -123,6 +123,9 @@ mod unix {
         // could be called at a wrong time
         let _ = unsafe { signal(ending, SigHandler::SigDfl) };
         let _ = raise(ending);
+        // Reached only as the first process of a container, which the system
+        // does not end with a default action
+        std::process::exit(128 + ending as i32);
     }
 }
 
