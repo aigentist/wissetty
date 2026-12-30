@@ -6,6 +6,7 @@ use bstr::ByteSlice;
 use forge_app::domain::Environment;
 use forge_app::{CommandInfra, EnvironmentInfra, ShellOutput, ShellService};
 use strip_ansi_escapes::strip;
+use tokio::sync::mpsc::Sender;
 
 // Strips out the ansi codes from content.
 fn strip_ansi(content: String) -> String {
@@ -48,13 +49,22 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
         silent: bool,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
+        sender: Option<Sender<String>>,
     ) -> anyhow::Result<ShellOutput> {
         Self::validate_command(&command)?;
 
-        let mut output = self
-            .infra
-            .execute_command(command, cwd, silent, env_vars)
-            .await?;
+        let mut output = match sender {
+            Some(sender) => {
+                self.infra
+                    .execute_command_detached(command, cwd, env_vars, sender)
+                    .await?
+            }
+            None => {
+                self.infra
+                    .execute_command(command, cwd, silent, env_vars)
+                    .await?
+            }
+        };
 
         if !keep_ansi {
             output.stdout = strip_ansi(output.stdout);
@@ -119,6 +129,16 @@ mod tests {
         ) -> anyhow::Result<CommandOutput> {
             unimplemented!()
         }
+
+        async fn execute_command_detached(
+            &self,
+            _command: String,
+            _working_dir: PathBuf,
+            _env_vars: Option<Vec<String>>,
+            _output: tokio::sync::mpsc::Sender<String>,
+        ) -> anyhow::Result<CommandOutput> {
+            unimplemented!()
+        }
     }
 
     impl EnvironmentInfra for MockCommandInfra {
@@ -160,6 +180,7 @@ mod tests {
                 false,
                 Some(vec!["PATH".to_string(), "HOME".to_string()]),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -178,6 +199,7 @@ mod tests {
                 PathBuf::from("."),
                 false,
                 false,
+                None,
                 None,
                 None,
             )
@@ -202,6 +224,7 @@ mod tests {
                 false,
                 Some(vec![]),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -222,6 +245,7 @@ mod tests {
                 false,
                 None,
                 Some("Prints hello to stdout".to_string()),
+                None,
             )
             .await
             .unwrap();
@@ -244,6 +268,7 @@ mod tests {
                 PathBuf::from("."),
                 false,
                 false,
+                None,
                 None,
                 None,
             )

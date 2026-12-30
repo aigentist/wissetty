@@ -154,7 +154,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
 
         let commit_result = self
             .services
-            .execute(commit_command, cwd, false, true, None, None)
+            .execute(commit_command, cwd, false, true, None, None, None)
             .await
             .context("Failed to commit changes")?;
 
@@ -227,13 +227,21 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
         let git_log_cmd =
             format!("git log --pretty=format:%s --abbrev-commit --max-count={max_commit_count}");
         let (recent_commits, branch_name) = tokio::join!(
-            self.services
-                .execute(git_log_cmd, cwd.to_path_buf(), false, true, None, None,),
+            self.services.execute(
+                git_log_cmd,
+                cwd.to_path_buf(),
+                false,
+                true,
+                None,
+                None,
+                None
+            ),
             self.services.execute(
                 "git rev-parse --abbrev-ref HEAD".into(),
                 cwd.to_path_buf(),
                 false,
                 true,
+                None,
                 None,
                 None,
             ),
@@ -255,12 +263,14 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
                 true,
                 None,
                 None,
+                None,
             ),
             self.services.execute(
                 "git diff".into(),
                 cwd.to_path_buf(),
                 false,
                 true,
+                None,
                 None,
                 None,
             )

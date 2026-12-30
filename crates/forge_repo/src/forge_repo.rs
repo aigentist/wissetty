@@ -520,6 +520,18 @@ where
             .execute_command_with_input(command, working_dir, input, timeout)
             .await
     }
+
+    async fn execute_command_detached(
+        &self,
+        command: String,
+        working_dir: PathBuf,
+        env_vars: Option<Vec<String>>,
+        output: tokio::sync::mpsc::Sender<String>,
+    ) -> anyhow::Result<CommandOutput> {
+        self.infra
+            .execute_command_detached(command, working_dir, env_vars, output)
+            .await
+    }
 }
 
 #[async_trait::async_trait]

@@ -505,6 +505,16 @@ impl CommandInfra for ForgeCommandExecutorService {
             command,
         })
     }
+
+    async fn execute_command_detached(
+        &self,
+        _command: String,
+        _working_dir: PathBuf,
+        _env_vars: Option<Vec<String>>,
+        _output: tokio::sync::mpsc::Sender<String>,
+    ) -> anyhow::Result<CommandOutput> {
+        anyhow::bail!("Commands without a terminal are not implemented yet")
+    }
 }
 
 #[cfg(test)]

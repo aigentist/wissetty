@@ -260,7 +260,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
                 // Subagents can start subagents of their own
                 ChatResponse::SubagentContextUsage { .. }
                 | ChatResponse::SubagentGenerationSpeed { .. }
-                | ChatResponse::SubagentFinished { .. } => ctx.send(message).await?,
+                | ChatResponse::SubagentFinished { .. }
+                | ChatResponse::Subagent { .. } => ctx.send(message).await?,
                 ChatResponse::ToolCallStart { .. } => ctx.send(message).await?,
                 ChatResponse::ToolCallEnd(_) => ctx.send(message).await?,
                 ChatResponse::RetryAttempt { .. } => ctx.send(message).await?,
