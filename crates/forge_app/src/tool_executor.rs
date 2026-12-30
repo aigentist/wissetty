@@ -1,8 +1,12 @@
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
 
 use anyhow::anyhow;
-use forge_domain::{ToolCallContext, ToolCatalog, ToolOutput};
+use forge_domain::{
+    ChatResponse, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
+};
+use tokio::sync::mpsc::{Receiver, channel};
 
 use crate::fmt::content::FormatContent;
 use crate::operation::{TempContentFiles, ToolOperation};
@@ -14,6 +18,49 @@ use crate::{
     ImageReadService, NetFetchService, PlanCreateService, ProviderService, SkillFetchService,
     UserAnswer,
 };
+
+/// Most pieces of command output that wait for the UI. A command that writes
+/// faster has to wait.
+const MAX_WAITING_PIECES: usize = 16;
+
+/// Runs a command without a terminal and forwards its output while it runs.
+/// Everything that arrived before its end is sent before this returns.
+///
+/// # Arguments
+///
+/// * `command` - The running command
+/// * `pieces` - The output of the command
+/// * `thread` - Thread of the subagent that runs the command
+/// * `context` - Context of the call
+///
+/// # Errors
+///
+/// Fails when the command fails, or when the UI no longer receives messages.
+/// The command is dropped then.
+async fn forward_output<T>(
+    command: impl Future<Output = anyhow::Result<T>>,
+    mut pieces: Receiver<String>,
+    thread: ThreadId,
+    context: &ToolCallContext,
+) -> anyhow::Result<T> {
+    let send = |piece| {
+        let event = SubagentEvent::CommandOutput(piece);
+        context.send(ChatResponse::Subagent { thread, event })
+    };
+    let mut command = pin!(command);
+    let result = loop {
+        tokio::select! {
+            Some(piece) = pieces.recv() => send(piece).await?,
+            result = &mut command => break result,
+        }
+    };
+    // A background process can keep the sender and write forever
+    pieces.close();
+    while let Ok(piece) = pieces.try_recv() {
+        send(piece).await?;
+    }
+    result
+}
 
 pub struct ToolExecutor<S> {
     services: Arc<S>,
@@ -231,18 +278,24 @@ impl<
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| self.services.get_environment().cwd.display().to_string());
                 let normalized_cwd = self.normalize_path(cwd);
-                let output = self
-                    .services
-                    .execute(
-                        input.command.clone(),
+                let run = |sender| {
+                    self.services.execute(
+                        input.command,
                         PathBuf::from(normalized_cwd),
                         input.keep_ansi,
                         false,
-                        input.env.clone(),
-                        input.description.clone(),
-                        None,
+                        input.env,
+                        input.description,
+                        sender,
                     )
-                    .await?;
+                };
+                let output = match context.detached_thread() {
+                    Some(thread) => {
+                        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+                        forward_output(run(Some(sender)), pieces, thread, context).await?
+                    }
+                    None => run(None).await?,
+                };
                 output.into()
             }
             ToolCatalog::Fetch(input) => {
@@ -353,5 +406,103 @@ impl<
         context.with_metrics(|metrics| {
             operation.into_tool_output(tool_kind, truncation_path, &env, &config, metrics)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use forge_domain::Metrics;
+    use pretty_assertions::assert_eq;
+    use tokio::sync::Notify;
+    use tokio::sync::mpsc::Sender;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(5);
+
+    fn context(ui: Sender<anyhow::Result<ChatResponse>>) -> ToolCallContext {
+        ToolCallContext::new(Metrics::default()).sender(Some(ui))
+    }
+
+    fn piece(response: anyhow::Result<ChatResponse>) -> (ThreadId, String) {
+        match response.unwrap() {
+            ChatResponse::Subagent { thread, event: SubagentEvent::CommandOutput(piece) } => {
+                (thread, piece)
+            }
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_output_is_sent_while_the_command_runs() {
+        let thread = ThreadId::generate();
+        let is_shown = Notify::new();
+        let (ui, mut shown) = channel(1);
+        let context = context(ui);
+        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+        let fixture = async {
+            sender.send("one".to_string()).await?;
+            // Ends only after the UI has got the first piece
+            is_shown.notified().await;
+            sender.send("two".to_string()).await?;
+            sender.send("three".to_string()).await?;
+            Ok("done")
+        };
+        let ui = async {
+            let first = piece(shown.recv().await.unwrap());
+            is_shown.notify_one();
+            let second = piece(shown.recv().await.unwrap());
+            [first, second, piece(shown.recv().await.unwrap())]
+        };
+
+        let run = forward_output(fixture, pieces, thread, &context);
+        let (result, events) = timeout(LIMIT, async { tokio::join!(run, ui) })
+            .await
+            .unwrap();
+        let actual = (result.unwrap(), events);
+
+        let expected = (
+            "done",
+            ["one", "two", "three"].map(|text| (thread, text.to_string())),
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_command_ends_when_the_ui_is_closed() {
+        let (ui, shown) = channel(1);
+        drop(shown);
+        let context = context(ui);
+        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+        let fixture = async {
+            sender.send("one".to_string()).await?;
+            std::future::pending::<anyhow::Result<()>>().await
+        };
+
+        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let actual = timeout(LIMIT, run).await.unwrap();
+
+        assert!(actual.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_background_process_does_not_delay_the_end() {
+        let (ui, _shown) = channel(MAX_WAITING_PIECES);
+        let context = context(ui);
+        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+        let _background = sender.clone();
+        let fixture = async move {
+            sender.send("one".to_string()).await?;
+            Ok("done")
+        };
+
+        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let actual = timeout(LIMIT, run).await.unwrap().unwrap();
+
+        let expected = "done";
+        assert_eq!(actual, expected);
     }
 }
