@@ -38,6 +38,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0032 | 2026-12-30 | [Copying over SSH uses both the clipboard and the terminal](0032-2026-12-30-copy-over-ssh.md) | in force | [#382](https://github.com/aigentist/wissetty/issues/382) |
 | 0033 | 2026-12-30 | [A long paste is collected and shown as a placeholder](0033-2026-12-30-paste-placeholder.md) | in force | [#390](https://github.com/aigentist/wissetty/issues/390) |
 | 0034 | 2026-12-31 | [ZSH and Bash show a long paste as a placeholder](0034-2026-12-31-shell-paste-placeholder.md) | in force | [#400](https://github.com/aigentist/wissetty/issues/400) |
+| 0035 | 2026-12-31 | [Subagents have rows and a view, and their commands no terminal](0035-2026-12-31-agent-view.md) | in force | [#236](https://github.com/aigentist/wissetty/issues/236) |
 
 ## Add a record
 

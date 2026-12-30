@@ -85,6 +85,7 @@ max_attempts = 5
 | `ask_user` | `false` | [Experimental](experimental/README.md): let the agent [ask you a question](experimental/questions.md) during its work and continue with the answer |
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
 | `mcp_commands` | `false` | [Experimental](experimental/README.md): [commands for your MCP servers](experimental/mcp-commands.md) such as `:mcp` and `:mcp-login` |
+| `agent_view` | `false` | [Experimental](experimental/README.md): a row and a [live view](experimental/agent-view.md) for each subagent |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |
 | `use_forge_committer` | `true` | Set Wissetty as the committer in `wissetty commit` |
