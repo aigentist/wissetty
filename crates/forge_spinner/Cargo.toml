@@ -11,6 +11,7 @@ colored.workspace = true
 console.workspace = true
 tokio.workspace = true
 forge_domain.workspace = true
+forge_select.workspace = true
 terminal_size.workspace = true
 rand = "0.10.0"
 
