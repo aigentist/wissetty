@@ -10,7 +10,7 @@ mod terminal;
 
 use std::time::Duration;
 
-use nix::sys::signal::kill;
+use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use pretty_assertions::assert_eq;
 use scripted_provider::Reply;
@@ -35,9 +35,13 @@ fn task() -> Reply {
 }
 
 fn shell() -> Reply {
+    shell_with(COMMAND)
+}
+
+fn shell_with(command: &str) -> Reply {
     Reply::Calls(vec![(
         "shell",
-        json!({ "command": COMMAND, "description": "Waits" }),
+        json!({ "command": command, "description": "Runs" }),
     )])
 }
 
@@ -279,6 +283,142 @@ fn test_interrupt_ends_the_command_in_zsh() {
 #[test]
 fn test_interrupt_ends_the_command_in_the_interactive_mode() {
     check_interrupt(Mode::Interactive);
+}
+
+#[test]
+fn test_many_subagents_run_together() {
+    let Some(fixture) = Terminal::new(Mode::Bash, "agent_view = true").unwrap() else {
+        return;
+    };
+    let tasks: Vec<_> = (1..=7).map(|number| format!("Part {number}")).collect();
+    let mut script = vec![Reply::Calls(vec![(
+        "task",
+        json!({ "tasks": tasks, "agent_id": "wissetty" }),
+    )])];
+    let command = "touch started-$$; while [ ! -e go ]; do sleep 0.1; done";
+    script.extend(vec![shell_with(command); 7]);
+    script.extend(vec![Reply::Text("Answer of a subagent"); 7]);
+    script.push(Reply::Text("Answer of main"));
+    *fixture.provider.script.lock().unwrap() = script;
+    fixture.prompt("start");
+
+    // Every command waits, so they can only all start in parallel
+    let work = fixture.dir.path().join("work");
+    fixture.wait_until("all commands", || {
+        let files = std::fs::read_dir(&work).unwrap().flatten();
+        files
+            .filter(|file| file.file_name().as_encoded_bytes().starts_with(b"started-"))
+            .count()
+            == 7
+    });
+    fixture.wait_for_text("+2 more");
+    fixture.wait_until("a selection", || {
+        fixture.key("Down");
+        std::thread::sleep(Duration::from_millis(300));
+        fixture.screen().contains("❯ WISSETTY · Part")
+    });
+    fixture.key("Enter");
+    fixture.wait_for_text(FOOTER);
+    fixture.key("Escape");
+    fixture.wait_for_text("+2 more");
+    fixture.end_command();
+    fixture.wait_for_text("Answer of main");
+    fixture.check_the_end();
+
+    let history = fixture.history();
+    let actual: Vec<_> = tasks
+        .iter()
+        .map(|task| history.matches(&format!("WISSETTY [Agent] {task}")).count())
+        .collect();
+    let expected = vec![1; 7];
+    assert_eq!(actual, expected);
+}
+
+/// The line about the second subagent arrives while the view of the first one
+/// is open
+fn check_deferred_output(mode: Mode) {
+    let Some(fixture) = Terminal::new(mode, "agent_view = true").unwrap() else {
+        return;
+    };
+    let mut script = vec![task(), shell()];
+    script.extend(answers());
+    *fixture.provider.script.lock().unwrap() = script;
+    fixture.prompt("start");
+    fixture.wait_for_file("pid");
+    fixture.open_view();
+    fixture.provider.take_requests();
+    // Main waits for a second subagent, so the turn does not end by itself
+    let mut script = fixture.provider.script.lock().unwrap();
+    *script = vec![
+        Reply::Text("Answer of the subagent"),
+        Reply::Calls(vec![(
+            "task",
+            json!({ "tasks": ["Look again"], "agent_id": "wissetty" }),
+        )]),
+        shell_with("echo $$ >second; sleep 60"),
+    ];
+    drop(script);
+    fixture.end_command();
+    let second = Pid::from_raw(fixture.wait_for_file("second").trim().parse().unwrap());
+    std::thread::sleep(Duration::from_millis(300));
+    let is_covered = fixture.screen().contains(FOOTER);
+    fixture.key("C-c");
+    wait_for_the_end_of(second);
+    fixture.check_the_end();
+
+    let actual = (
+        is_covered,
+        fixture.history().contains("WISSETTY [Agent] Look again"),
+    );
+    let expected = (true, true);
+    assert_eq!(actual, expected, "{mode:?}");
+}
+
+#[test]
+fn test_interrupt_shows_deferred_output_in_bash() {
+    check_deferred_output(Mode::Bash);
+}
+
+#[test]
+fn test_interrupt_shows_deferred_output_in_the_interactive_mode() {
+    check_deferred_output(Mode::Interactive);
+}
+
+#[test]
+fn test_background_process_goes_on_after_the_turn() {
+    let Some(fixture) = Terminal::new(Mode::Bash, "agent_view = true").unwrap() else {
+        return;
+    };
+    let mut script = vec![task(), shell_with("sleep 60 & echo $! >pid")];
+    script.extend(answers());
+    *fixture.provider.script.lock().unwrap() = script;
+    fixture.prompt("start");
+    fixture.wait_for_text("Answer of main");
+    fixture.check_the_end();
+
+    let actual = kill(fixture.command_process(), Signal::SIGKILL);
+    let expected = Ok(());
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_signal_ends_the_command_and_restores_the_terminal() {
+    let Some(fixture) = Terminal::new(Mode::Bash, "agent_view = true").unwrap() else {
+        return;
+    };
+    let command = "echo $PPID >parent; echo $$ >pid; while :; do sleep 0.1; done";
+    *fixture.provider.script.lock().unwrap() = vec![task(), shell_with(command)];
+    fixture.line("wissetty -p start; echo $? >status");
+    let process = fixture.command_process();
+    let parent = Pid::from_raw(fixture.wait_for_file("parent").trim().parse().unwrap());
+    fixture.open_view();
+    kill(parent, Signal::SIGTERM).unwrap();
+
+    wait_for_the_end_of(process);
+    let actual = fixture.wait_for_file("status");
+    let expected = "143\n";
+    assert_eq!(actual, expected);
+    fixture.check_the_end();
 }
 
 #[test]

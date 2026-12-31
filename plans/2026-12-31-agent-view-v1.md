@@ -17,7 +17,7 @@ Issue #236. Today everything that a task or a fork does is printed between the l
 ## Status
 
 - Done: tasks 1 to 8
-- Next: review of the second pull request, then task 9
+- Next: trial by the user, then task 9, which needs a Windows computer or the CI, because the code cannot be compiled on the development computer
 - Open questions: none
 
 ## Implementation Plan
@@ -58,7 +58,8 @@ Third pull request.
 - One event that wraps the events of the subagent instead of more special events. The three old subagent events stay for the case without the setting.
 - The view is drawn on the alternate screen inside the existing loop, without a TUI framework, because the main screen stays plain scrolling output.
 - The signal task raises the same signal again after the clean-up, so the exit status does not change and nothing waits for the runtime.
-- Of the output of one command the view keeps the first and the last 512 KiB. The agent gets the same output as today.
+- Of the output of one command the view keeps the first and the last 512 KiB. This limit does not shorten the output that the agent gets.
+- The command that counts the files for the system prompt runs without the terminal. Otherwise each start of a subagent closes the open view.
 - Rejected: giving typed text back to the terminal after navigation. A key cannot be read without taking it out, and TIOCSTI is turned off in current Linux kernels.
 
 ## Potential Risks and Mitigations

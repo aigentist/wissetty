@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use forge_api::ChatResponse;
-use forge_domain::{ConsoleWriter, SubagentEvent, ThreadId, TitleFormat};
+use forge_domain::{ConsoleWriter, SubagentEvent, ThreadId};
 
 use crate::agent_threads::AgentThreads;
 use crate::agent_view::{Outcome, View};
@@ -28,8 +28,6 @@ pub struct AgentPanel<P: ConsoleWriter + 'static> {
     /// Others use the terminal
     is_suspended: bool,
     is_navigating: bool,
-    /// Started subagents that the main screen does not show yet
-    titles: Vec<TitleFormat>,
 }
 
 impl<P: ConsoleWriter + 'static> AgentPanel<P> {
@@ -49,7 +47,6 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
             view: None,
             is_suspended: false,
             is_navigating: false,
-            titles: Vec::new(),
         }
     }
 
@@ -64,24 +61,23 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
         self.view.is_some() || self.is_suspended
     }
 
-    /// Takes over an event of a subagent.
+    /// Takes over an event of a subagent. Returns the line about its start for
+    /// the main screen.
     ///
     /// # Arguments
     ///
     /// * `thread` - The subagent
     /// * `event` - What happened in it
     /// * `now` - The current time
-    pub fn apply(&mut self, thread: ThreadId, event: SubagentEvent, now: DateTime<Utc>) {
-        self.titles.extend(self.threads.apply(thread, event, now));
-    }
-
-    /// Returns the lines about started subagents, once the main screen can show
-    /// them.
-    pub fn take_titles(&mut self) -> Vec<TitleFormat> {
-        if self.is_covered() {
-            return Vec::new();
-        }
-        std::mem::take(&mut self.titles)
+    pub fn apply(
+        &mut self,
+        thread: ThreadId,
+        event: SubagentEvent,
+        now: DateTime<Utc>,
+    ) -> Option<ChatResponse> {
+        self.threads
+            .apply(thread, event, now)
+            .map(ChatResponse::from)
     }
 
     /// Turns on the navigation keys with the first subagent, and uncovers the
@@ -309,7 +305,6 @@ mod tests {
     #[test]
     fn test_view_covers_the_main_screen_until_the_terminal_is_needed() {
         let mut fixture = AgentPanel::test(&["one"]);
-        let first = fixture.take_titles().len();
         let open = |fixture: &mut AgentPanel<NoPrinter>| {
             fixture.threads.select_down();
             fixture.navigate(Key::Enter).unwrap();
@@ -317,11 +312,9 @@ mod tests {
         };
 
         let is_open = open(&mut fixture);
-        fixture.start("two");
-        let covered = fixture.take_titles().len();
         let search = (fixture.defer_call("fs_search"), fixture.is_covered());
         let shell = (fixture.defer_call("shell"), fixture.is_covered());
-        let uncovered = fixture.take_titles().len();
+        fixture.start("two");
         let is_open_again = open(&mut fixture);
         fixture.defer(&Ok(ChatResponse::Interrupt {
             reason: InterruptionReason::MaxRequestPerTurnLimitReached { limit: 1 },
@@ -339,13 +332,13 @@ mod tests {
         let escape = (fixture.navigate(Key::Escape).unwrap(), fixture.is_covered());
 
         let actual = (
-            (first, is_open, covered, uncovered, is_open_again),
+            (is_open, is_open_again),
             (search, shell),
             (interrupted, failed),
             (message, escape),
         );
         let expected = (
-            (1, true, 0, 1, true),
+            (true, true),
             ((true, true), (false, false)),
             (false, false),
             ((Some('x'), false), (None, false)),
@@ -354,15 +347,14 @@ mod tests {
     }
 
     #[test]
-    fn test_titles_wait_while_others_use_the_terminal() {
+    fn test_main_screen_is_covered_while_others_use_the_terminal() {
         let mut fixture = AgentPanel::test(&["one"]);
         fixture.suspend();
-        let suspended = (fixture.is_covered(), fixture.take_titles().len());
+        let suspended = fixture.is_covered();
         fixture.close();
-        let closed = (fixture.is_covered(), fixture.take_titles().len());
 
-        let actual = [suspended, closed];
-        let expected = [(true, 0), (false, 1)];
+        let actual = [suspended, fixture.is_covered()];
+        let expected = [true, false];
         assert_eq!(actual, expected);
     }
 

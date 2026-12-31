@@ -55,7 +55,7 @@ Commands of different subagents run at the same time instead of one after anothe
 - From the start of the first subagent until the end of the work, text that you type is lost, also text typed just before that start, unless it is one of the keys above or a [message to the agent](messages.md).
 - You cannot write to a subagent or stop a single one.
 - You cannot open a subagent after the work has ended. Its conversation is saved as before.
-- Of the output of one command, the view keeps the first and the last 512 KiB. The agent gets the same output as without the setting.
+- Of the output of one command, the view keeps the first and the last 512 KiB. The agent gets the output that it would get without this limit.
 - Commands that use the same lock, such as two `cargo` commands in one project, still wait for each other, and subagents can change the same files.
 - If Wissetty is ended with `SIGKILL`, commands of subagents keep running.
 - It was tried with scripted answers of a model, not yet with real models.

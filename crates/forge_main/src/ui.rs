@@ -410,6 +410,9 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Messages for the running turn. They are kept here so that they can be
     /// shown when the turn is interrupted.
     messages: Option<MessageQueue>,
+    /// Events that the main screen cannot show yet. They are kept here, because
+    /// Ctrl+C drops the turn.
+    deferred: VecDeque<Result<ChatResponse>>,
     #[allow(dead_code)] // The guard is kept alive by being held in the struct
     _guard: forge_tracker::Guard,
 }
@@ -688,6 +691,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             markdown: MarkdownFormat::new(),
             config,
             messages: None,
+            deferred: VecDeque::new(),
             _guard: forge_tracker::init_tracing(env.log_path())?,
         })
     }
@@ -783,6 +787,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!("User interrupted operation with Ctrl+C");
                     self.spinner.reset();
+                    self.show_deferred().await?;
                     self.show_undelivered()?;
                     return Ok(());
                 }
@@ -805,6 +810,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         _ = tokio::signal::ctrl_c() => {
                             self.spinner.reset();
                             tracing::info!("User interrupted operation with Ctrl+C");
+                            self.show_deferred().await?;
                             self.show_undelivered()?;
                         }
                         result = self.on_command(command) => {
@@ -4752,6 +4758,23 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         result
     }
 
+    /// Shows the output that arrived before Ctrl+C, while the main screen was
+    /// covered.
+    async fn show_deferred(&mut self) -> Result<()> {
+        let mut writer = StreamingWriter::new(self.spinner.clone(), self.api.clone());
+        let mut status = StatusLine::default();
+        for message in std::mem::take(&mut self.deferred).into_iter().flatten() {
+            if matches!(
+                message,
+                ChatResponse::TaskMessage { .. } | ChatResponse::TaskReasoning { .. }
+            ) {
+                self.handle_chat_response(message, &mut writer, &mut status)
+                    .await?;
+            }
+        }
+        writer.finish()
+    }
+
     /// Closes the queue of the turn and shows the messages that the agent did
     /// not get, so that the user can send them again.
     fn show_undelivered(&mut self) -> Result<()> {
@@ -4765,8 +4788,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         Ok(())
     }
 
-    /// Lets the user write a message. Meanwhile the answer is read into the
-    /// buffer, because the agent waits until each part is read. Events of
+    /// Lets the user write a message. Meanwhile the answer is read and
+    /// deferred, because the agent waits until each part is read. Events of
     /// subagents go to the panel. Returns whether the stream has ended.
     async fn write_message(
         &mut self,
@@ -4774,7 +4797,6 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         listener: &KeyListener,
         writer: &mut StreamingWriter<A>,
         stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
-        buffer: &mut VecDeque<Result<ChatResponse>>,
         panel: &mut AgentPanel<A>,
     ) -> Result<bool> {
         let was_paused = self.spinner.is_paused();
@@ -4789,9 +4811,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 text = &mut input => break text,
                 message = stream.next(), if !is_ended => match message {
                     Some(Ok(ChatResponse::Subagent { thread, event })) => {
-                        panel.apply(thread, event, Utc::now())
+                        self.deferred.extend(panel.apply(thread, event, Utc::now()).map(Ok))
                     }
-                    Some(message) => buffer.push_back(message),
+                    Some(message) => self.deferred.push_back(message),
                     None => is_ended = true,
                 }
             }
@@ -4835,8 +4857,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
 
         let mut frames = interval(FRAME_INTERVAL);
         frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        // Events of the main agent that the main screen cannot show yet
-        let mut buffer = VecDeque::new();
+        self.deferred.clear();
         let mut is_ended = false;
         loop {
             if is_ended {
@@ -4844,15 +4865,11 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             } else if let Some(listener) = &mut listener {
                 panel.follow(listener);
             }
-            for title in panel.take_titles() {
-                writer.finish()?;
-                self.writeln_title(title)?;
-            }
 
             let next = if panel.is_covered() {
                 None
             } else {
-                buffer.pop_front()
+                self.deferred.pop_front()
             };
             let message = if let Some(message) = next {
                 message
@@ -4862,12 +4879,13 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 tokio::select! {
                     message = stream.next() => match message {
                         Some(Ok(ChatResponse::Subagent { thread, event })) => {
-                            panel.apply(thread, event, Utc::now());
+                            let title = panel.apply(thread, event, Utc::now());
+                            self.deferred.extend(title.map(Ok));
                             continue;
                         }
                         Some(message) if panel.is_covered() => {
                             panel.defer(&message);
-                            buffer.push_back(message);
+                            self.deferred.push_back(message);
                             continue;
                         }
                         Some(message) => message,
@@ -4886,7 +4904,6 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                                     listener,
                                     &mut writer,
                                     &mut stream,
-                                    &mut buffer,
                                     &mut panel,
                                 )
                                 .await?;

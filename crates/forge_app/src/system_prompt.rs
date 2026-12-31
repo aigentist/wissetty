@@ -44,6 +44,9 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
 
     /// Fetches file extension statistics by running git ls-files command.
     async fn fetch_extensions(&self, max_extensions: usize) -> Option<Extension> {
+        // With a sender the command runs without the terminal. Otherwise the
+        // start of a subagent would close an open view.
+        let (sender, _) = tokio::sync::mpsc::channel(1);
         let output = self
             .services
             .execute(
@@ -53,7 +56,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 true,
                 None,
                 None,
-                None,
+                Some(sender),
             )
             .await
             .ok()?;
