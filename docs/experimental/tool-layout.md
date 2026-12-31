@@ -29,7 +29,6 @@ tool_layout = true
   The test fails because the token is read twice.
   I compare the two places first.
   Then I run the tests again.
-  … +12 lines
 
 ● Execute  cargo test                                      20:27:30
   │ error: test failed
@@ -44,7 +43,8 @@ tool_layout = true
 - The header has the name of the tool in bold, its parameters and the time. Parameters that do not fit continue below it.
 - Output stands behind `│`. The agent gets it without this sign.
 - The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
-- Reasoning and the task of a subagent are shortened to three lines. Start Wissetty with `--verbose` to see everything.
+- Reasoning is always shown whole, below its own header.
+- The task of a subagent is shortened to three lines. Start Wissetty with `--verbose` to see everything.
 
 | Sign | Meaning |
 | --- | --- |
@@ -58,7 +58,7 @@ tool_layout = true
 
 The header is printed before the call runs, so a failure appears below the output and does not change the header. If something else was printed in between, the failure gets its own header.
 
-With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task and all of the reasoning. Without the agent view, commands of subagents can ask you for input as before.
+With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task. Without the agent view, commands of subagents can ask you for input as before.
 
 The variable `NO_COLOR` turns the colours off; the signs stay.
 

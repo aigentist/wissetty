@@ -2,7 +2,7 @@
 
 ## Objective
 
-Implement issue #423 as the experiment `tool_layout`, off by default. Every tool, MCP and agent call gets the same one-line header with its details below behind `│`, subagent calls are indented, failures are visible and reasoning is shortened. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
+Implement issue #423 as the experiment `tool_layout`, off by default. Every tool, MCP and agent call gets the same one-line header with its details below behind `│`, subagent calls are indented, failures are visible and reasoning has its own header. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
 
 ## Out of Scope
 
@@ -12,8 +12,8 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Status
 
-- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look
-- **Next:** second trial by the user with a real model, then the pull request and the removal of this plan
+- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole
+- **Next:** third trial by the user with a real model, then the pull request and the removal of this plan
 - **Open questions:** none
 
 ## Implementation Plan
@@ -25,7 +25,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 - [x] 5. While the setting is on, send more events for the display. `tool_executor.rs:399`: an error title for an exit code other than 0, or for a command that a signal ended. `crates/forge_app/src/command_hooks.rs:112`: a blocked call as its title with `Blocked` and the reason as output. `tool_registry.rs`: an error title with the tool or agent and the first line of the error for each failed call, task and fork (also a result with `is_error`, before several tasks are combined), `orch.rs:74` sends the same for calls that it refuses together with `worktree`; an attached shell call is announced again after its title, as a question is, so that it waits until the title is shown. This second announcement is marked, and `is_tool_event` in `agent_executor.rs:172` ignores it, so that the collected answer stays the same. Tests: events with the setting on and off; the result for the model is equal.
 - [x] 6. Add `crates/forge_main/src/tool_layout.rs`, which turns titles and output into text for a given width and remembers the last header, its thread and the running subagents. It draws the header, moves the rest of a long or multi-line parameter below it, limits an agent prompt to three lines and `… +N lines` unless `--verbose` is set, indents by depth, names the agent in each header while more than one subagent runs, repeats the name of the agent above output when the last header belongs to another thread, and shows a failure as described in Decisions. Prompts, titles and output go through the cleaner of `agent_threads.rs:161`, which keeps colours. Tests: one for each case of the issue, one without colours, one with control sequences.
 - [x] 7. Use it in `crates/forge_main/src/ui.rs`: route the events of attached subagents through `handle_chat_response` instead of the panel, and defer them in `write_message` and `show_deferred` like those of the main agent. Acknowledge a `ToolCallStart` inside them when it is shown, not when it is deferred. Draw the header of an agent from `Started` with its original task, also with the agent view. Keep the old path untouched while the setting is off. Tests: `crates/forge_main/tests/tool_layout.rs` for routing and acknowledgement, with the real binary.
-- [x] 8. Give `StreamingWriter` in `crates/forge_main/src/stream_renderer.rs:171` a layout for reasoning: header `✻ Thinking`, indent of two spaces, narrower renderer, the first three lines and `… +N lines`, everything with `--verbose`. Tests: short, long and verbose reasoning, and unchanged output while off.
+- [x] 8. Give `StreamingWriter` in `crates/forge_main/src/stream_renderer.rs:171` a layout for reasoning: header `✻ Thinking`, indent of two spaces, narrower renderer, all lines. Tests: short and long reasoning, paragraphs, and unchanged output while off.
 - [x] 9. Document it: `docs/experimental/tool-layout.md`, a row and the example list in `docs/experimental/README.md`, `docs/configuration.md:90`, and a record in `docs/decisions/`.
 - [x] 10. Try it with `scripts/dev.sh --data` and a temporary directory: a failing command, one that reads an answer, a progress bar of full width, parallel subagents that run commands, all with and without the agent view, `NO_COLOR` and the setting. Then run all quality checks.
 
@@ -35,6 +35,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Decisions
 
+- **Reasoning is shown whole.** It was first shortened to three lines, but the user needs it to find mistakes of the model. This differs from the issue.
 - **The header is not changed afterwards.** It is printed before the call runs, because the output of a command follows live. A failure is therefore a red line `✗` directly below the output of the call, with the exit code or the first line of the error. If another header was printed in between, or the call failed before it had one, the failure gets its own header with `✗` and the name. This differs from the sketch in the issue.
 - **An error title sent during a call counts as its failure,** so that no error is shown twice. The registry sends it, because `ToolCallEnd` is missing for agents and for other spellings of MCP names.
 - **Subagents use the existing threads,** which already carry start, end, name and nesting. Their commands stay attached without the agent view, because they could not ask for input otherwise.

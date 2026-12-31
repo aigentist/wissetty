@@ -14,20 +14,15 @@ use nu_ansi_term::{Color, Style};
 use crate::agent_threads::{Cleaner, TextAction, agent_name, clean, one_line, started_title};
 use crate::agent_view::{WrapMode, wrap_all};
 
-/// Lines of a prompt or of reasoning that are shown without `--verbose`.
-pub const MAX_LINES: usize = 3;
+/// Lines of a prompt that are shown without `--verbose`.
+const MAX_LINES: usize = 3;
 /// On a wide terminal the time would stand too far from the name.
 const MAX_WIDTH: usize = 100;
 const MIN_PARAMETER_WIDTH: usize = 12;
 const MAX_STYLE_SIZE: usize = 256;
 const RESET_STYLE: &str = "\x1b[0m";
 
-/// Returns the line that stands for the lines that are left out.
-///
-/// # Arguments
-///
-/// * `count` - Number of the lines that are left out
-pub fn hidden_lines(count: usize) -> String {
+fn hidden_lines(count: usize) -> String {
     let unit = if count == 1 { "line" } else { "lines" };
     format!("… +{count} {unit}")
 }

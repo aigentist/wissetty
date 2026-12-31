@@ -61,7 +61,7 @@ use crate::state::UIState;
 use crate::status_line::StatusLine;
 use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_width};
 use crate::title_display::TitleDisplayExt;
-use crate::tool_layout::{MAX_LINES, ToolLayout};
+use crate::tool_layout::ToolLayout;
 use crate::tools_display::format_tools;
 use crate::utils::format_duration;
 use crate::{banner, clean_up_terminal, clipboard, terminal_output};
@@ -4978,13 +4978,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     fn streaming_writer(&self) -> StreamingWriter<A> {
-        let writer =
-            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
-        match (&self.layout, self.cli.verbose) {
-            (None, _) => writer,
-            (Some(_), true) => writer.reasoning_limit(usize::MAX),
-            (Some(_), false) => writer.reasoning_limit(MAX_LINES),
-        }
+        StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images())
+            .has_reasoning_header(self.layout.is_some())
     }
 
     /// Returns how the images in an answer are shown, if the setting is on.

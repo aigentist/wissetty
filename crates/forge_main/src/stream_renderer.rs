@@ -12,7 +12,6 @@ use forge_spinner::{SpinnerManager, StatusPart};
 use percent_encoding::percent_decode_str;
 
 use crate::inline_image::Canvas;
-use crate::tool_layout::hidden_lines;
 
 pub(crate) const REASONING_INDENT: &str = "  ";
 
@@ -180,7 +179,7 @@ pub struct StreamingWriter<P: ConsoleWriter + 'static> {
     spinner: SharedSpinner<P>,
     printer: Arc<P>,
     images: Option<AnswerImages>,
-    reasoning_limit: Option<usize>,
+    has_reasoning_header: bool,
 }
 
 impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
@@ -197,17 +196,13 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
             spinner,
             printer,
             images,
-            reasoning_limit: None,
+            has_reasoning_header: false,
         }
     }
 
-    /// Shows reasoning below a header of its own.
-    ///
-    /// # Arguments
-    ///
-    /// * `limit` - How many of its lines are shown
-    pub fn reasoning_limit(mut self, limit: usize) -> Self {
-        self.reasoning_limit = Some(limit);
+    /// Sets whether reasoning is shown below a header of its own.
+    pub fn has_reasoning_header(mut self, has_header: bool) -> Self {
+        self.has_reasoning_header = has_header;
         self
     }
 
@@ -262,10 +257,8 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
         }
 
         if self.active.is_none() {
-            let reasoning = self
-                .reasoning_limit
-                .filter(|_| new_style == Style::Dimmed)
-                .map(ReasoningBlock::new);
+            let reasoning = (self.has_reasoning_header && new_style == Style::Dimmed)
+                .then(ReasoningBlock::default);
             let indent = reasoning.as_ref().map_or(0, |_| REASONING_INDENT.len());
             let writer = StreamDirectWriter {
                 spinner: self.spinner.clone(),
@@ -301,27 +294,16 @@ impl<P: ConsoleWriter + 'static> ActiveRenderer<P> {
     }
 }
 
-/// Turns rendered reasoning into a header with the first lines below it. An
-/// empty line stands before and after the block.
+/// Turns rendered reasoning into a header with the text below it. An empty line
+/// stands before and after the block.
+#[derive(Default)]
 struct ReasoningBlock {
-    limit: usize,
     line: String,
-    shown: usize,
-    hidden: usize,
+    has_text: bool,
     has_gap: bool,
 }
 
 impl ReasoningBlock {
-    fn new(limit: usize) -> Self {
-        Self {
-            limit,
-            line: String::new(),
-            shown: 0,
-            hidden: 0,
-            has_gap: false,
-        }
-    }
-
     /// Returns what the text adds to the output, only whole lines.
     fn push(&mut self, text: &str) -> String {
         let mut output = String::new();
@@ -338,30 +320,22 @@ impl ReasoningBlock {
         let line = std::mem::take(&mut self.line);
         let line = line.trim_end();
         if strip_ansi_escapes::strip_str(line).trim().is_empty() {
-            // Without a limit the text keeps its paragraphs
-            self.has_gap = self.shown > 0 && self.limit == usize::MAX;
-        } else if self.shown < self.limit {
-            if self.shown == 0 {
+            self.has_gap = self.has_text;
+        } else {
+            if !std::mem::replace(&mut self.has_text, true) {
                 output.push_str(&format!("\n{}\n", reasoning_header()));
             }
             if std::mem::take(&mut self.has_gap) {
                 output.push('\n');
             }
-            self.shown += 1;
             output.push_str(&format!("{REASONING_INDENT}{}\n", line.dimmed()));
-        } else {
-            self.hidden += 1;
         }
     }
 
     fn finish(&mut self) -> String {
         let mut output = String::new();
         self.end_line(&mut output);
-        if self.hidden > 0 {
-            let hidden = hidden_lines(self.hidden);
-            output.push_str(&format!("{REASONING_INDENT}{}\n", hidden.dimmed()));
-        }
-        if self.shown > 0 {
+        if self.has_text {
             output.push('\n');
         }
         output
@@ -471,13 +445,11 @@ mod tests {
         }
     }
 
-    fn reason(limit: Option<usize>, parts: &[&str]) -> String {
+    fn reason(has_header: bool, parts: &[&str]) -> String {
         let printer = Arc::new(RecordingPrinter::default());
         let spinner = SharedSpinner::new(SpinnerManager::new(printer.clone()));
-        let mut writer = StreamingWriter::new(spinner, printer.clone(), None);
-        if let Some(limit) = limit {
-            writer = writer.reasoning_limit(limit);
-        }
+        let mut writer =
+            StreamingWriter::new(spinner, printer.clone(), None).has_reasoning_header(has_header);
         for part in parts {
             writer.write_dimmed(part).unwrap();
         }
@@ -489,27 +461,27 @@ mod tests {
 
     #[test]
     fn test_short_reasoning_has_a_header() {
-        let actual = reason(Some(3), &["The token is ", "read twice."]);
+        let actual = reason(true, &["The token is ", "read twice."]);
 
         let expected = "\n✻ Thinking\n  The token is read twice.\n\nAnswer\n";
         assert_eq!(actual, expected);
     }
 
     #[test]
-    fn test_long_reasoning_is_shortened() {
+    fn test_long_reasoning_is_shown_whole() {
         let fixture = ["- a\n- b\n- c\n- d\n- e\n"];
 
-        let actual = reason(Some(3), &fixture);
+        let actual = reason(true, &fixture);
 
-        let expected = "\n✻ Thinking\n  • a\n  • b\n  • c\n  … +2 lines\n\nAnswer\n";
+        let expected = "\n✻ Thinking\n  • a\n  • b\n  • c\n  • d\n  • e\n\nAnswer\n";
         assert_eq!(actual, expected);
     }
 
     #[test]
-    fn test_reasoning_without_a_limit_keeps_its_paragraphs() {
+    fn test_reasoning_keeps_its_paragraphs() {
         let fixture = ["a\n\nb\n\nc\n\nd\n"];
 
-        let actual = reason(Some(usize::MAX), &fixture);
+        let actual = reason(true, &fixture);
 
         let expected = "\n✻ Thinking\n  a\n\n  b\n\n  c\n\n  d\n\nAnswer\n";
         assert_eq!(actual, expected);
@@ -517,7 +489,7 @@ mod tests {
 
     #[test]
     fn test_reasoning_has_no_header_by_default() {
-        let actual = reason(None, &["a\n\nb\n"]);
+        let actual = reason(false, &["a\n\nb\n"]);
 
         let expected = "a\n\nb\nAnswer\n";
         assert_eq!(actual, expected);

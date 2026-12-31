@@ -348,7 +348,7 @@ pub struct ForgeConfig {
 
     /// Experimental: whether each call of a tool or an agent has a header with
     /// its output indented below, calls of subagents are indented, failed calls
-    /// are marked and reasoning is shortened. Defaults to `false`.
+    /// are marked and reasoning has a header. Defaults to `false`.
     #[serde(default)]
     pub tool_layout: bool,
 
