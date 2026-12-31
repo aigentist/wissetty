@@ -352,6 +352,7 @@ impl ShellService for Runner {
         _env_vars: Option<Vec<String>>,
         _description: Option<String>,
         _sender: Option<tokio::sync::mpsc::Sender<String>>,
+        _started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
         let mut outputs = self.test_shell_outputs.lock().await;
         if let Some(output) = outputs.pop_front() {

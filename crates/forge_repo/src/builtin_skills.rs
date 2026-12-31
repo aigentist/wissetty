@@ -730,7 +730,7 @@ mod validator_tests {
         let command = format!("bash \"{}\" plans/{EXAMPLE}", fixture.script.display());
 
         let actual = executor
-            .execute_command(command, fixture.project.clone(), true, None)
+            .execute_command(command, fixture.project.clone(), true, None, None)
             .await
             .unwrap();
 

@@ -78,7 +78,7 @@ max_attempts = 5
 | `restricted` | `false` | Check tools against [permission rules](security-and-privacy.md#restricted-mode-and-permission-rules) |
 | `max_requests_per_turn` | `100` | Model requests per prompt before Wissetty asks whether to continue |
 | `max_tool_failure_per_turn` | `3` | Failed tool calls per prompt before Wissetty asks whether to continue |
-| `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands, except `task`, `ask_user` and `worktree` |
+| `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands, except `task`, `ask_user` and `worktree`. A shell command that waits for another one [does not use up its limit](tools.md#shell) |
 | `subagents` | `true` | Let the agent delegate work to other agents |
 | `research_subagent` | `false` | Suggest `sage` to the model for delegated work |
 | `fork_subagent` | `false` | [Experimental](experimental/README.md): let the agent start [forks](experimental/forks.md), subagents that know the conversation so far |

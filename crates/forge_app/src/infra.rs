@@ -14,6 +14,7 @@ use reqwest::Response;
 use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
 use tokio::sync::mpsc::Sender;
+use tokio::sync::oneshot;
 use url::Url;
 
 use crate::{WalkedFile, Walker};
@@ -148,13 +149,27 @@ pub trait FileDirectoryInfra {
 /// Service for executing shell commands
 #[async_trait::async_trait]
 pub trait CommandInfra: Send + Sync {
-    /// Executes a shell command and returns the output
+    /// Runs a shell command that can use the terminal and returns its output.
+    /// Only one such command runs at a time, so it can wait for others first.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command line for the shell
+    /// * `working_dir` - The directory in which the command runs
+    /// * `silent` - Whether the output is not printed
+    /// * `env_vars` - Names of additional environment variables
+    /// * `started` - Is told when the wait is over and the command starts
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command cannot be started
     async fn execute_command(
         &self,
         command: String,
         working_dir: PathBuf,
         silent: bool,
         env_vars: Option<Vec<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput>;
 
     /// execute the shell command on present stdio.
