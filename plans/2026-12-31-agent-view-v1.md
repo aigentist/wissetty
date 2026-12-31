@@ -16,8 +16,8 @@ Issue #236. Today everything that a task or a fork does is printed between the l
 
 ## Status
 
-- Done: tasks 1 to 6
-- Next: task 7 on `feat/236-agent-view`
+- Done: tasks 1 to 8
+- Next: review of the second pull request, then task 9
 - Open questions: none
 
 ## Implementation Plan
@@ -33,8 +33,8 @@ Second pull request, branch `feat/236-agent-view`, based on the first.
 
 - [x] 5. State and drawing: `agent_threads.rs` and `agent_view.rs` in `crates/forge_main/src`, rows below the status row in `crates/forge_spinner`. Unit and snapshot tests.
 - [x] 6. Keys in `crates/forge_main/src/key_listener.rs`: arrows, enter, escape and page keys besides message characters. Pty tests.
-- [ ] 7. Connect everything in `crates/forge_main/src/ui.rs` and `main.rs`, with the setting and the experiment `agent_view`. Pty tests in `crates/forge_main/tests`: rows, view, a question while the view is open, Ctrl+C, closing the terminal. Depends on tasks 3 to 6.
-- [ ] 8. User documentation, page of the experiment and decision records. Depends on task 7.
+- [x] 7. Connect everything in `crates/forge_main/src/ui.rs` and `main.rs`, with the setting and the experiment `agent_view`. Pty tests in `crates/forge_main/tests`: rows, view, a question while the view is open, Ctrl+C, closing the terminal. Depends on tasks 3 to 6.
+- [x] 8. User documentation, page of the experiment and decision records. Depends on task 7.
 
 Third pull request.
 

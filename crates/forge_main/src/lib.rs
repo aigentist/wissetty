@@ -1,3 +1,4 @@
+mod agent_panel;
 mod agent_threads;
 mod agent_view;
 pub mod banner;
@@ -42,3 +43,10 @@ pub use migrate::migrate_config;
 pub use sandbox::Sandbox;
 pub use title_display::*;
 pub use ui::UI;
+
+/// Leaves the view of a subagent and restores the terminal settings, if keys
+/// are read. It can be called from a panic hook and from any thread.
+pub fn clean_up_terminal() {
+    agent_view::leave_alternate_screen();
+    key_listener::restore_terminal();
+}

@@ -1,6 +1,3 @@
-// Not used before ui.rs shows the rows and the view
-#![allow(dead_code)]
-
 use std::collections::VecDeque;
 
 use chrono::{DateTime, Utc};

@@ -38,7 +38,7 @@ Each subagent, also a [fork](forks.md), has a row below the status line with its
 
 The view shows the prompt of the subagent, its reasoning, its answers, its tool calls and the output of its commands. It follows the newest output until you scroll up. The subagent and the main agent continue while you watch.
 
-The view closes by itself when Wissetty needs the screen: when the main agent calls a tool, when a question waits for you, after an error and at the end of the work.
+The view closes by itself when Wissetty needs the screen: when the main agent runs a shell command, when a question waits for you, after an error and at the end of the work. Everything else that the main agent does meanwhile appears when you go back.
 
 `Ctrl+C` stops the work, as always, including the commands of the subagents.
 
@@ -52,7 +52,7 @@ Commands of different subagents run at the same time instead of one after anothe
 
 - It works on Linux. On macOS nobody has tried it yet. On Windows the setting has no effect.
 - It needs a terminal. With redirected input or output, everything is printed as without the setting.
-- From the start of the first subagent until the end of the work, text that you type is lost, unless it is one of the keys above or a [message to the agent](messages.md).
+- From the start of the first subagent until the end of the work, text that you type is lost, also text typed just before that start, unless it is one of the keys above or a [message to the agent](messages.md).
 - You cannot write to a subagent or stop a single one.
 - You cannot open a subagent after the work has ended. Its conversation is saved as before.
 - Of the output of one command, the view keeps the first and the last 512 KiB. The agent gets the same output as without the setting.

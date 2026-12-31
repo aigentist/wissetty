@@ -12,4 +12,7 @@ pub enum Key {
     Escape,
     PageUp,
     PageDown,
+    /// Not pressed: a command or a question waits until the listener releases
+    /// the terminal. Only while the navigation keys are on.
+    Wanted,
 }

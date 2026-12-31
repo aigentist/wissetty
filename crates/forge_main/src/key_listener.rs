@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use forge_domain::MessageQueue;
-use forge_select::TerminalListener;
+use forge_select::{TerminalListener, TerminalUser};
 use nix::libc;
 use nix::sys::termios::{LocalFlags, SetArg, Termios, tcgetattr, tcsetattr};
 use nix::unistd::{getpgrp, tcgetpgrp};
@@ -53,7 +53,6 @@ fn saved() -> MutexGuard<'static, Option<SavedSettings>> {
 ///
 /// It can be called from a panic hook or another thread at any time. It does
 /// nothing without an active listener or in a background job.
-#[allow(dead_code)] // For the clean-up of the agent view
 pub fn restore_terminal() {
     let mut saved = saved();
     if saved.as_ref().is_some_and(SavedSettings::restore) {
@@ -141,10 +140,12 @@ impl KeyListener {
     /// does not start a message is dropped. Without messages, the terminal is
     /// released when they are turned off.
     ///
+    /// While they are on, the listener keeps the terminal until `release` is
+    /// called, so that the caller can clear the screen before.
+    ///
     /// # Arguments
     ///
     /// * `is_on` - Whether `next_key` returns navigation keys
-    #[allow(dead_code)] // For the agent view
     pub fn set_navigation(&mut self, is_on: bool) {
         self.is_navigation = is_on;
         if !is_on {
@@ -156,8 +157,8 @@ impl KeyListener {
     }
 
     /// Returns whether a command or a prompt waits until the listener releases
-    /// the terminal. `next_key` does that at its next tick.
-    pub fn is_wanted(&self) -> bool {
+    /// the terminal.
+    fn is_wanted(&self) -> bool {
         self.terminal
             .as_ref()
             .is_some_and(TerminalListener::is_wanted)
@@ -185,19 +186,17 @@ impl KeyListener {
 
     fn poll(&mut self) -> Option<Key> {
         if self.is_wanted() {
+            if self.is_navigation {
+                return Some(Key::Wanted);
+            }
             self.release();
         }
         if !self.is_navigation && self.messages.is_none() {
             return None;
         }
         // The system would stop a background job that changes the settings
-        if !is_foreground(&self.tty) {
+        if !is_foreground(&self.tty) || !self.take_terminal() {
             return None;
-        }
-        if self.terminal.is_none() {
-            self.terminal = Some(TerminalListener::try_new()?);
-            *saved() =
-                Some(SavedSettings { tty: self.tty.clone(), settings: self.original.clone() });
         }
         self.set_mode()?;
         if self.is_navigation {
@@ -205,6 +204,23 @@ impl KeyListener {
         } else {
             self.read_message()
         }
+    }
+
+    /// Takes the terminal if it is free. Returns whether no command and no
+    /// prompt uses it. A background job gets this answer without taking it.
+    pub fn take_terminal(&mut self) -> bool {
+        if self.terminal.is_some() {
+            return !self.is_wanted();
+        }
+        if !is_foreground(&self.tty) {
+            return !TerminalUser::is_active();
+        }
+        self.terminal = TerminalListener::try_new();
+        if self.terminal.is_some() {
+            *saved() =
+                Some(SavedSettings { tty: self.tty.clone(), settings: self.original.clone() });
+        }
+        self.terminal.is_some()
     }
 
     /// Reads the start of a message, or drops everything typed so far.
@@ -292,7 +308,7 @@ impl KeyListener {
     }
 
     /// Restores the settings and lets others use the terminal.
-    fn release(&mut self) {
+    pub fn release(&mut self) {
         if let Some(terminal) = self.terminal.take() {
             (self.before_release)();
             self.pending.clear();
@@ -971,10 +987,12 @@ mod tests {
                 let _user = TerminalUser::enter().await;
                 add("question");
             };
-            let (_, _) = tokio::join!(
-                question,
-                timeout(Duration::from_millis(200), fixture.next_key())
-            );
+            let answer = async {
+                let key = timeout(Duration::from_secs(10), fixture.next_key()).await;
+                assert_eq!(key.ok(), Some(Key::Wanted));
+                fixture.release();
+            };
+            tokio::join!(question, answer);
             fixture.poll();
             fixture.set_navigation(false);
             add("off");
@@ -1007,16 +1025,25 @@ mod tests {
     async fn test_question_is_noticed_before_the_release() {
         if is_in_terminal() {
             let mut fixture = navigation(None, false);
-            let before = fixture.is_wanted();
+            let before = (fixture.poll(), fixture.take_terminal());
             let user = tokio::spawn(TerminalUser::enter());
             tokio::task::yield_now().await;
-            let waiting = fixture.is_wanted();
-            fixture.poll();
-            let released = fixture.is_wanted();
-            user.await.unwrap();
+            let waiting = (fixture.poll(), fixture.take_terminal());
+            let is_kept = !user.is_finished();
+            fixture.release();
+            let user = user.await.unwrap();
+            let used = (fixture.poll(), fixture.take_terminal());
+            drop(user);
+            let after = (fixture.poll(), fixture.take_terminal());
 
-            let actual = [before, waiting, released];
-            let expected = [false, true, false];
+            let actual = (before, waiting, is_kept, used, after);
+            let expected = (
+                (None, true),
+                (Some(Key::Wanted), false),
+                true,
+                (None, false),
+                (None, true),
+            );
             assert_eq!(actual, expected);
             return;
         }

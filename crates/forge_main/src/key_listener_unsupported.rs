@@ -3,7 +3,6 @@ use forge_domain::MessageQueue;
 use crate::key::Key;
 
 /// Does nothing, because there is no listener.
-#[allow(dead_code)] // For the clean-up of the agent view
 pub fn restore_terminal() {}
 
 /// Messages while the agent works need a Unix terminal, so there is never a
@@ -26,14 +25,17 @@ impl KeyListener {
     }
 
     /// Never called, because there is no listener.
-    #[allow(dead_code)] // For the agent view
     pub fn set_navigation(&mut self, _is_on: bool) {
         match *self {}
     }
 
     /// Never called, because there is no listener.
-    #[allow(dead_code)] // For the agent view
-    pub fn is_wanted(&self) -> bool {
+    pub fn take_terminal(&mut self) -> bool {
+        match *self {}
+    }
+
+    /// Never called, because there is no listener.
+    pub fn release(&mut self) {
         match *self {}
     }
 

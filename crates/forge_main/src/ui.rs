@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 use colored::Colorize;
 use console::style;
 use convert_case::{Case, Casing};
@@ -13,6 +14,7 @@ use forge_api::{
     API, AgentId, AnyProvider, ApiKeyRequest, AuthContextRequest, AuthContextResponse, ChatRequest,
     ChatResponse, CodeRequest, ConfigOperation, Conversation, ConversationId, DeviceCodeRequest,
     Event, InterruptionReason, ModelId, Provider, ProviderId, TextMessage, UserPrompt,
+    end_on_signals,
 };
 use forge_app::utils::{format_display_path, truncate_key};
 use forge_app::{AllProviderModels, CommitResult, ToolResolver, summarize_provider_failure};
@@ -21,7 +23,7 @@ use forge_display::MarkdownFormat;
 use forge_domain::{
     AuthMethod, ChatResponseContent, CommandHookFile, CommandHookStatus, ConsoleWriter,
     ContextMessage, ENDED_EXPERIMENTS, Experiment, InvalidDefinition, MessageQueue, ProviderModels,
-    Role, TitleFormat, UserCommand, env_var,
+    Role, ThreadId, TitleFormat, UserCommand, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -29,9 +31,12 @@ use forge_spinner::SpinnerManager;
 use forge_walker::Walker;
 use futures::future;
 use strum::IntoEnumIterator;
+use tokio::time::{MissedTickBehavior, interval};
 use tokio_stream::{Stream, StreamExt};
 use url::Url;
 
+use crate::agent_panel::AgentPanel;
+use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
     Cli, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
     SelectCommand, ShellCommandGroup, TopLevelCommand,
@@ -44,7 +49,6 @@ use crate::error::UIError;
 use crate::experiments::experiment_rows;
 use crate::info::{Info, format_path_for_display};
 use crate::input::Console;
-use crate::key::Key;
 use crate::key_listener::KeyListener;
 use crate::live_input::ask_for_message;
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
@@ -57,7 +61,7 @@ use crate::stream_renderer::{SharedSpinner, StreamingWriter};
 use crate::title_display::TitleDisplayExt;
 use crate::tools_display::format_tools;
 use crate::utils::format_duration;
-use crate::{banner, clipboard, terminal_output};
+use crate::{banner, clean_up_terminal, clipboard, terminal_output};
 
 // File-specific constants
 const MISSING_AGENT_TITLE: &str = "<missing agent.title>";
@@ -4711,21 +4715,37 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut status = self.status_line().await;
         self.spinner.set_status(status.parts());
         let mut listener = None;
-        if self.config.message_while_working {
-            let messages = MessageQueue::new();
-            listener = KeyListener::new(Some(messages.clone()), !self.cli.is_one_shot(), || {});
+        let mut hint = None;
+        if self.config.message_while_working || self.config.agent_view {
+            let messages = self.config.message_while_working.then(MessageQueue::new);
+            listener = KeyListener::new(
+                messages.clone(),
+                !self.cli.is_one_shot(),
+                leave_alternate_screen,
+            );
             if listener.is_some() {
-                chat = chat.messages(messages.clone());
-                self.messages = Some(messages);
-                let hint = if self.cli.is_one_shot() {
-                    "\":\" to write a message"
-                } else {
-                    "Type to write a message"
-                };
-                self.spinner.set_hint(Some(hint.to_string()));
+                if let Some(messages) = messages {
+                    chat = chat.messages(messages.clone());
+                    self.messages = Some(messages);
+                    let text = if self.cli.is_one_shot() {
+                        "\":\" to write a message"
+                    } else {
+                        "Type to write a message"
+                    };
+                    hint = Some(text.to_string());
+                    self.spinner.set_hint(hint.clone());
+                }
+                if self.config.agent_view {
+                    // The other modes react to Ctrl+C themselves
+                    let is_interrupt_included =
+                        self.cli.subcommands.is_some() || self.cli.event.is_some();
+                    end_on_signals(is_interrupt_included, clean_up_terminal);
+                    chat = chat.thread(ThreadId::generate());
+                }
             }
         }
-        let result = self.stream_chat(chat, listener, &mut status).await;
+        let panel = AgentPanel::new(self.spinner.clone(), self.api.clone(), hint);
+        let result = self.stream_chat(chat, listener, panel, &mut status).await;
         let result = result.and(self.show_undelivered());
         // Also after an error, so that a later spinner does not show it.
         self.spinner.set_status(Vec::new());
@@ -4746,8 +4766,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     /// Lets the user write a message. Meanwhile the answer is read into the
-    /// buffer, because the agent waits until each part is read. Returns whether
-    /// the stream has ended.
+    /// buffer, because the agent waits until each part is read. Events of
+    /// subagents go to the panel. Returns whether the stream has ended.
     async fn write_message(
         &mut self,
         key: char,
@@ -4755,6 +4775,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         writer: &mut StreamingWriter<A>,
         stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
         buffer: &mut VecDeque<Result<ChatResponse>>,
+        panel: &mut AgentPanel<A>,
     ) -> Result<bool> {
         let was_paused = self.spinner.is_paused();
         self.spinner.pause();
@@ -4767,6 +4788,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             tokio::select! {
                 text = &mut input => break text,
                 message = stream.next(), if !is_ended => match message {
+                    Some(Ok(ChatResponse::Subagent { thread, event })) => {
+                        panel.apply(thread, event, Utc::now())
+                    }
                     Some(message) => buffer.push_back(message),
                     None => is_ended = true,
                 }
@@ -4796,6 +4820,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         &mut self,
         chat: ChatRequest,
         mut listener: Option<KeyListener>,
+        mut panel: AgentPanel<A>,
         status: &mut StatusLine,
     ) -> Result<()> {
         // Tools of slow MCP servers are normally there for the next message.
@@ -4808,34 +4833,75 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         // Always use streaming content writer
         let mut writer = StreamingWriter::new(self.spinner.clone(), self.api.clone());
 
+        let mut frames = interval(FRAME_INTERVAL);
+        frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Events of the main agent that the main screen cannot show yet
         let mut buffer = VecDeque::new();
         let mut is_ended = false;
         loop {
-            let message = match (buffer.pop_front(), &mut listener) {
-                (Some(message), _) => message,
-                (None, _) if is_ended => break,
-                (None, None) => match stream.next().await {
-                    Some(message) => message,
-                    None => break,
-                },
-                (None, Some(listener)) => tokio::select! {
+            if is_ended {
+                panel.close();
+            } else if let Some(listener) = &mut listener {
+                panel.follow(listener);
+            }
+            for title in panel.take_titles() {
+                writer.finish()?;
+                self.writeln_title(title)?;
+            }
+
+            let next = if panel.is_covered() {
+                None
+            } else {
+                buffer.pop_front()
+            };
+            let message = if let Some(message) = next {
+                message
+            } else if is_ended {
+                break;
+            } else {
+                tokio::select! {
                     message = stream.next() => match message {
-                        Some(message) => message,
-                        None => break,
-                    },
-                    key = listener.next_key() => {
-                        let Key::Message(key) = key else {
+                        Some(Ok(ChatResponse::Subagent { thread, event })) => {
+                            panel.apply(thread, event, Utc::now());
                             continue;
-                        };
-                        is_ended = self
-                            .write_message(key, listener, &mut writer, &mut stream, &mut buffer)
-                            .await?;
+                        }
+                        Some(message) if panel.is_covered() => {
+                            panel.defer(&message);
+                            buffer.push_back(message);
+                            continue;
+                        }
+                        Some(message) => message,
+                        None => {
+                            is_ended = true;
+                            continue;
+                        }
+                    },
+                    Some(key) = async { Some(listener.as_mut()?.next_key().await) } => {
+                        if let Some(listener) = &mut listener
+                            && let Some(key) = panel.press(key, listener)?
+                        {
+                            is_ended = self
+                                .write_message(
+                                    key,
+                                    listener,
+                                    &mut writer,
+                                    &mut stream,
+                                    &mut buffer,
+                                    &mut panel,
+                                )
+                                .await?;
+                        }
                         continue;
                     }
-                },
+                    _ = frames.tick(), if panel.is_active() => {
+                        panel.refresh(Utc::now())?;
+                        continue;
+                    }
+                }
             };
             if matches!(message, Ok(ChatResponse::Interrupt { .. })) {
                 // The question that follows uses the terminal
+                panel.clear();
                 listener = None;
                 writer.finish()?;
                 self.show_undelivered()?;
@@ -5069,7 +5135,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 status.remove_subagent(&conversation_id);
                 self.spinner.set_status(status.parts());
             }
-            // Only sent when the request has a thread
+            // The caller gives these to the panel
             ChatResponse::Subagent { .. } => {}
             ChatResponse::GenerationSpeed { speed } => {
                 status.set_speed(speed);

@@ -1,6 +1,3 @@
-// Not used before ui.rs opens the view
-#![allow(dead_code)]
-
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -564,11 +561,6 @@ impl<P: ConsoleWriter> View<P> {
         })
     }
 
-    /// Returns the subagent that is shown.
-    pub fn thread(&self) -> ThreadId {
-        self.thread
-    }
-
     /// Restores the normal screen. Dropping the view does the same.
     pub fn close(self) {}
 
@@ -587,7 +579,7 @@ impl<P: ConsoleWriter> View<P> {
             Key::PageDown => self.scroll.1 += 1,
             Key::Left => return self.show(threads.previous(Some(self.thread)), threads),
             Key::Right => return self.show(threads.next(Some(self.thread)), threads),
-            Key::Enter => return Outcome::Stay,
+            Key::Enter | Key::Wanted => return Outcome::Stay,
             Key::Escape => return Outcome::Close,
             Key::Message(c) => return Outcome::Message(c),
         }
@@ -1237,7 +1229,7 @@ mod tests {
             Key::Left,
             Key::Left,
         ]
-        .map(|key| (fixture.key(key), fixture.view.thread()));
+        .map(|key| (fixture.key(key), fixture.view.thread));
 
         let expected = [
             (Outcome::Stay, ids[0]),

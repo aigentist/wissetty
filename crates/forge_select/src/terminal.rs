@@ -64,6 +64,11 @@ impl TerminalUser {
     pub async fn enter() -> Self {
         TERMINAL.enter().await
     }
+
+    /// Returns whether a command or a prompt uses the terminal or waits for it.
+    pub fn is_active() -> bool {
+        TERMINAL.state().users > 0
+    }
 }
 
 impl Drop for TerminalUser {
