@@ -34,6 +34,7 @@ mod status_line;
 mod stream_renderer;
 mod terminal_output;
 mod title_display;
+mod tool_layout;
 mod tools_display;
 mod ui;
 mod update;

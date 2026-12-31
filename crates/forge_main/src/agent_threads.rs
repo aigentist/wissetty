@@ -158,7 +158,7 @@ impl Cleaner {
     }
 }
 
-fn clean(text: &str, is_styled: bool) -> String {
+pub(crate) fn clean(text: &str, is_styled: bool) -> String {
     let mut cleaned = String::with_capacity(text.len());
     Cleaner::default().append(&mut cleaned, text, is_styled);
     cleaned
@@ -166,7 +166,7 @@ fn clean(text: &str, is_styled: bool) -> String {
 
 /// Returns the text on one line and without characters that join others, which
 /// many terminals draw wider than they are measured.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let text = clean(text, false).replace(['\u{200b}', '\u{200d}', '\u{2060}', '\u{feff}'], "");
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -199,7 +199,7 @@ pub fn started_title(
         .timestamp(now)
 }
 
-fn agent_name(agent: &AgentId) -> String {
+pub(crate) fn agent_name(agent: &AgentId) -> String {
     one_line(&agent.as_str().to_case(Case::UpperSnake))
 }
 

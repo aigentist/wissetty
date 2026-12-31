@@ -23,8 +23,8 @@ use forge_display::MarkdownFormat;
 use forge_domain::{
     ActiveWorktree, AgentThread, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
     CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
-    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, ThreadId, TitleFormat,
-    ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
+    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, SubagentEvent, ThreadId,
+    TitleFormat, ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -59,8 +59,9 @@ use crate::prompt::{ForgePrompt, get_git_branch};
 use crate::shell::{SetupOptions, Shell, ShellRPrompt, ShellSpec, nerd_font_enabled};
 use crate::state::UIState;
 use crate::status_line::StatusLine;
-use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter};
+use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_width};
 use crate::title_display::TitleDisplayExt;
+use crate::tool_layout::{MAX_LINES, ToolLayout};
 use crate::tools_display::format_tools;
 use crate::utils::format_duration;
 use crate::{banner, clean_up_terminal, clipboard, terminal_output};
@@ -474,8 +475,24 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Events that the main screen cannot show yet. They are kept here, because
     /// Ctrl+C drops the turn.
     deferred: VecDeque<Result<ChatResponse>>,
+    /// Shows the calls of the running turn, if the setting is on
+    layout: Option<ToolLayout>,
     #[allow(dead_code)] // The guard is kept alive by being held in the struct
     _guard: forge_tracker::Guard,
+}
+
+/// Whether an event is still shown after Ctrl+C. The others only make sense
+/// while the turn runs.
+fn is_shown_later(message: &ChatResponse) -> bool {
+    match message {
+        ChatResponse::TaskMessage { .. } | ChatResponse::TaskReasoning { .. } => true,
+        ChatResponse::Subagent { event, .. } => match event {
+            SubagentEvent::Started { .. } | SubagentEvent::Finished { .. } => true,
+            SubagentEvent::Response(message) => is_shown_later(message),
+            SubagentEvent::CommandOutput(_) => false,
+        },
+        _ => false,
+    }
 }
 
 impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + Sync> UI<A, F> {
@@ -755,6 +772,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             image_support: ImageSupport::default(),
             canvas: None,
             deferred: VecDeque::new(),
+            layout: None,
             _guard: forge_tracker::init_tracing(env.log_path())?,
         })
     }
@@ -4905,6 +4923,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
         let mut status = self.status_line().await;
         self.spinner.set_status(status.parts());
+        let mut has_agent_view = false;
         let mut listener = None;
         let mut hint = None;
         if self.config.message_while_working || self.config.agent_view {
@@ -4927,6 +4946,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     self.spinner.set_hint(hint.clone());
                 }
                 if self.config.agent_view {
+                    has_agent_view = true;
                     // The other modes react to Ctrl+C themselves
                     let is_interrupt_included =
                         self.cli.subcommands.is_some() || self.cli.event.is_some();
@@ -4936,12 +4956,30 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 }
             }
         }
+        self.layout = self.config.tool_layout.then(|| {
+            ToolLayout::default()
+                .is_verbose(self.cli.verbose)
+                .has_agent_view(has_agent_view)
+        });
+        if self.layout.is_some() && !has_agent_view {
+            chat = chat.thread(AgentThread::new(ThreadId::generate()));
+        }
         let panel = AgentPanel::new(self.spinner.clone(), self.api.clone(), hint);
         let result = self.stream_chat(chat, listener, panel, &mut status).await;
         let result = result.and(self.show_undelivered());
         // Also after an error, so that a later spinner does not show it.
         self.spinner.set_status(Vec::new());
         result
+    }
+
+    fn streaming_writer(&self) -> StreamingWriter<A> {
+        let writer =
+            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
+        match (&self.layout, self.cli.verbose) {
+            (None, _) => writer,
+            (Some(_), true) => writer.reasoning_limit(usize::MAX),
+            (Some(_), false) => writer.reasoning_limit(MAX_LINES),
+        }
     }
 
     /// Returns how the images in an answer are shown, if the setting is on.
@@ -4957,14 +4995,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     /// Shows the output that arrived before Ctrl+C, while the main screen was
     /// covered.
     async fn show_deferred(&mut self) -> Result<()> {
-        let mut writer =
-            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
+        let mut writer = self.streaming_writer();
         let mut status = StatusLine::default();
         for message in std::mem::take(&mut self.deferred).into_iter().flatten() {
-            if matches!(
-                message,
-                ChatResponse::TaskMessage { .. } | ChatResponse::TaskReasoning { .. }
-            ) {
+            if is_shown_later(&message) {
                 self.handle_chat_response(message, &mut writer, &mut status)
                     .await?;
             }
@@ -4983,6 +5017,23 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
         }
         Ok(())
+    }
+
+    /// Returns what the main screen shows for an event of a subagent.
+    fn route(
+        &self,
+        panel: &mut AgentPanel<A>,
+        thread: ThreadId,
+        event: SubagentEvent,
+    ) -> Option<ChatResponse> {
+        let now = Utc::now();
+        match &self.layout {
+            None => panel.apply(thread, event, now),
+            Some(layout) if layout.is_agent_view() => panel
+                .apply(thread, event.clone(), now)
+                .map(|_| ChatResponse::Subagent { thread, event }),
+            Some(_) => Some(ChatResponse::Subagent { thread, event }),
+        }
     }
 
     /// Lets the user write a message. Meanwhile the answer is read and
@@ -5008,7 +5059,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 text = &mut input => break text,
                 message = stream.next(), if !is_ended => match message {
                     Some(Ok(ChatResponse::Subagent { thread, event })) => {
-                        self.deferred.extend(panel.apply(thread, event, Utc::now()).map(Ok))
+                        let message = self.route(panel, thread, event);
+                        self.deferred.extend(message.map(Ok));
                     }
                     Some(message) => self.deferred.push_back(message),
                     None => is_ended = true,
@@ -5051,8 +5103,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut stream = self.api.chat(chat).await?;
 
         // Always use streaming content writer
-        let mut writer =
-            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
+        let mut writer = self.streaming_writer();
 
         let mut frames = interval(FRAME_INTERVAL);
         frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -5078,8 +5129,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 tokio::select! {
                     message = stream.next() => match message {
                         Some(Ok(ChatResponse::Subagent { thread, event })) => {
-                            let title = panel.apply(thread, event, Utc::now());
-                            self.deferred.extend(title.map(Ok));
+                            let message = self.route(&mut panel, thread, event);
+                            self.deferred.extend(message.map(Ok));
                             continue;
                         }
                         Some(message) if panel.is_covered() => {
@@ -5250,7 +5301,26 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         if message.is_empty() {
             return Ok(());
         }
+        let has_layout = self.layout.is_some();
+        let message = match &mut self.layout {
+            Some(layout) => {
+                if let Some(text) = layout.show(&message, term_width(), Utc::now()) {
+                    writer.finish()?;
+                    self.writeln(text)?;
+                }
+                match message {
+                    ChatResponse::Subagent { event: SubagentEvent::Response(message), .. } => {
+                        *message
+                    }
+                    message => message,
+                }
+            }
+            None => message,
+        };
         match message {
+            ChatResponse::TaskMessage {
+                content: ChatResponseContent::ToolInput(_) | ChatResponseContent::ToolOutput(_),
+            } if has_layout => {}
             ChatResponse::TaskMessage { content } => match content {
                 ChatResponseContent::ToolInput(title) => {
                     writer.finish()?;
@@ -5362,7 +5432,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 status.remove_subagent(&conversation_id);
                 self.spinner.set_status(status.parts());
             }
-            // The caller gives these to the panel
+            // The panel or the layout shows these
             ChatResponse::Subagent { .. } => {}
             ChatResponse::GenerationSpeed { speed } => {
                 status.set_speed(speed);

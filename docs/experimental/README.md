@@ -19,6 +19,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Worktree for the agent](agent-worktree.md) | The agent works in its own git worktree when you ask for it | `agent_worktree` |
 | [Images in the terminal](images.md) | Images of the conversation are shown in Kitty and Ghostty | `inline_images` |
 | [Agent view](agent-view.md) | You see each subagent in a row and can watch it work | `agent_view` |
+| [Tool layout](tool-layout.md) | Clear headers for tools and agents, with their output below | `tool_layout` |
 
 ## Turn an experiment on or off
 
@@ -33,6 +34,7 @@ Experiments ❯
 ▌ [off]  Worktree for the agent          The agent works in its own git worktree when you ask for it
 ▌ [off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty
 ▌ [off]  Agent view                      You see each subagent in a row and can watch it work
+▌ [off]  Tool layout                     Clear headers for tools and agents, with their output below
 ```
 
 `Enter` switches the selected experiment and saves the change in your [configuration file](../configuration.md#find-your-configuration) at once. The list stays open until you press `Esc`. In the interactive mode the change applies from your next message. Other sessions that are already running keep their state until you restart them.

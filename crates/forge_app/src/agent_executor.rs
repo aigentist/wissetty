@@ -1147,7 +1147,8 @@ mod tests {
                     .replies("deeper", [Err("no connection")]),
             );
             let (events, _) = run(&services, Some(thread)).await;
-            actual.push(events.contains(&"[look] failed HELPER [Agent] no connection".to_string()));
+            let failure = "[look] failed HELPER [Agent] no connection";
+            actual.push(events.iter().any(|event| event == failure));
         }
 
         let expected = vec![true, false];

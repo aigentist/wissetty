@@ -1,0 +1,77 @@
+# Tool layout
+
+Every call of a tool, an MCP server or an agent gets the same header, with its output indented below. This is an [experimental feature](README.md): it is off by default and can change or be removed.
+
+## Turn the tool layout on or off
+
+For one start:
+
+```bash
+WISSETTY_TOOL_LAYOUT=true wissetty
+```
+
+In [ZSH](../zsh.md) and [Bash](../bash.md), for all `:` prompts of the current shell:
+
+```bash
+export WISSETTY_TOOL_LAYOUT=true
+```
+
+Permanently, choose **Tool layout** in the list of [`/experiments` or `:experiments`](README.md#turn-an-experiment-on-or-off), or set it in the configuration file:
+
+```toml
+tool_layout = true
+```
+
+## What you see
+
+```text
+✻ Thinking
+  The test fails because the token is read twice.
+  I compare the two places first.
+  Then I run the tests again.
+  … +12 lines
+
+● Execute  cargo test                                      20:27:30
+  │ error: test failed
+  ✗ exit code 101
+
+● SAGE [Agent]                                             20:28:02
+  │ Compare the two parsers
+  │ and list the differences.
+  ● Read  src/parser.rs                                    20:28:04
+```
+
+- The header has the name of the tool in bold, its parameters and the time. Parameters that do not fit continue below it.
+- Output stands behind `│`. The agent gets it without this sign.
+- The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
+- Reasoning and the task of a subagent are shortened to three lines. Start Wissetty with `--verbose` to see everything.
+
+| Sign | Meaning |
+| --- | --- |
+| `●` cyan | Reads or searches |
+| `●` green | Changes a file |
+| `●` magenta | Removes something or starts an agent |
+| `●` blue | Runs a command |
+| `●` white | Calls an MCP tool |
+| `✗` red | Failed, with the exit code or the first line of the error |
+| `⊘` yellow | Blocked by a [hook](../customization.md#run-your-own-commands-with-hooks), with the reason |
+
+The header is printed before the call runs, so a failure appears below the output and does not change the header. If something else was printed in between, the failure gets its own header.
+
+With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view itself keeps its own look. Without the agent view, commands of subagents can ask you for input as before.
+
+The variable `NO_COLOR` turns the colours off; the signs stay.
+
+## Limits
+
+- A long line of output that the terminal wraps has `│` only on its first row.
+- After you type an answer to a command, its next line can lack the `│`, because the terminal prints your `Enter` itself.
+- A program that moves the cursor, such as a full-screen program, can overwrite the `│`.
+- The first frame of a progress bar as wide as the terminal can leave one extra row.
+- When several subagents run commands without the agent view, output can stand below the header of another one, and rests of the status line can stay behind it. This also happens without the tool layout.
+- Subagents of the same kind have the same name in the headers.
+- The output of `:` commands and of commands that you run yourself does not change.
+
+## Background
+
+[Issue #423](https://github.com/aigentist/wissetty/issues/423).

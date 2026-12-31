@@ -776,14 +776,14 @@ impl<P: ConsoleWriter> View<P> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WrapMode {
+pub(crate) enum WrapMode {
     /// Breaks at spaces if possible.
     Words,
     /// Fills each row.
     Characters,
 }
 
-fn wrap_all(text: &str, width: usize, mode: WrapMode) -> Vec<String> {
+pub(crate) fn wrap_all(text: &str, width: usize, mode: WrapMode) -> Vec<String> {
     text.lines()
         .flat_map(|line| wrap(line, width, mode, false))
         .collect()
