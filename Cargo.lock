@@ -2089,7 +2089,10 @@ dependencies = [
  "forge_services",
  "forge_stream",
  "futures",
+ "pretty_assertions",
  "serde_json",
+ "tempfile",
+ "tokio",
  "url",
 ]
 
@@ -2295,6 +2298,7 @@ dependencies = [
 name = "forge_infra"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
  "anyhow",
  "async-trait",
  "aws-config",
@@ -2334,6 +2338,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
 ]
 

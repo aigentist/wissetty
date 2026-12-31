@@ -17,13 +17,14 @@ use tokio::time::Instant;
 
 use crate::mcp::tool::McpExecutor;
 
-fn generate_mcp_tool_name(server_name: &ServerName, tool_name: &ToolName) -> ToolName {
-    let sanitized_server_name = ToolName::sanitized(server_name.to_string().as_str());
-    let sanitized_tool_name = tool_name.clone().into_sanitized();
+/// Returns the start of the names of all tools of a server.
+pub(super) fn mcp_tool_prefix(server_name: &ServerName) -> String {
+    format!("mcp_{}_tool_", ToolName::sanitized(server_name))
+}
 
-    ToolName::new(format!(
-        "mcp_{sanitized_server_name}_tool_{sanitized_tool_name}"
-    ))
+fn generate_mcp_tool_name(server_name: &ServerName, tool_name: &ToolName) -> ToolName {
+    let tool_name = tool_name.clone().into_sanitized();
+    ToolName::new(format!("{}{tool_name}", mcp_tool_prefix(server_name)))
 }
 
 /// How long a chat waits for the servers, counted from the moment when
@@ -40,6 +41,7 @@ pub struct ForgeMcpService<M, I, C> {
     previous_config_hash: Arc<Mutex<u64>>,
     connecting: Arc<RwLock<Connecting>>,
     init_lock: Arc<Mutex<()>>,
+    session_servers: Vec<ServerName>,
     manager: Arc<M>,
     infra: Arc<I>,
 }
@@ -53,6 +55,7 @@ impl<M, I, C> Clone for ForgeMcpService<M, I, C> {
             previous_config_hash: self.previous_config_hash.clone(),
             connecting: self.connecting.clone(),
             init_lock: self.init_lock.clone(),
+            session_servers: self.session_servers.clone(),
             manager: self.manager.clone(),
             infra: self.infra.clone(),
         }
@@ -121,9 +124,18 @@ where
             previous_config_hash: Arc::new(Mutex::new(Default::default())),
             connecting: Arc::new(RwLock::new(Connecting::new(HashSet::new()).0)),
             init_lock: Arc::new(Mutex::new(())),
+            session_servers: Vec::new(),
             manager,
             infra,
         }
+    }
+
+    /// Sets the names of the servers that only this session uses. With them the
+    /// list of tools is never read from or written to the store, and every
+    /// chat waits for them.
+    pub fn session_servers(mut self, names: Vec<ServerName>) -> Self {
+        self.session_servers = names;
+        self
     }
 
     async fn is_config_modified(&self, config: &McpConfig) -> bool {
@@ -264,7 +276,9 @@ where
     /// Stores the complete list. Keeps a list that is already stored, because a
     /// server that is down for a moment must not remove its tools from it.
     async fn store_list(&self, key: &(&'static str, u64)) -> anyhow::Result<()> {
-        if self.infra.cache_get::<_, McpServers>(key).await?.is_none() {
+        if self.session_servers.is_empty()
+            && self.infra.cache_get::<_, McpServers>(key).await?.is_none()
+        {
             self.infra.cache_set(key, &self.current().await).await?;
         }
         Ok(())
@@ -387,7 +401,9 @@ where
 
         // Check if cache is valid (exists and not expired)
         let key = stored_list_key(&trusted_mcp);
-        if let Some(cache) = self.infra.cache_get::<_, McpServers>(&key).await? {
+        if self.session_servers.is_empty()
+            && let Some(cache) = self.infra.cache_get::<_, McpServers>(&key).await?
+        {
             return Ok(cache);
         }
 
@@ -395,7 +411,12 @@ where
         let connecting = self.connecting().await;
         match wait {
             McpWait::All => connecting.all().await,
-            McpWait::Briefly => connecting.briefly().await,
+            McpWait::Briefly => {
+                for name in &self.session_servers {
+                    connecting.clone().server(name).await;
+                }
+                connecting.briefly().await
+            }
         }
         Ok(self.current().await)
     }
@@ -832,6 +853,20 @@ mod tests {
             vec!["echo".to_string(), "slow".to_string()],
             1,
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_chat_waits_for_servers_of_the_session_and_stores_nothing() {
+        let infra = MockInfra::default();
+        let fixture = fixture(&["fast", "slow"], &infra)
+            .session_servers(vec![ServerName::from("slow".to_string())]);
+
+        let servers = fixture.get_mcp_servers(McpWait::Briefly).await.unwrap();
+        fixture.connecting().await.all().await;
+
+        let actual = (with_tools(&servers), infra.stored.lock().unwrap().len());
+        let expected = (vec!["fast".to_string(), "slow".to_string()], 0);
         assert_eq!(actual, expected);
     }
 

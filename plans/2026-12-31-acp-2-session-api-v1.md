@@ -11,24 +11,24 @@
 
 ## Status
 
-- Done: design
-- Next: task 1, after part 1
+- Done: design, tasks 1–4
+- Next: review of the code, then part 3
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Accept MCP servers for one session in `ForgeMcpManager` (`crates/forge_services/src/mcp/manager.rs:25`), only in memory.
+- [x] 1. Accept MCP servers for one session in `ForgeMcpManager` (`crates/forge_services/src/mcp/manager.rs:25`), only in memory.
   - Only `read_trusted_mcp_config` adds them, which names the servers to connect. Reads and writes of the stored configuration do not see them.
   - A configured server whose tools would get the same names (`generate_mcp_tool_name`, `crates/forge_services/src/mcp/service.rs:20`) wins, and the log names only this one.
   - With such servers, `ForgeMcpService` neither reads nor stores the tool list (`service.rs:266`, `:390`). Without a stored list a slow server would miss the first prompt, so it waits for these servers until they are connected or have failed, and not only 2 seconds (`:31`).
   - Tests: servers are added, equal names, reads of the stored configuration, nothing stored, a server that needs more than 2 seconds.
-- [ ] 2. Keep the configuration of a server out of logs and errors in `crates/forge_infra/src/mcp_client.rs`, for all servers.
+- [x] 2. Keep the configuration of a server out of logs and errors in `crates/forge_infra/src/mcp_client.rs`, for all servers.
   - One function replaces an absolute path of the command, the URL and the values of arguments, `env` and headers of the own configuration in a text. Headers count with their templates resolved, a bearer token also alone, and the access and refresh token of a stored login too. Values are also found in the form in which JSON escapes them, values of several lines also line by line, and the values in the query of the URL and after `=` in an argument also alone.
   - It is applied to every log line, including stderr of the server, to returned errors, and to results that the server marks as errors (`tool_output`, `:408`), because failed calls are logged (`crates/forge_app/src/hooks/tracing.rs:121`). Errors are replaced only after the code has checked their type.
-  - Test: a server that repeats its secret in stderr, in an error and in a result marked as an error; a refresh of a login that fails. `test_missing_login_has_no_version_hint` (`:2037`) expects the replaced URL.
-- [ ] 3. Add `ForgeAPI::init_session(SessionOptions)` next to `init` (`crates/forge_api/src/forge_api.rs:53`), with directory, config, MCP servers and permission channel. A public type alias names the returned instance, so that `forge_acp` can store it without other crates. Depends on 1.
+  - Test: a server that repeats its secret in stderr, in an error and in a result marked as an error; a refresh of a login that fails. Messages that showed the user the URL of the server name `mcp login <name>` instead.
+- [x] 3. Add `ForgeAPI::init_session(SessionOptions)` next to `init` (`crates/forge_api/src/forge_api.rs:53`), with directory, config, MCP servers and permission channel. A public type alias names the returned instance, so that `forge_acp` can store it without other crates. Depends on 1.
   - Test: two instances do not see each other's directory and servers.
-- [ ] 4. Add `MpscStream::cancel` (`crates/forge_stream/src/mpsc_stream.rs`): it aborts the task like a drop, and waits until the task has ended. That also ends its command, and the terminal does not change.
+- [x] 4. Add `MpscStream::cancel` (`crates/forge_stream/src/mpsc_stream.rs`): it aborts the task like a drop, and waits until the task has ended. That also ends its command, and the terminal does not change.
   - Nothing is saved at the cancel: the orchestrator saves the prompt before the first request to the model (`crates/forge_app/src/orch.rs:336`) and the context after every round of tools.
   - Tests: `cancel` returns only after the task ended; cancel during the first request keeps the prompt; a worktree created just before the cancel stays active; the next turn continues the conversation.
 

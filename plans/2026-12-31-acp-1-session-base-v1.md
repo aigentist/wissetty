@@ -11,8 +11,8 @@ The services can work for a session that has its own directory and gets its perm
 
 ## Status
 
-- Done: design, tasks 1–4
-- Next: review of the code, then part 2
+- Done: design, tasks 1–4, review of the code
+- Next: part 2
 - Open questions: none
 
 ## Implementation Plan

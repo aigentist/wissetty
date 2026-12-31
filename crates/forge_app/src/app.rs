@@ -422,3 +422,121 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         self.services.latest_models(provider).await
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_services::{Parts, Reply, TestServices};
+
+    fn answer(text: &str) -> Reply {
+        Ok(vec![
+            ChatCompletionMessage::assistant(Content::part(text)).finish_reason(FinishReason::Stop),
+        ])
+    }
+
+    /// Services with a saved conversation whose model answers only the
+    /// prepared requests.
+    fn services(conversation: &Conversation) -> Parts {
+        let agent = Agent::new(
+            AgentId::WISSETTY,
+            ProviderId::ANTHROPIC,
+            ModelId::new("test-model"),
+        )
+        .tool_supported(true)
+        .tools(vec![ToolKind::Worktree.name()]);
+        Parts::default()
+            .agent(agent)
+            .config(
+                ForgeConfig::default()
+                    .agent_worktree(true)
+                    .max_parallel_file_reads(1usize)
+                    .tool_timeout_secs(60u64),
+            )
+            .conversation(conversation.clone())
+            .is_silent(true)
+    }
+
+    async fn chat(
+        services: &TestServices,
+        id: ConversationId,
+        prompt: &str,
+    ) -> MpscStream<Result<ChatResponse>> {
+        ForgeApp::new(Arc::new(services.clone()))
+            .chat(AgentId::WISSETTY, ChatRequest::new(Event::new(prompt), id))
+            .await
+            .unwrap()
+    }
+
+    /// Returns the role and the text of the saved messages after the system
+    /// prompt.
+    fn saved_messages(services: &TestServices, id: &ConversationId) -> Vec<(Role, String)> {
+        let context = services.saved(id).context.unwrap_or_default();
+        context
+            .messages
+            .iter()
+            .filter_map(|message| match &message.message {
+                ContextMessage::Text(text) if text.role != Role::System => {
+                    Some((text.role, text.content.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn test_next_turn_continues_after_a_cancel() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let id = conversation.id;
+        let parts = services(&conversation).replies("second", [answer("done")]);
+        let fixture = TestServices::new(parts);
+
+        let stream = chat(&fixture, id, "first").await;
+        while saved_messages(&fixture, &id).is_empty() {
+            tokio::task::yield_now().await;
+        }
+        stream.cancel().await;
+        let cancelled = saved_messages(&fixture, &id);
+        let responses = chat(&fixture, id, "second").await.collect::<Vec<_>>().await;
+        let actual = (cancelled, saved_messages(&fixture, &id));
+
+        assert!(responses.iter().all(Result::is_ok));
+        let first = (Role::User, "first".to_string());
+        let expected = (
+            vec![first.clone()],
+            vec![
+                first,
+                (Role::User, "second".to_string()),
+                (Role::Assistant, "done".to_string()),
+            ],
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_cancel_keeps_a_new_worktree() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let call = ToolCallFull::new(ToolKind::Worktree.name())
+            .arguments(json!({"action": "create", "branch": "topic"}));
+        let reply = ChatCompletionMessage::assistant(Content::part("")).add_tool_call(call);
+        let parts = services(&conversation).replies("first", [Ok(vec![reply])]);
+        let fixture = TestServices::new(parts);
+
+        let mut stream = chat(&fixture, conversation.id, "first").await;
+        while let Some(response) = stream.next().await {
+            match response.unwrap() {
+                ChatResponse::ToolCallStart { notifier, .. } => notifier.notify_one(),
+                ChatResponse::ToolCallEnd(_) => break,
+                _ => {}
+            }
+        }
+        stream.cancel().await;
+        let actual = fixture.saved(&conversation.id).metrics.worktree;
+
+        let expected = Some(ActiveWorktree::new("/project/topic", "topic", "/project"));
+        assert_eq!(actual, expected);
+    }
+}

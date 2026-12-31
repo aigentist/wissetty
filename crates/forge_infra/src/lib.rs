@@ -17,6 +17,7 @@ mod inquire;
 mod interaction;
 mod kv_storage;
 mod mcp_client;
+mod mcp_redaction;
 mod mcp_server;
 mod private_file;
 mod process_tree;
