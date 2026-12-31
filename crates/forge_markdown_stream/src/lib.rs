@@ -43,7 +43,7 @@ use literal::protect_literals;
 pub use renderer::Renderer;
 pub use repair::repair_line;
 pub use streamdown_parser::Parser;
-pub use theme::{Style, Theme};
+pub use theme::{Style, Theme, is_remote_image};
 
 /// Streaming markdown renderer for terminal output.
 ///
@@ -77,6 +77,24 @@ impl<W: Write> StreamdownRenderer<W> {
         }
     }
 
+    /// Sets whether the URL of a remote image is shown next to its placeholder
+    /// and the addresses of all images are kept for [`Self::take_images`]. It
+    /// is off by default.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_on` - Whether they are shown and kept
+    pub fn image_urls(mut self, is_on: bool) -> Self {
+        self.renderer.set_image_urls(is_on);
+        self
+    }
+
+    /// Returns the addresses of the images in what was rendered since the last
+    /// call. The images of a table follow after its end.
+    pub fn take_images(&mut self) -> Vec<String> {
+        self.renderer.take_images()
+    }
+
     /// Push a token to the renderer.
     ///
     /// Tokens are buffered until a complete line is received, then rendered.
@@ -94,8 +112,8 @@ impl<W: Write> StreamdownRenderer<W> {
     }
 
     /// Finish rendering, flushing any remaining buffered content.
-    /// Returns the underlying writer.
-    pub fn finish(mut self) -> io::Result<()> {
+    /// Returns the addresses of the images that were not taken yet.
+    pub fn finish(mut self) -> io::Result<Vec<String>> {
         if !self.line_buffer.is_empty() {
             let line = std::mem::take(&mut self.line_buffer);
             self.render_line(&line)?;
@@ -103,7 +121,7 @@ impl<W: Write> StreamdownRenderer<W> {
         for event in self.parser.finalize() {
             self.renderer.render_event(&event)?;
         }
-        Ok(())
+        Ok(self.renderer.take_images())
     }
 
     fn render_line(&mut self, line: &str) -> io::Result<()> {
@@ -240,6 +258,91 @@ mod tests {
         let actual = fixture_rendered_output(fixture, 12);
         let expected = concat!("│ │ supercal\n", "│ │ ifragili\n", "│ │ stic");
 
+        assert_eq!(actual, expected);
+    }
+
+    const IMAGES: &str = "# ![a](h.png)\n\nText ![b](~/my_p.png) and ![c](https://e.f/c_1.png)\n\n- ![d](l.png)\n\n> ![e](q.png)\n\n| ![f](t.png) |\n| --- |\n| ![g](u.png) |\n\n```md\n![h](code.png)\n```\n\n`![i](code.png)`\n\n![j](last.png)";
+
+    #[test]
+    fn test_images_are_kept_from_each_kind_of_block() {
+        let mut output = Vec::new();
+        let mut fixture = StreamdownRenderer::new(&mut output, 80).image_urls(true);
+        for chunk in IMAGES.as_bytes().chunks(3) {
+            fixture.push(std::str::from_utf8(chunk).unwrap()).unwrap();
+        }
+        let mut actual = fixture.take_images();
+        actual.extend(fixture.finish().unwrap());
+        let expected = [
+            "h.png",
+            "~/my_p.png",
+            "https://e.f/c_1.png",
+            "l.png",
+            "q.png",
+            "t.png",
+            "u.png",
+            "last.png",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_images_follow_after_their_line_or_table() {
+        let mut fixture = StreamdownRenderer::new(Vec::new(), 80).image_urls(true);
+        let actual: Vec<_> = [
+            "![a](a.png)",
+            " text\n",
+            "| ![b](b.png) |\n",
+            "| --- |\n",
+            "\n",
+        ]
+        .into_iter()
+        .map(|chunk| {
+            fixture.push(chunk).unwrap();
+            fixture.take_images()
+        })
+        .collect();
+        let expected = [vec![], vec!["a.png"], vec![], vec![], vec!["b.png"]];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_only_remote_images_show_their_url() {
+        let mut output = Vec::new();
+        let mut fixture = StreamdownRenderer::new(&mut output, 80).image_urls(true);
+        fixture
+            .push("![a](https://e.f/a\u{7}_1.png) ![b](//e.f/b.png) ![c](c.png)\n")
+            .unwrap();
+        fixture.finish().unwrap();
+        let actual = String::from_utf8(output).unwrap();
+        assert!(!actual.contains('\u{7}'));
+        let actual = String::from_utf8(strip_ansi_escapes::strip(actual)).unwrap();
+        let expected = "[🖼 a] (https://e.f/a_1.png) [🖼 b] (//e.f/b.png) [🖼 c]\n";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_addresses_in_a_first_level_heading_keep_their_case() {
+        let mut output = Vec::new();
+        let mut fixture = StreamdownRenderer::new(&mut output, 80).image_urls(true);
+        fixture
+            .push("# One ![two](https://e.f/Two.png) [three](https://e.f/Three)\n")
+            .unwrap();
+        fixture.finish().unwrap();
+        let actual = strip_ansi_escapes::strip_str(String::from_utf8(output).unwrap());
+        let expected = "# ONE [🖼 TWO] (https://e.f/Two.png) THREE (https://e.f/Three)";
+        assert_eq!(actual.trim(), expected);
+    }
+
+    #[test]
+    fn test_images_are_only_placeholders_by_default() {
+        let mut output = Vec::new();
+        let mut fixture = StreamdownRenderer::new(&mut output, 80);
+        fixture
+            .push("![a](https://e.f/a.png) ![b](b.png)\n")
+            .unwrap();
+        let images = fixture.finish().unwrap();
+        let actual = (String::from_utf8(output).unwrap(), images);
+        let expected = ("[🖼 a] [🖼 b]\n".to_string(), vec![]);
         assert_eq!(actual, expected);
     }
 

@@ -335,6 +335,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub agent_worktree: bool,
 
+    /// Experimental: whether images of the conversation are shown in the
+    /// terminal, if it is Kitty or Ghostty. Defaults to `false`.
+    #[serde(default)]
+    pub inline_images: bool,
+
     /// Experimental: whether each subagent has a row below the status line and
     /// a live view, instead of writing to the main output. Commands of
     /// subagents then run without a terminal. Defaults to `false`.
@@ -382,6 +387,7 @@ impl ForgeConfig {
             Experiment::MessageWhileWorking => self.message_while_working,
             Experiment::McpCommands => self.mcp_commands,
             Experiment::AgentWorktree => self.agent_worktree,
+            Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
         }
     }
@@ -398,6 +404,7 @@ impl ForgeConfig {
             Experiment::MessageWhileWorking => self.message_while_working = on,
             Experiment::McpCommands => self.mcp_commands = on,
             Experiment::AgentWorktree => self.agent_worktree = on,
+            Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
         }
     }

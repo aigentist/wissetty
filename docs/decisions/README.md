@@ -39,7 +39,8 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0033 | 2026-12-30 | [A long paste is collected and shown as a placeholder](0033-2026-12-30-paste-placeholder.md) | in force | [#390](https://github.com/aigentist/wissetty/issues/390) |
 | 0034 | 2026-12-31 | [ZSH and Bash show a long paste as a placeholder](0034-2026-12-31-shell-paste-placeholder.md) | in force | [#400](https://github.com/aigentist/wissetty/issues/400) |
 | 0035 | 2026-12-30 | [The agent gets its own worktree through a tool, as an experiment](0035-2026-12-30-agent-worktree.md) | in force | [#351](https://github.com/aigentist/wissetty/issues/351) |
-| 0036 | 2026-12-31 | [Subagents have rows and a view, and their commands no terminal](0036-2026-12-31-agent-view.md) | in force | [#236](https://github.com/aigentist/wissetty/issues/236) |
+| 0036 | 2026-12-31 | [Images are drawn only in terminals known by name, as an experiment](0036-2026-12-31-images-in-the-terminal.md) | in force | [#380](https://github.com/aigentist/wissetty/issues/380) |
+| 0037 | 2026-12-31 | [Subagents have rows and a view, and their commands no terminal](0037-2026-12-31-agent-view.md) | in force | [#236](https://github.com/aigentist/wissetty/issues/236) |
 
 ## Add a record
 

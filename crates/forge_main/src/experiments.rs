@@ -79,6 +79,7 @@ mod tests {
             "[off]  Messages while the agent works  You write to the agent without stopping it",
             "[off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers",
             "[off]  Worktree for the agent          The agent works in its own git worktree when you ask for it",
+            "[off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty",
             "[off]  Agent view                      You see each subagent in a row and can watch it work",
         ];
         assert_eq!(displays(actual), expected);
@@ -103,6 +104,7 @@ mod tests {
             "[off]       Messages while the agent works  You write to the agent without stopping it",
             "[off]       MCP commands                    Commands such as mcp and mcp-login for your MCP servers",
             "[off]       Worktree for the agent          The agent works in its own git worktree when you ask for it",
+            "[off]       Images in the terminal          Images of the conversation are shown in Kitty and Ghostty",
             "[off]       Agent view                      You see each subagent in a row and can watch it work",
             "[built in]  Alpha                           Always on since 1.3.0",
             "[removed]   Beta                            Removed in 1.4.0: Nobody used it",

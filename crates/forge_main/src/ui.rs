@@ -21,10 +21,10 @@ use forge_app::{AllProviderModels, CommitResult, ToolResolver, summarize_provide
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_display::MarkdownFormat;
 use forge_domain::{
-    ActiveWorktree, AuthMethod, ChatResponseContent, CommandHookFile, CommandHookStatus,
-    ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, Experiment, InvalidDefinition,
-    ListedWorktree, MessageQueue, ProviderModels, Role, ThreadId, TitleFormat, UserCommand,
-    WorktreeLosses, WorktreeRemoval, env_var,
+    ActiveWorktree, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
+    CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
+    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, ThreadId, TitleFormat,
+    ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -49,6 +49,7 @@ use crate::editor::ReadLineError;
 use crate::error::UIError;
 use crate::experiments::experiment_rows;
 use crate::info::{Info, format_path_for_display};
+use crate::inline_image::{Canvas, ImageSupport};
 use crate::input::Console;
 use crate::key_listener::KeyListener;
 use crate::live_input::ask_for_message;
@@ -58,7 +59,7 @@ use crate::prompt::{ForgePrompt, get_git_branch};
 use crate::shell::{SetupOptions, Shell, ShellRPrompt, ShellSpec, nerd_font_enabled};
 use crate::state::UIState;
 use crate::status_line::StatusLine;
-use crate::stream_renderer::{SharedSpinner, StreamingWriter};
+use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter};
 use crate::title_display::TitleDisplayExt;
 use crate::tools_display::format_tools;
 use crate::utils::format_duration;
@@ -467,6 +468,9 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Messages for the running turn. They are kept here so that they can be
     /// shown when the turn is interrupted.
     messages: Option<MessageQueue>,
+    image_support: ImageSupport,
+    /// Draws the pictures of the running turn, if the terminal can show them
+    canvas: Option<Canvas>,
     /// Events that the main screen cannot show yet. They are kept here, because
     /// Ctrl+C drops the turn.
     deferred: VecDeque<Result<ChatResponse>>,
@@ -748,6 +752,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             markdown: MarkdownFormat::new(),
             config,
             messages: None,
+            image_support: ImageSupport::default(),
+            canvas: None,
             deferred: VecDeque::new(),
             _guard: forge_tracker::init_tracing(env.log_path())?,
         })
@@ -841,6 +847,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         if let Some(input) = input {
             self.spinner.start(None)?;
             tokio::select! {
+                // The query for images blocks, so Ctrl+C must be watched before
+                biased;
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!("User interrupted operation with Ctrl+C");
                     self.spinner.reset();
@@ -864,6 +872,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             match command {
                 Ok(command) => {
                     tokio::select! {
+                        // The query for images blocks, so Ctrl+C must be watched before
+                        biased;
                         _ = tokio::signal::ctrl_c() => {
                             self.spinner.reset();
                             tracing::info!("User interrupted operation with Ctrl+C");
@@ -4867,7 +4877,32 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         status
     }
 
+    /// Shows the attached images of a message. One that cannot be shown is left
+    /// out, because the agent reports what is wrong with an attachment.
+    fn show_attached_images(&mut self, text: &str) -> Result<()> {
+        let Some(canvas) = self.canvas else {
+            return Ok(());
+        };
+        for tag in Attachment::parse_all(text) {
+            let path = self.state.cwd.join(&tag.path);
+            match canvas.draw_file(&path, self.config.max_file_size_bytes) {
+                Ok(picture) => self.writeln(picture)?,
+                Err(error) => tracing::debug!(%error, "Attachment is not shown as an image"),
+            }
+        }
+        Ok(())
+    }
+
     async fn on_chat(&mut self, mut chat: ChatRequest) -> Result<()> {
+        self.canvas = None;
+        if self.config.inline_images {
+            // Before the key listener, which would read the answers of the
+            // terminal
+            self.canvas = self.image_support.canvas().await;
+            if let Some(EventValue::Text(prompt)) = &chat.event.value {
+                self.show_attached_images(prompt)?;
+            }
+        }
         let mut status = self.status_line().await;
         self.spinner.set_status(status.parts());
         let mut listener = None;
@@ -4908,10 +4943,21 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         result
     }
 
+    /// Returns how the images in an answer are shown, if the setting is on.
+    fn answer_images(&self) -> Option<AnswerImages> {
+        self.config.inline_images.then(|| AnswerImages {
+            // The agent chooses these paths without asking for permission
+            canvas: self.canvas.filter(|_| !self.config.restricted),
+            directory: self.state.cwd.clone(),
+            max_bytes: self.config.max_file_size_bytes,
+        })
+    }
+
     /// Shows the output that arrived before Ctrl+C, while the main screen was
     /// covered.
     async fn show_deferred(&mut self) -> Result<()> {
-        let mut writer = StreamingWriter::new(self.spinner.clone(), self.api.clone());
+        let mut writer =
+            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
         let mut status = StatusLine::default();
         for message in std::mem::take(&mut self.deferred).into_iter().flatten() {
             if matches!(
@@ -4977,7 +5023,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         match text {
             Ok(Some(text)) => {
                 writer.finish()?;
-                self.writeln_title(TitleFormat::info("Queued").sub_title(text))?;
+                self.writeln_title(TitleFormat::info("Queued").sub_title(&text))?;
+                self.show_attached_images(&text)?;
             }
             Ok(None) => {}
             Err(error) => {
@@ -5003,7 +5050,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut stream = self.api.chat(chat).await?;
 
         // Always use streaming content writer
-        let mut writer = StreamingWriter::new(self.spinner.clone(), self.api.clone());
+        let mut writer =
+            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
 
         let mut frames = interval(FRAME_INTERVAL);
         frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -5239,7 +5287,18 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 // stdout from appearing before the tool name is printed.
                 drop(_guard);
             }
-            ChatResponse::ToolCallEnd(_) => {
+            ChatResponse::ToolCallEnd(result) => {
+                for value in result.output.values {
+                    if let (Some(canvas), ToolValue::Image(image)) = (self.canvas, value) {
+                        writer.finish()?;
+                        match canvas.draw_base64(image.data()) {
+                            Ok(picture) => self.writeln(picture)?,
+                            Err(error) => {
+                                tracing::debug!(%error, "Result of a tool is not shown")
+                            }
+                        }
+                    }
+                }
                 self.spinner.start(None)?;
                 if !self.cli.verbose {
                     return Ok(());

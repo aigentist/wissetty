@@ -161,6 +161,8 @@ Wissetty also connects to:
 - web pages that the agent opens. The request comes from your computer, and `robots.txt` is respected.
 - the MCP servers you configured
 
+With the experiment [Images in the terminal](experimental/images.md), Wissetty sends the images of the conversation to your terminal, also over SSH. An image on the internet is not downloaded. The tmux setting for this lets every program in a visible pane send any control sequence to the terminal.
+
 Over SSH, `/copy` and `:copy` send the last answer to your terminal. The tmux setting for this also gives other programs access to the clipboard, see [Copy over SSH](zsh.md#copy-over-ssh).
 
 With a [local model server](providers.md#sign-in-and-out) your prompts stay on your machine or network.

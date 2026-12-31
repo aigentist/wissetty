@@ -86,6 +86,7 @@ max_attempts = 5
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
 | `mcp_commands` | `false` | [Experimental](experimental/README.md): [commands for your MCP servers](experimental/mcp-commands.md) such as `:mcp` and `:mcp-login` |
 | `agent_worktree` | `false` | [Experimental](experimental/README.md): let the agent work in [its own git worktree](experimental/agent-worktree.md) when you ask for it |
+| `inline_images` | `false` | [Experimental](experimental/README.md): show the [images of the conversation](experimental/images.md) in Kitty and Ghostty |
 | `agent_view` | `false` | [Experimental](experimental/README.md): a row and a [live view](experimental/agent-view.md) for each subagent |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |

@@ -12,6 +12,7 @@ mod error;
 mod experiments;
 mod highlighter;
 mod info;
+mod inline_image;
 mod input;
 mod key;
 #[cfg(unix)]
