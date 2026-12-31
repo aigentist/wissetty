@@ -53,6 +53,9 @@ pub struct ForgeMcpClient {
     env_vars: BTreeMap<String, String>,
     environment: Environment,
     resolved_config: Arc<OnceLock<anyhow::Result<McpServerConfig>>>,
+    /// Token of the connection. The stored one can change or be removed while
+    /// the connection still uses it.
+    used_token: Arc<RwLock<Option<String>>>,
 }
 
 impl ForgeMcpClient {
@@ -67,6 +70,7 @@ impl ForgeMcpClient {
             env_vars: env_vars.clone(),
             environment,
             resolved_config: Arc::new(OnceLock::new()),
+            used_token: Default::default(),
         }
     }
 
@@ -88,6 +92,11 @@ impl ForgeMcpClient {
     async fn redaction(&self) -> McpRedaction {
         let config = self.get_resolved_config().unwrap_or(&self.config);
         let mut redaction = McpRedaction::new(config);
+        if let Ok(token) = self.used_token.read()
+            && let Some(token) = token.as_ref()
+        {
+            redaction.add(token);
+        }
         if let McpServerConfig::Http(http) = config {
             let storage = McpTokenStorage::new(http.url.clone(), self.environment.clone());
             if let Ok(Some(entry)) = storage.load_credentials().await {
@@ -330,6 +339,9 @@ impl ForgeMcpClient {
         http: &McpHttpServer,
         token: &str,
     ) -> anyhow::Result<Arc<RmcpClient>> {
+        if let Ok(mut used) = self.used_token.write() {
+            *used = Some(token.to_string());
+        }
         let mut headers = build_header_map(&http.headers);
         headers.retain(|name, _| {
             !["authorization", "accept", "mcp-session-id", "last-event-id"].contains(&name.as_str())
@@ -609,13 +621,9 @@ async fn authorization_manager(
     let mut metadata = match manager.resolve_metadata().await {
         Ok(resolution) => resolution.metadata,
         // With both endpoints configured, discovery only adds details
-        Err(e) if oauth.auth_url.is_some() && oauth.token_url.is_some() => {
-            let e = anyhow::Error::new(e);
-            let server = McpHttpServer::default()
-                .url(server_url)
-                .oauth(McpOAuthSetting::Configured(oauth.clone()));
-            let redaction = McpRedaction::new(&McpServerConfig::Http(server));
-            tracing::warn!("OAuth metadata discovery failed: {:#}", redaction.error(&e));
+        Err(_) if oauth.auth_url.is_some() && oauth.token_url.is_some() => {
+            // Without the error, which can repeat parts of the configuration
+            tracing::warn!("OAuth metadata discovery failed, using the configured endpoints");
             AuthorizationMetadata::default()
         }
         Err(e) => return Err(anyhow::Error::new(e).context("OAuth metadata discovery failed")),
@@ -2379,6 +2387,33 @@ mod tests {
         let log = log.text();
         assert!(log.contains("MCP server stderr: started with [hidden]"));
         assert!(!log.contains("top-secret"));
+    }
+
+    #[tokio::test]
+    async fn test_token_stays_hidden_after_a_logout() {
+        let dir = TempDir::new().unwrap();
+        let env = env_fixture(&dir);
+        let (url, _) = http_server_fixture(|url, request| {
+            if request.contains("Bearer old-access") && request.contains("tools/call") {
+                mcp_answer(request, |_, _| rpc_error(-32000, "wrong old-access"))
+            } else {
+                protected_mcp_answer(url, request)
+            }
+        })
+        .await
+        .unwrap();
+        save_token_fixture(&url, None, &env).await.unwrap();
+        let fixture = ForgeMcpClient::new(http_config(&url, None), &BTreeMap::new(), env.clone());
+        McpClientInfra::list(&fixture).await.unwrap();
+        mcp_logout(&url, &env).await.unwrap();
+
+        let input = Value::Object(Default::default());
+        let actual = McpClientInfra::call(&fixture, &ToolName::new("greet"), input)
+            .await
+            .unwrap_err();
+
+        let expected = "Mcp error: -32000: wrong [hidden]";
+        assert_eq!(format!("{actual:#}"), expected);
     }
 
     #[tokio::test]

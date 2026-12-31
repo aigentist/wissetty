@@ -12,7 +12,7 @@
 ## Status
 
 - Done: design, tasks 1–4
-- Next: review of the code, then part 3
+- Next: part 3; the review of the code is closed
 - Open questions: none
 
 ## Implementation Plan
@@ -45,7 +45,7 @@
 ## Potential Risks and Mitigations
 
 1. **Replacing very short values makes logs unreadable**
-   Mitigation: values under 4 characters stay; known limit.
+   Mitigation: values under 4 characters stay; known limit. So is an image in a failed result whose type repeats a value, and the message that `mcp login` shows the user, which is neither saved nor logged.
 2. **A remembered permission for an MCP tool applies by name, also to a server that another session uses under that name**
    Mitigation: known limit, as today between projects with their own `.mcp.json`. The same holds for names that only become equal together with the tool name, such as server `a_tool_b`.
 3. **Things that happen today with two terminals now also happen with two sessions**

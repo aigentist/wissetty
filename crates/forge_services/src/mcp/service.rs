@@ -31,9 +31,9 @@ fn generate_mcp_tool_name(server_name: &ServerName, tool_name: &ToolName) -> Too
 /// connecting starts.
 const BRIEF_WAIT: Duration = Duration::from_secs(2);
 
-/// Part of the key of the stored list. Lists of older versions can miss tools,
-/// so they are not used.
-const STORED_LIST_VERSION: &str = "mcp-servers-2";
+/// Part of the key of the stored list. Lists of older versions can miss tools
+/// or have errors with private values, so they are not used.
+const STORED_LIST_VERSION: &str = "mcp-servers-3";
 
 pub struct ForgeMcpService<M, I, C> {
     tools: Arc<RwLock<HashMap<ToolName, ToolHolder<McpExecutor<C>>>>>,
@@ -488,7 +488,7 @@ mod tests {
     use serde::de::DeserializeOwned;
     use tokio::time::Instant;
 
-    use super::{Context, ForgeMcpService, generate_mcp_tool_name};
+    use super::{Context, ForgeMcpService, generate_mcp_tool_name, stored_list_key};
 
     // ── Mock MCP client ──────────────────────────────────────────────────────
 
@@ -857,16 +857,20 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_chat_waits_for_servers_of_the_session_and_stores_nothing() {
+    async fn test_chat_waits_for_servers_of_the_session_and_ignores_the_store() {
         let infra = MockInfra::default();
         let fixture = fixture(&["fast", "slow"], &infra)
             .session_servers(vec![ServerName::from("slow".to_string())]);
+        let key = stored_list_key(&fixture.manager.read_trusted_mcp_config().await.unwrap());
+        let list = McpServers::default();
+        infra.cache_set(&key, &list).await.unwrap();
 
         let servers = fixture.get_mcp_servers(McpWait::Briefly).await.unwrap();
         fixture.connecting().await.all().await;
 
-        let actual = (with_tools(&servers), infra.stored.lock().unwrap().len());
-        let expected = (vec!["fast".to_string(), "slow".to_string()], 0);
+        let stored = infra.cache_get::<_, McpServers>(&key).await.unwrap();
+        let actual = (with_tools(&servers), stored.map(|list| with_tools(&list)));
+        let expected = (vec!["fast".to_string(), "slow".to_string()], Some(vec![]));
         assert_eq!(actual, expected);
     }
 

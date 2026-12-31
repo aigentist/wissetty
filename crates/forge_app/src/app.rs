@@ -425,6 +425,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use futures::StreamExt;
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -495,9 +497,14 @@ mod tests {
         let fixture = TestServices::new(parts);
 
         let stream = chat(&fixture, id, "first").await;
-        while saved_messages(&fixture, &id).is_empty() {
-            tokio::task::yield_now().await;
-        }
+        let is_saved = async {
+            while saved_messages(&fixture, &id).is_empty() {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), is_saved)
+            .await
+            .unwrap();
         stream.cancel().await;
         let cancelled = saved_messages(&fixture, &id);
         let responses = chat(&fixture, id, "second").await.collect::<Vec<_>>().await;

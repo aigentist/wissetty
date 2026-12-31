@@ -22,7 +22,8 @@ impl<T> MpscStream<T> {
     /// Aborts the task like a drop, and waits until it has ended. Everything
     /// that the task owns is then dropped too.
     pub async fn cancel(mut self) {
-        self.receiver.close();
+        // The receiver stays open until then, so that the task does not handle
+        // a failed send
         self.join_handle.abort();
         // The error only says that the task was aborted
         let _ = (&mut self.join_handle).await;
