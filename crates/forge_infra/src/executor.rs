@@ -310,11 +310,18 @@ fn discard_rest<A: AsyncRead + Unpin + Send + 'static>(pipe: Option<A>) {
 
 /// Gets the decoded output of a command while the command runs.
 trait OutputTarget {
+    /// Whether the time for writing is added to [`OUTPUT_GRACE_PERIOD`],
+    /// because output that the command has already written would be lost
+    /// otherwise.
+    const EXTENDS_GRACE_PERIOD: bool;
+
     /// Takes the next piece of valid UTF-8 text.
     fn write_text(&mut self, text: &[u8]) -> impl Future<Output = io::Result<()>> + Send;
 }
 
 impl<W: Write + Send> OutputTarget for W {
+    const EXTENDS_GRACE_PERIOD: bool = false;
+
     async fn write_text(&mut self, text: &[u8]) -> io::Result<()> {
         self.write_all(text)?;
         // note: flush is necessary else we get the cursor could not be
@@ -328,6 +335,8 @@ impl<W: Write + Send> OutputTarget for W {
 struct OutputPieces(Sender<String>);
 
 impl OutputTarget for OutputPieces {
+    const EXTENDS_GRACE_PERIOD: bool = true;
+
     async fn write_text(&mut self, text: &[u8]) -> io::Result<()> {
         let _ = self.0.send(text.to_str_lossy().into_owned()).await;
         Ok(())
@@ -381,9 +390,9 @@ async fn stream<A: AsyncReadExt + Unpin, T: OutputTarget>(
             if !text.is_empty() {
                 let start = Instant::now();
                 target.write_text(&text).await?;
-                // A slow target must not use up the time for reading, otherwise
-                // output that the command has already written would be lost
-                if let Some(deadline) = deadline.as_mut() {
+                if T::EXTENDS_GRACE_PERIOD
+                    && let Some(deadline) = deadline.as_mut()
+                {
                     *deadline += start.elapsed();
                 }
             }

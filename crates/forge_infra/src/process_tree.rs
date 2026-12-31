@@ -34,13 +34,9 @@ impl Drop for ProcessTreeGuard {
     fn drop(&mut self) {
         let Some(pid) = self.pid else { return };
 
-        // The command leads a process group of its own
         #[cfg(unix)]
         if let Ok(pid) = i32::try_from(pid) {
-            let _ = nix::sys::signal::killpg(
-                nix::unistd::Pid::from_raw(pid),
-                nix::sys::signal::Signal::SIGKILL,
-            );
+            kill_tree(nix::unistd::Pid::from_raw(pid));
         }
 
         // Finds the children through the shell, which therefore must still run
@@ -52,6 +48,66 @@ impl Drop for ProcessTreeGuard {
             .stderr(Stdio::null())
             .status();
     }
+}
+
+/// Kills the process group of a command. If the command leads a session, also
+/// kills the other groups in it, such as those that `timeout` creates.
+#[cfg(unix)]
+fn kill_tree(leader: nix::unistd::Pid) {
+    use nix::sys::signal::{Signal, kill, killpg};
+    use nix::unistd::getsid;
+
+    let is_session = getsid(Some(leader)) == Ok(leader);
+    let _ = killpg(leader, Signal::SIGKILL);
+    if !is_session {
+        return;
+    }
+    // Repeated, because a process can start another one before it is killed.
+    // The killed ones can stay in the list as zombies.
+    let mut killed = std::collections::BTreeSet::new();
+    loop {
+        let found: Vec<_> = process_ids()
+            .into_iter()
+            .filter(|pid| !killed.contains(pid) && getsid(Some(*pid)) == Ok(leader))
+            .collect();
+        if found.is_empty() {
+            return;
+        }
+        for pid in found {
+            let _ = kill(pid, Signal::SIGKILL);
+            killed.insert(pid);
+        }
+    }
+}
+
+/// Returns the ids of all processes, or nothing if they cannot be read.
+#[cfg(unix)]
+fn process_ids() -> Vec<nix::unistd::Pid> {
+    let names: Vec<String> = if cfg!(target_os = "linux") {
+        std::fs::read_dir("/proc")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect()
+    } else {
+        std::process::Command::new("ps")
+            .args(["-A", "-o", "pid="])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .map(|output| {
+                String::from_utf8_lossy(&output.stdout)
+                    .split_whitespace()
+                    .map(String::from)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    names
+        .iter()
+        .filter_map(|name| name.parse().ok().map(nix::unistd::Pid::from_raw))
+        .collect()
 }
 
 /// The detached commands that run in this process, by process id.
@@ -88,7 +144,9 @@ pub fn stop_detached_commands() {
 /// together with all processes it started when this value is dropped before the
 /// command has ended, and by [`stop_detached_commands`].
 pub(crate) struct DetachedChild {
-    pid: u32,
+    /// Gone when the exit status was read, because the id can then belong to
+    /// another command in the list
+    pid: Option<u32>,
     child: Child,
 }
 
@@ -124,7 +182,7 @@ impl DetachedChild {
             .guards
             .insert(pid, ProcessTreeGuard::new(Some(pid)));
 
-        Ok(Self { pid, child })
+        Ok(Self { pid: Some(pid), child })
     }
 
     /// Returns the process, for access to its output.
@@ -144,7 +202,8 @@ impl DetachedChild {
             let mut commands = detached_commands();
             let status = wait.as_mut().poll(context);
             if let Poll::Ready(Ok(_)) = &status
-                && let Some(mut guard) = commands.guards.remove(&self.pid)
+                && let Some(pid) = self.pid.take()
+                && let Some(mut guard) = commands.guards.remove(&pid)
             {
                 guard.disarm();
             }
@@ -158,7 +217,9 @@ impl Drop for DetachedChild {
     fn drop(&mut self) {
         let mut commands = detached_commands();
         // Kills the command, while the lock is held, if it is still in the list
-        commands.guards.remove(&self.pid);
+        if let Some(pid) = self.pid {
+            commands.guards.remove(&pid);
+        }
     }
 }
 
@@ -168,6 +229,38 @@ mod tests {
 
     use super::*;
     use crate::test_process::{TestProgram, child_pid, command_with_child, ends};
+
+    #[tokio::test]
+    async fn test_drop_kills_other_groups_of_the_session() {
+        let fixture = tempfile::tempdir().unwrap();
+        let pid_file = fixture.path().join("pid");
+        let mut command = Command::new("bash");
+        // Job control gives the child a process group of its own
+        command.args(["-c", &format!("set -m; {}", command_with_child(&pid_file))]);
+        let command = DetachedChild::spawn(&mut command).unwrap();
+        let child = child_pid(&pid_file).await;
+        assert_eq!(nix::unistd::getpgid(Some(child)), Ok(child));
+
+        drop(command);
+
+        assert!(ends(child).await);
+    }
+
+    #[tokio::test]
+    async fn test_ended_command_leaves_a_later_one_with_its_process_id() {
+        let mut fixture = DetachedChild::spawn(&mut Command::new("true")).unwrap();
+        let pid = fixture.pid.unwrap();
+        fixture.wait().await.unwrap();
+        // Stands for a command that got the same id
+        detached_commands()
+            .guards
+            .insert(pid, ProcessTreeGuard::new(None));
+
+        drop(fixture);
+
+        let actual = detached_commands().guards.remove(&pid).is_some();
+        assert!(actual);
+    }
 
     #[tokio::test]
     async fn test_stop_kills_all_commands_and_closes_the_list() {
