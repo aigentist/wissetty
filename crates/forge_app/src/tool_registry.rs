@@ -141,6 +141,32 @@ async fn call_with_timeout(
         .context(Error::CallTimeout { timeout: limit.as_secs(), tool_name: tool_name.clone() })?
 }
 
+/// Runs the tasks of one call in parallel and combines their outputs in the
+/// order of the tasks. A task that fails does not discard the others, so the
+/// call is an error only if no task succeeded.
+///
+/// # Arguments
+/// * `tasks` - The tasks of the call
+/// * `run` - Starts a subagent for a task
+async fn run_tasks<F: Future<Output = anyhow::Result<ToolOutput>>>(
+    tasks: Vec<String>,
+    run: impl Fn(String) -> F,
+) -> ToolOutput {
+    let outputs = join_all(tasks.into_iter().map(|task| {
+        let result = run(task.clone());
+        async move {
+            result
+                .await
+                .unwrap_or_else(|err| ToolOutput::failed_task(&task, &err))
+        }
+    }))
+    .await;
+    let all_failed = outputs.iter().all(|output| output.is_error);
+    let mut output = ToolOutput::from(outputs.into_iter());
+    output.is_error &= all_failed;
+    output
+}
+
 /// Removes the parameter `context` from the schema of the `task` tool.
 fn hide_task_context(definition: &mut ToolDefinition) {
     let schema = &mut definition.input_schema;
@@ -227,19 +253,14 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 if task_input.context == TaskContext::Fork {
                     let enabled = self.services.get_config()?.fork_subagent;
                     let source = fork_source(enabled, agent, &task_input, context)?;
-                    let outputs = join_all(
-                        task_input
-                            .tasks
-                            .into_iter()
-                            .map(|task| executor.fork(agent, task, context, &source)),
-                    )
-                    .await
-                    .into_iter()
-                    .collect::<anyhow::Result<Vec<_>>>()?;
-                    return Ok(ToolRun::Executed(ToolOutput::from(outputs.into_iter())));
+                    let output = run_tasks(task_input.tasks, |task| {
+                        executor.fork(agent, task, context, &source)
+                    })
+                    .await;
+                    return Ok(ToolRun::Executed(output));
                 }
                 let session_id = task_input.session_id.clone();
-                let agent_id = task_input.agent_id.clone();
+                let agent_id = AgentId::new(&task_input.agent_id);
                 // Parse session_id into ConversationId if present
                 let conversation_id = session_id
                     .map(|id| forge_domain::ConversationId::parse(&id))
@@ -247,19 +268,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                     .ok()
                     .flatten();
                 // NOTE: Agents should not timeout
-                let outputs = join_all(task_input.tasks.into_iter().map(|task| {
-                    let agent_id = agent_id.clone();
-                    let executor = executor.clone();
-                    async move {
-                        executor
-                            .execute(AgentId::new(&agent_id), task, context, conversation_id)
-                            .await
-                    }
-                }))
-                .await
-                .into_iter()
-                .collect::<anyhow::Result<Vec<_>>>()?;
-                return Ok(ToolRun::Executed(ToolOutput::from(outputs.into_iter())));
+                let output = run_tasks(task_input.tasks, |task| {
+                    executor.execute(agent_id.clone(), task, context, conversation_id)
+                })
+                .await;
+                return Ok(ToolRun::Executed(output));
             }
 
             let changed = changed.map(ToolCatalog::try_from).transpose()?;
@@ -322,21 +335,13 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // Handle agent delegation tool calls
             let agent_input = AgentInput::try_from(&input)?;
             let executor = self.agent_executor.clone();
-            let agent_name = input.name.as_str().to_string();
+            let agent_id = AgentId::new(input.name.as_str());
             // NOTE: Agents should not timeout
-            let outputs = join_all(agent_input.tasks.into_iter().map(|task| {
-                let agent_name = agent_name.clone();
-                let executor = executor.clone();
-                async move {
-                    executor
-                        .execute(AgentId::new(&agent_name), task, context, None)
-                        .await
-                }
-            }))
-            .await
-            .into_iter()
-            .collect::<anyhow::Result<Vec<_>>>()?;
-            Ok(ToolRun::Executed(ToolOutput::from(outputs.into_iter())))
+            let output = run_tasks(agent_input.tasks, |task| {
+                executor.execute(agent_id.clone(), task, context, None)
+            })
+            .await;
+            Ok(ToolRun::Executed(output))
         } else if let Some(server) = self.mcp_executor.find_server(&input.name).await? {
             // The arguments are shown only in restricted mode, where the user
             // may have to decide about the call

@@ -854,6 +854,64 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    /// Text of the result of a task that cannot reach the model.
+    const BAD: &str =
+        "<task_failed>\n<task>bad</task>\n<cause>no connection</cause>\n</task_failed>";
+
+    #[tokio::test]
+    async fn test_failed_task_keeps_the_results_of_the_others() {
+        let tasks = ["bad", "good"];
+        let fixture = [
+            task("helper", &tasks),
+            fork(&tasks),
+            call("helper", json!({"tasks": tasks})),
+        ];
+
+        for start in fixture {
+            let mut main = agent(AgentId::WISSETTY);
+            main.tools
+                .get_or_insert_default()
+                .push(ToolName::new("helper"));
+            let services = TestServices::new(
+                services()
+                    .agents(vec![main, agent(AgentId::new("helper"))])
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("good", [answer("found")])
+                    .replies("bad", [Err("no connection")]),
+            );
+
+            let (_, results) = run(&services, None).await;
+            let actual = texts(&results);
+
+            let good =
+                "<task_completed\n  task=\"good\"\n>\n<output>found</output>\n</task_completed>";
+            let expected = vec![(false, BAD), (false, good)];
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_call_is_an_error_when_all_tasks_fail() {
+        let fixture = TestServices::new(
+            services()
+                .replies(
+                    "main prompt",
+                    [task("helper", &["bad", "worse"]), answer("done")],
+                )
+                .replies("bad", [Err("no connection")])
+                .replies("worse", [Err("no answer")]),
+        );
+
+        let (_, results) = run(&fixture, None).await;
+        let mut actual = texts(&results);
+        // The last text is the note with the remaining attempts
+        actual.pop();
+
+        let worse = "<task_failed>\n<task>worse</task>\n<cause>no answer</cause>\n</task_failed>";
+        let expected = vec![(true, BAD), (true, worse)];
+        assert_eq!(actual, expected);
+    }
+
     #[tokio::test]
     async fn test_interruption_is_shown_before_the_end_of_the_thread() {
         let mut fixture =
