@@ -221,6 +221,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     fn close_view(&mut self) {
         if let Some(view) = self.view.take() {
             view.close();
+            self.threads.select(None);
             if !self.is_suspended {
                 self.spinner.resume();
             }
@@ -330,18 +331,23 @@ mod tests {
         );
         open(&mut fixture);
         let escape = (fixture.navigate(Key::Escape).unwrap(), fixture.is_covered());
+        fixture.navigate(Key::Down).unwrap();
+        let first = fixture.threads.next(None);
+        let is_first_selected = first.is_some() && fixture.threads.selected() == first;
 
         let actual = (
             (is_open, is_open_again),
             (search, shell),
             (interrupted, failed),
             (message, escape),
+            is_first_selected,
         );
         let expected = (
             (true, true),
             ((true, true), (false, false)),
             (false, false),
             ((Some('x'), false), (None, false)),
+            true,
         );
         assert_eq!(actual, expected);
     }

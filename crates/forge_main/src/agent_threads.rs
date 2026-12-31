@@ -742,16 +742,10 @@ impl AgentThreads {
         self.selected = self.previous(self.selected);
     }
 
-    /// Moves the selection down. Without one it starts at the first row that is
-    /// shown, and below the last thread nothing is selected.
+    /// Moves the selection down. Without one it starts at the first thread, and
+    /// below the last thread nothing is selected.
     pub fn select_down(&mut self) {
-        self.selected = match self.selected {
-            Some(_) => self.next(self.selected),
-            None => self
-                .threads
-                .get(self.threads.len().saturating_sub(MAX_ROWS))
-                .map(|thread| thread.id),
-        };
+        self.selected = self.next(self.selected);
     }
 
     /// Returns the thread before another one. Main is before the first and
@@ -1230,13 +1224,13 @@ mod tests {
             fixture.select_up();
             actual.push(position(&fixture));
         }
-        for _ in 0..6 {
+        for _ in 0..8 {
             fixture.select_down();
             actual.push(position(&fixture));
         }
 
         let up = [6, 5, 4, 3, 2, 1, 0].map(Some).into_iter().chain([None]);
-        let down = [2, 3, 4, 5, 6].map(Some).into_iter().chain([None]);
+        let down = [0, 1, 2, 3, 4, 5, 6].map(Some).into_iter().chain([None]);
         let expected: Vec<_> = up.chain(down).collect();
         assert_eq!(actual, expected);
     }

@@ -30,11 +30,11 @@ Each subagent, also a [fork](forks.md), has a row below the status line with its
 
 | Key | In the rows | In an open view |
 | --- | --- | --- |
-| `↑`, `↓` | Select a row | Scroll |
+| `↑`, `↓` | Select a row; `↓` starts at the first subagent, `↑` at the last | Scroll |
 | `Page Up`, `Page Down` | | Scroll by a page |
 | `Enter` | Open the selected subagent | |
 | `←`, `→` | | Go to the previous or next thread, including the main agent |
-| `Esc` | Remove the selection | Go back to the main agent |
+| `Esc` | Remove the selection | Go back to the main agent, without a selection |
 
 The view shows the prompt of the subagent, its reasoning, its answers, its tool calls and the output of its commands. It follows the newest output until you scroll up. The subagent and the main agent continue while you watch.
 
