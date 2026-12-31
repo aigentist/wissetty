@@ -5,7 +5,7 @@ use tokio::sync::Notify;
 
 use crate::{
     ActiveWorktree, ArcSender, ChatResponse, Context, ConversationId, Environment, MessageQueue,
-    Metrics, TitleFormat, Todo, TodoItem, ToolCallFull,
+    Metrics, ThreadId, TitleFormat, Todo, TodoItem, ToolCallFull,
 };
 
 /// Provides additional context for tool calls.
@@ -23,6 +23,11 @@ pub struct ToolCallContext {
     can_use_worktree: bool,
     /// Messages that the user writes during the turn
     messages: Option<MessageQueue>,
+    /// Thread of the agent, if the UI shows each subagent on its own
+    #[setters(rename = "for_thread")]
+    thread: Option<ThreadId>,
+    /// Whether the agent is a subagent
+    is_subagent: bool,
 }
 
 impl ToolCallContext {
@@ -37,6 +42,8 @@ impl ToolCallContext {
             can_ask: false,
             can_use_worktree: false,
             messages: None,
+            thread: None,
+            is_subagent: false,
         }
     }
 
@@ -54,6 +61,18 @@ impl ToolCallContext {
     /// Returns whether the agent can ask the user a question with `ask_user`.
     pub fn allows_questions(&self) -> bool {
         self.can_ask
+    }
+
+    /// Returns the thread of the agent, or nothing when the UI does not show
+    /// subagents on their own.
+    pub fn thread(&self) -> Option<ThreadId> {
+        self.thread
+    }
+
+    /// Returns the thread whose commands run without the terminal. Only
+    /// subagents have one.
+    pub fn detached_thread(&self) -> Option<ThreadId> {
+        self.thread.filter(|_| self.is_subagent)
     }
 
     /// Returns whether the agent can create and remove its worktree.

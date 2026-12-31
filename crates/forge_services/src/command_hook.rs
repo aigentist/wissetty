@@ -688,6 +688,16 @@ mod tests {
                 command,
             })
         }
+
+        async fn execute_command_detached(
+            &self,
+            _command: String,
+            _working_dir: PathBuf,
+            _env_vars: Option<Vec<String>>,
+            _output: tokio::sync::mpsc::Sender<String>,
+        ) -> anyhow::Result<CommandOutput> {
+            unimplemented!()
+        }
     }
 
     /// Content of a `hooks.json` that runs the commands before every tool

@@ -33,6 +33,7 @@ pub struct Orchestrator<S> {
     config: forge_config::ForgeConfig,
     is_subagent: bool,
     messages: Option<MessageQueue>,
+    thread: Option<ThreadId>,
 }
 
 impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orchestrator<S> {
@@ -54,6 +55,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             hook: Arc::new(Hook::default()),
             is_subagent: false,
             messages: None,
+            thread: None,
         }
     }
 
@@ -327,7 +329,9 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             .can_ask(self.config.ask_user && !self.is_subagent)
             .can_use_worktree(self.config.agent_worktree && !self.is_subagent)
             .for_conversation(self.conversation.id)
-            .messages(self.messages.clone());
+            .messages(self.messages.clone())
+            .for_thread(self.thread)
+            .is_subagent(self.is_subagent);
 
         while !should_yield {
             // Set context for the current loop iteration

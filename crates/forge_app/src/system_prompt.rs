@@ -53,6 +53,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 true,
                 None,
                 None,
+                None,
             )
             .await
             .ok()?;

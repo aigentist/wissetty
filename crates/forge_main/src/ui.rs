@@ -5268,6 +5268,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 status.remove_subagent(&conversation_id);
                 self.spinner.set_status(status.parts());
             }
+            // Only sent when the request has a thread
+            ChatResponse::Subagent { .. } => {}
             ChatResponse::GenerationSpeed { speed } => {
                 status.set_speed(speed);
                 self.spinner.set_status(status.parts());

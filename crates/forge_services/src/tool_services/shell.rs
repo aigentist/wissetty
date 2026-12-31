@@ -6,6 +6,7 @@ use bstr::ByteSlice;
 use forge_app::domain::Environment;
 use forge_app::{CommandInfra, EnvironmentInfra, ShellOutput, ShellService};
 use strip_ansi_escapes::strip;
+use tokio::sync::mpsc::Sender;
 
 // Strips out the ansi codes from content.
 fn strip_ansi(content: String) -> String {
@@ -48,13 +49,22 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
         silent: bool,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
+        sender: Option<Sender<String>>,
     ) -> anyhow::Result<ShellOutput> {
         Self::validate_command(&command)?;
 
-        let mut output = self
-            .infra
-            .execute_command(command, cwd, silent, env_vars)
-            .await?;
+        let mut output = match sender {
+            Some(sender) => {
+                self.infra
+                    .execute_command_detached(command, cwd, env_vars, sender)
+                    .await?
+            }
+            None => {
+                self.infra
+                    .execute_command(command, cwd, silent, env_vars)
+                    .await?
+            }
+        };
 
         if !keep_ansi {
             output.stdout = strip_ansi(output.stdout);
@@ -119,6 +129,24 @@ mod tests {
         ) -> anyhow::Result<CommandOutput> {
             unimplemented!()
         }
+
+        async fn execute_command_detached(
+            &self,
+            command: String,
+            _working_dir: PathBuf,
+            env_vars: Option<Vec<String>>,
+            output: Sender<String>,
+        ) -> anyhow::Result<CommandOutput> {
+            assert_eq!(env_vars, self.expected_env_vars);
+            output.send("Mock piece".to_string()).await?;
+
+            Ok(CommandOutput {
+                stdout: "\u{1b}[31mDetached output\u{1b}[0m".to_string(),
+                stderr: "\u{1b}[31mDetached error\u{1b}[0m".to_string(),
+                command,
+                exit_code: Some(3),
+            })
+        }
     }
 
     impl EnvironmentInfra for MockCommandInfra {
@@ -160,6 +188,7 @@ mod tests {
                 false,
                 Some(vec!["PATH".to_string(), "HOME".to_string()]),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -178,6 +207,7 @@ mod tests {
                 PathBuf::from("."),
                 false,
                 false,
+                None,
                 None,
                 None,
             )
@@ -202,6 +232,7 @@ mod tests {
                 false,
                 Some(vec![]),
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -222,6 +253,7 @@ mod tests {
                 false,
                 None,
                 Some("Prints hello to stdout".to_string()),
+                None,
             )
             .await
             .unwrap();
@@ -246,6 +278,7 @@ mod tests {
                 false,
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -253,5 +286,59 @@ mod tests {
         assert_eq!(actual.output.stdout, "Mock output");
         assert_eq!(actual.output.exit_code, Some(0));
         assert_eq!(actual.description, None);
+    }
+
+    #[tokio::test]
+    async fn test_shell_service_with_sender_runs_a_detached_command() {
+        let fixture = ForgeShell::new(Arc::new(MockCommandInfra {
+            expected_env_vars: Some(vec!["PATH".to_string()]),
+        }));
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+
+        let actual = fixture
+            .execute(
+                "echo hello".to_string(),
+                PathBuf::from("."),
+                false,
+                false,
+                Some(vec!["PATH".to_string()]),
+                None,
+                Some(sender),
+            )
+            .await
+            .unwrap();
+
+        let expected = CommandOutput {
+            stdout: "Detached output".to_string(),
+            stderr: "Detached error".to_string(),
+            command: "echo hello".to_string(),
+            exit_code: Some(3),
+        };
+        assert_eq!(actual.output, expected);
+        assert_eq!(receiver.recv().await, Some("Mock piece".to_string()));
+        assert_eq!(receiver.recv().await, None);
+    }
+
+    #[tokio::test]
+    async fn test_shell_service_with_sender_rejects_an_empty_command() {
+        let fixture = ForgeShell::new(Arc::new(MockCommandInfra { expected_env_vars: None }));
+        let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+
+        let actual = fixture
+            .execute(
+                " ".to_string(),
+                PathBuf::from("."),
+                false,
+                false,
+                None,
+                None,
+                Some(sender),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+        let expected = "Command string is empty or contains only whitespace";
+        assert_eq!(actual, expected);
     }
 }

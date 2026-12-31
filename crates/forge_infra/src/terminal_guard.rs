@@ -118,69 +118,12 @@ fn resume_stopped() {
 
 #[cfg(test)]
 mod tests {
-    use std::io::Read;
-    use std::os::unix::process::CommandExt;
-    use std::process::{Command, Stdio};
-    use std::sync::mpsc;
+    use std::process::Stdio;
 
-    use bstr::ByteSlice;
-    use nix::libc;
-    use nix::pty::openpty;
     use pretty_assertions::assert_eq;
 
     use super::*;
-
-    /// Set in the copy of the test program that runs in a terminal
-    const IN_TERMINAL: &str = "WISSETTY_TEST_IN_TERMINAL";
-
-    /// Runs one test of this module as the job of an interactive shell in a new
-    /// terminal. Returns the exit code that the shell reports, which is above
-    /// 128 for a suspended job.
-    fn run_in_terminal(test: &str) -> anyhow::Result<String> {
-        let pty = openpty(None, None)?;
-        let mut command = Command::new("bash");
-        command
-            .args(["--norc", "-ic", r#""$0" --exact "$1"; echo "status=$?.""#])
-            .arg(std::env::current_exe()?)
-            .arg(format!("terminal_guard::tests::{test}"))
-            .env(IN_TERMINAL, "1")
-            .stdin(pty.slave.try_clone()?)
-            .stdout(pty.slave.try_clone()?)
-            .stderr(Stdio::from(pty.slave));
-        // SAFETY: These functions may be called between fork and exec
-        unsafe {
-            command.pre_exec(|| {
-                nix::unistd::setsid()?;
-                if libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = command.spawn()?;
-        drop(command);
-
-        let (sender, receiver) = mpsc::channel();
-        let mut master = File::from(pty.master);
-        std::thread::spawn(move || {
-            let mut output = String::new();
-            let mut buffer = [0; 4096];
-            while let Ok(length @ 1..) = master.read(&mut buffer) {
-                output.push_str(&buffer.get(..length).unwrap_or(&[]).to_str_lossy());
-                let status = output
-                    .split_once("status=")
-                    .and_then(|(_, rest)| rest.split_once('.'));
-                if let Some((status, _)) = status {
-                    let _ = sender.send(status.to_string());
-                    return;
-                }
-            }
-        });
-        let status = receiver.recv_timeout(Duration::from_secs(20));
-        let _ = child.kill();
-        child.wait()?;
-        Ok(status?)
-    }
+    use crate::test_process::{is_in_terminal, run_in_terminal};
 
     /// Runs a command as the executor does and tells whether this program is
     /// the foreground job afterwards.
@@ -202,7 +145,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_parallel_interactive_shells_do_not_suspend() {
-        if std::env::var_os(IN_TERMINAL).is_some() {
+        if is_in_terminal() {
             // Each shell keeps the terminal for a moment, so the others need it
             // too
             let shell = "bash --norc -ic 'sleep 0.1; true' &";
@@ -210,7 +153,10 @@ mod tests {
             return;
         }
 
-        let actual = run_in_terminal("test_parallel_interactive_shells_do_not_suspend").unwrap();
+        let actual = run_in_terminal(
+            "terminal_guard::tests::test_parallel_interactive_shells_do_not_suspend",
+        )
+        .unwrap();
 
         let expected = "0";
         assert_eq!(actual, expected);
@@ -218,12 +164,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_terminal_is_taken_back_from_a_killed_shell() {
-        if std::env::var_os(IN_TERMINAL).is_some() {
+        if is_in_terminal() {
             assert!(run_guarded("bash --norc -ic 'kill -9 $$'").await);
             return;
         }
 
-        let actual = run_in_terminal("test_terminal_is_taken_back_from_a_killed_shell").unwrap();
+        let actual = run_in_terminal(
+            "terminal_guard::tests::test_terminal_is_taken_back_from_a_killed_shell",
+        )
+        .unwrap();
 
         let expected = "0";
         assert_eq!(actual, expected);

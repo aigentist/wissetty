@@ -3,9 +3,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Local;
+use derive_more::Display;
 use tokio::sync::Notify;
+use uuid::Uuid;
 
-use crate::{ConversationId, GenerationSpeed, TokenCount, ToolCallFull, ToolName, ToolResult};
+use crate::{
+    AgentId, ConversationId, GenerationSpeed, TokenCount, ToolCallFull, ToolName, ToolResult,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ChatResponseContent {
@@ -47,6 +51,43 @@ impl ChatResponseContent {
             ChatResponseContent::ToolInput(_) => "",
         }
     }
+}
+
+/// Identifies one run of an agent. A conversation can have several runs, also
+/// at the same time.
+#[derive(Debug, Clone, Copy, Display, PartialEq, Eq, Hash)]
+pub struct ThreadId(Uuid);
+
+impl ThreadId {
+    /// Creates a new id.
+    pub fn generate() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
+/// What happens in the thread of a subagent.
+#[derive(Debug, Clone)]
+pub enum SubagentEvent {
+    /// The subagent starts to work.
+    Started {
+        /// Thread of the agent that has started it.
+        parent: ThreadId,
+        /// The agent that does the task.
+        agent: AgentId,
+        /// The task as the caller has written it.
+        task: String,
+        /// Whether it is a copy of its caller.
+        is_fork: bool,
+    },
+    /// An event of the subagent itself.
+    Response(Box<ChatResponse>),
+    /// A piece of the output of its running command.
+    CommandOutput(String),
+    /// The subagent has ended. Follows each `Started`, also after an error.
+    Finished {
+        /// Whether it has ended without an answer.
+        is_error: bool,
+    },
 }
 
 /// Events that are emitted by the agent for external consumption. This includes
@@ -96,6 +137,14 @@ pub enum ChatResponse {
         conversation_id: ConversationId,
         /// The speed, `None` when it is not known.
         speed: Option<GenerationSpeed>,
+    },
+    /// An event of a subagent, sent instead of the other events for subagents
+    /// when the request has a thread.
+    Subagent {
+        /// Thread of the subagent.
+        thread: ThreadId,
+        /// What happened in it.
+        event: SubagentEvent,
     },
     ToolCallStart {
         tool_call: ToolCallFull,

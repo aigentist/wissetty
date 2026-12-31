@@ -13,6 +13,7 @@ use forge_eventsource::EventSource;
 use reqwest::Response;
 use reqwest::header::HeaderMap;
 use serde::de::DeserializeOwned;
+use tokio::sync::mpsc::Sender;
 use url::Url;
 
 use crate::{WalkedFile, Walker};
@@ -185,6 +186,29 @@ pub trait CommandInfra: Send + Sync {
         working_dir: PathBuf,
         input: String,
         timeout: Duration,
+    ) -> anyhow::Result<CommandOutput>;
+
+    /// Runs a shell command without a terminal and without input. Nothing is
+    /// printed, and other commands can run at the same time. The command and
+    /// all processes it started end when the returned future is dropped. A
+    /// process in the background keeps running when the command itself ends.
+    ///
+    /// # Arguments
+    ///
+    /// * `command` - The command line for the shell
+    /// * `working_dir` - The directory in which the command runs
+    /// * `env_vars` - Names of additional environment variables
+    /// * `output` - Gets the output in pieces while the command runs
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the command cannot be started
+    async fn execute_command_detached(
+        &self,
+        command: String,
+        working_dir: PathBuf,
+        env_vars: Option<Vec<String>>,
+        output: Sender<String>,
     ) -> anyhow::Result<CommandOutput>;
 }
 

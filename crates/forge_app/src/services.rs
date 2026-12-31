@@ -10,6 +10,7 @@ use forge_domain::{
     Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template, ToolCallFull,
     ToolOutput, WorktreeLosses, WorktreeRemoval,
 };
+use tokio::sync::mpsc::Sender;
 use url::Url;
 
 use crate::{EnvironmentInfra, Walker};
@@ -556,7 +557,9 @@ pub trait NetFetchService: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait ShellService: Send + Sync {
-    /// Executes a shell command and returns the output.
+    /// Executes a shell command and returns the output. With `sender` it runs
+    /// without a terminal and the sender gets the output in pieces.
+    #[allow(clippy::too_many_arguments)]
     async fn execute(
         &self,
         command: String,
@@ -565,6 +568,7 @@ pub trait ShellService: Send + Sync {
         silent: bool,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
+        sender: Option<Sender<String>>,
     ) -> anyhow::Result<ShellOutput>;
 }
 
@@ -1091,9 +1095,18 @@ impl<I: Services> ShellService for I {
         silent: bool,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
+        sender: Option<Sender<String>>,
     ) -> anyhow::Result<ShellOutput> {
         self.shell_service()
-            .execute(command, cwd, keep_ansi, silent, env_vars, description)
+            .execute(
+                command,
+                cwd,
+                keep_ansi,
+                silent,
+                env_vars,
+                description,
+                sender,
+            )
             .await
     }
 }
