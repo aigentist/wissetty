@@ -7,27 +7,27 @@ When one call starts several subagents and some fail, the main agent gets the an
 ## Out of Scope
 
 - Repeating a failed task automatically.
-- The conversation ID of a failed subagent. This is a separate topic.
+- The conversation ID of a failed subagent.
 - The conversion of results for the providers. Since #417, Anthropic and Bedrock send all texts. OpenAI sends every value, and Gemini and the Responses API serialize the whole output.
 - Errors of the whole call, such as a refused fork or invalid arguments. They stay as they are. An error in the setup of a single task, such as an unknown session, is the error of this task.
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 3
+- Next: task 4
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. In `crates/forge_domain/src/tools/result.rs`, add a constructor of `ToolOutput` for a failed task
+- [x] 1. In `crates/forge_domain/src/tools/result.rs`, add a constructor of `ToolOutput` for a failed task
   - It takes the task and the error and returns one text with `is_error` set: an element `task_failed` with the children `task` and `cause`, both as escaped text (`Element::text`), as `task_completed` does with its output. An attribute would break on quotes and CDATA on `]]>`.
   - The cause contains the error and its sources, as `ToolResult::output` writes them today. Move that code to a private function that both use. The text of `tool_call_error` does not change.
   - Test: the text for an error with a source and a task that contains `]]>`.
-- [ ] 2. In `crates/forge_app/src/tool_registry.rs`, use one helper for the three places that collect with `anyhow::Result<Vec<_>>` (lines 238, 261 and 338)
+- [x] 2. In `crates/forge_app/src/tool_registry.rs`, use one helper for the three places that collect with `anyhow::Result<Vec<_>>` (lines 238, 261 and 338)
   - It gets each task with its result, turns an error into the output of task 1 and combines all outputs in the order of the tasks.
   - `is_error` of the combined output is set only when there is a failure and no success.
   - Tests in `crates/forge_app/src/agent_executor.rs` with the scripted answers there: `good` and `bad` through `task`, a fork and the agent as a tool, each with the exact texts and `is_error`; and a call in which both tasks fail, with both errors.
-- [ ] 3. Describe the behaviour for the model in `crates/forge_domain/src/tools/descriptions/task.md` and for users in the section `task` of `docs/tools.md`
+- [x] 3. Describe the behaviour for the model in `crates/forge_domain/src/tools/descriptions/task.md` and for users in the section `task` of `docs/tools.md`
   - One sentence each: the results of the other tasks are kept, and only the failed ones need to be repeated.
   - Check: the snapshots of the tool descriptions change only by this sentence.
 - [ ] 4. Run all checks, remove this plan and open the pull request with `Closes #415`

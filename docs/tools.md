@@ -153,6 +153,8 @@ Keeps the task list of the session. `todo_write` takes `todos`, a list of `{cont
 
 Hands work to another agent, which runs in its own context and returns its result. Parameters: `tasks`, a list of task descriptions that run in parallel, `agent_id`, the agent to use, and `session_id` to continue a previous session of that agent.
 
+When some of the tasks fail, the agent still gets the results of the others, and for each failed task an error with its cause. It can then repeat only the failed ones. Wissetty does not repeat them itself.
+
 Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
 
 With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far.

@@ -13,6 +13,22 @@ const INTERRUPTED: &str = "interrupted";
 const REFLECTION_PROMPT: &str =
     include_str!("../../../../templates/wissetty-partial-tool-error-reflection.md");
 
+/// Returns the text of an error and of its sources.
+fn error_text(err: &anyhow::Error) -> String {
+    let mut message = vec![err.to_string()];
+    let mut source = err.source();
+    if source.is_some() {
+        message.push("\nCaused by:".to_string());
+    }
+    let mut i = 0;
+    while let Some(err) = source {
+        message.push(format!("    {i}: {err}"));
+        source = err.source();
+        i += 1;
+    }
+    message.join("\n")
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Setters)]
 #[setters(into)]
 pub struct ToolResult {
@@ -51,21 +67,9 @@ impl ToolResult {
                 self.output = output;
             }
             Err(err) => {
-                let mut message = vec![err.to_string()];
-                let mut source = err.source();
-                if source.is_some() {
-                    message.push("\nCaused by:".to_string());
-                }
-                let mut i = 0;
-                while let Some(err) = source {
-                    message.push(format!("    {i}: {err}"));
-                    source = err.source();
-                    i += 1;
-                }
-
                 self.output = ToolOutput::text(
                     Element::new("tool_call_error")
-                        .append(Element::new("cause").cdata(message.join("\n")))
+                        .append(Element::new("cause").cdata(error_text(&err)))
                         .append(Element::new("reflection").text(REFLECTION_PROMPT)),
                 )
                 .is_error(true);
@@ -109,6 +113,21 @@ impl ToolOutput {
 
     pub fn image(img: Image) -> Self {
         ToolOutput { is_error: false, values: vec![ToolValue::Image(img)] }
+    }
+
+    /// Creates the output of a task that a subagent could not complete.
+    ///
+    /// # Arguments
+    ///
+    /// * `task` - The task of the subagent
+    /// * `err` - Why it failed
+    pub fn failed_task(task: &str, err: &anyhow::Error) -> Self {
+        Self::text(
+            Element::new("task_failed")
+                .append(Element::new("task").text(task))
+                .append(Element::new("cause").text(error_text(err))),
+        )
+        .is_error(true)
     }
 
     /// Creates the output of a call that a hook blocked.
@@ -301,5 +320,19 @@ mod tests {
         );
         assert!(failure.is_error());
         insta::assert_snapshot!(failure.output.as_str().unwrap());
+    }
+
+    #[test]
+    fn test_failed_task_names_the_task_and_every_cause() {
+        let fixture = anyhow::anyhow!("no connection").context("request failed");
+
+        let actual = ToolOutput::failed_task("read \"x[y[0]]>\"\nand sum up", &fixture);
+
+        let expected = ToolOutput::text(
+            "<task_failed>\n<task>read \"x[y[0]]&gt;\"\nand sum up</task>\n\
+             <cause>request failed\n\nCaused by:\n    0: no connection</cause>\n</task_failed>",
+        )
+        .is_error(true);
+        assert_eq!(actual, expected);
     }
 }
