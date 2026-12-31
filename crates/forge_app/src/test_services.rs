@@ -1,0 +1,721 @@
+//! Services for tests that run whole agents. The model, the agents and the
+//! output of the commands are prepared; what no test needs is not implemented.
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use anyhow::Context as _;
+use derive_setters::Setters;
+use forge_config::ForgeConfig;
+use forge_domain::*;
+use tokio::sync::mpsc::Sender;
+use url::Url;
+
+use crate::services::*;
+use crate::{EnvironmentInfra, Walker};
+
+/// A provider that cannot be used
+pub(crate) const OFFLINE_PROVIDER: ProviderId = ProviderId::OPENAI;
+
+/// Parts of an answer of the model, or the error of the request
+pub(crate) type Reply = std::result::Result<Vec<ChatCompletionMessage>, &'static str>;
+
+#[derive(Default, Setters)]
+#[setters(into)]
+pub(crate) struct Parts {
+    agents: Vec<Agent>,
+    config: ForgeConfig,
+    /// Output of each command
+    pieces: Vec<&'static str>,
+    #[setters(skip)]
+    replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
+    #[setters(skip)]
+    conversations: Mutex<HashMap<ConversationId, Conversation>>,
+    /// Whether each command got a sender for its output
+    #[setters(skip)]
+    has_sender: Mutex<Vec<bool>>,
+}
+
+impl Parts {
+    /// Sets the answers to the requests whose last message of the user contains
+    /// `text`, which must not be part of another request.
+    pub(crate) fn replies(
+        self,
+        text: &'static str,
+        replies: impl IntoIterator<Item = Reply>,
+    ) -> Self {
+        self.replies
+            .lock()
+            .unwrap()
+            .insert(text, replies.into_iter().collect());
+        self
+    }
+
+    /// Adds an agent.
+    pub(crate) fn agent(mut self, agent: Agent) -> Self {
+        self.agents.push(agent);
+        self
+    }
+
+    /// Adds a saved conversation.
+    pub(crate) fn conversation(self, conversation: Conversation) -> Self {
+        self.conversations
+            .lock()
+            .unwrap()
+            .insert(conversation.id, conversation);
+        self
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct TestServices(Arc<Parts>);
+
+impl TestServices {
+    pub(crate) fn new(parts: Parts) -> Self {
+        Self(Arc::new(parts))
+    }
+
+    /// Returns whether each command got a sender for its output.
+    pub(crate) fn has_sender(&self) -> Vec<bool> {
+        self.0.has_sender.lock().unwrap().clone()
+    }
+
+    /// Returns the saved conversation.
+    pub(crate) fn saved(&self, id: &ConversationId) -> Conversation {
+        self.0.conversations.lock().unwrap()[id].clone()
+    }
+}
+
+impl EnvironmentInfra for TestServices {
+    type Config = ForgeConfig;
+
+    fn get_env_var(&self, _key: &str) -> Option<String> {
+        None
+    }
+
+    fn get_env_vars(&self) -> BTreeMap<String, String> {
+        BTreeMap::new()
+    }
+
+    fn get_environment(&self) -> Environment {
+        Environment {
+            os: "linux".to_string(),
+            cwd: PathBuf::from("/project"),
+            home: None,
+            shell: "bash".to_string(),
+            base_path: PathBuf::from("/base"),
+        }
+    }
+
+    fn get_config(&self) -> anyhow::Result<ForgeConfig> {
+        Ok(self.0.config.clone())
+    }
+
+    async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+}
+
+impl Services for TestServices {
+    type ProviderService = Parts;
+    type AppConfigService = Parts;
+    type ConversationService = Parts;
+    type TemplateService = Parts;
+    type AttachmentService = Parts;
+    type CustomInstructionsService = Parts;
+    type FileDiscoveryService = Parts;
+    type McpConfigManager = Parts;
+    type FsWriteService = Parts;
+    type PlanCreateService = Parts;
+    type FsPatchService = Parts;
+    type FsReadService = Parts;
+    type ImageReadService = Parts;
+    type FsRemoveService = Parts;
+    type FsSearchService = Parts;
+    type FollowUpService = Parts;
+    type FsUndoService = Parts;
+    type NetFetchService = Parts;
+    type ShellService = Parts;
+    type McpService = Parts;
+    type AgentRegistry = Parts;
+    type CommandLoaderService = Parts;
+    type PolicyService = Parts;
+    type ProviderAuthService = Parts;
+    type SkillFetchService = Parts;
+    type CommandHookService = Parts;
+
+    fn provider_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn config_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn conversation_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn template_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn attachment_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn file_discovery_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn mcp_config_manager(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_create_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn plan_create_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_patch_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_read_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn image_read_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_remove_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_search_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn follow_up_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn fs_undo_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn net_fetch_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn shell_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn mcp_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn custom_instructions_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn agent_registry(&self) -> &Parts {
+        &self.0
+    }
+
+    fn command_loader_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn policy_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn provider_auth_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn skill_fetch_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn command_hook_service(&self) -> &Parts {
+        &self.0
+    }
+}
+
+#[async_trait::async_trait]
+impl ProviderService for Parts {
+    async fn chat(
+        &self,
+        _model_id: &ModelId,
+        context: Context,
+        _provider: Provider<Url>,
+    ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
+        let text = context
+            .messages
+            .iter()
+            .rfind(|message| message.has_role(Role::User))
+            .and_then(|message| message.content())
+            .unwrap_or_default()
+            .to_string();
+        let mut replies = self.replies.lock().unwrap();
+        let reply = replies
+            .iter_mut()
+            .find(|(key, _)| text.contains(*key))
+            .and_then(|(_, replies)| replies.pop_front())
+            .with_context(|| format!("No reply for {text}"))?;
+        let messages = reply.map_err(|error| anyhow::anyhow!(error))?;
+        Ok(Box::pin(tokio_stream::iter(messages.into_iter().map(Ok))))
+    }
+
+    async fn models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
+        Ok(Vec::new())
+    }
+
+    async fn latest_models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
+        unimplemented!()
+    }
+
+    async fn get_provider(&self, id: ProviderId) -> anyhow::Result<Provider<Url>> {
+        anyhow::ensure!(id != OFFLINE_PROVIDER, "The provider is offline");
+        Ok(Provider {
+            id,
+            provider_type: ProviderType::default(),
+            response: None,
+            url: Url::parse("https://example.com").unwrap(),
+            models: None,
+            auth_methods: Vec::new(),
+            url_params: Vec::new(),
+            credential: None,
+            custom_headers: None,
+        })
+    }
+
+    async fn get_all_providers(&self) -> anyhow::Result<Vec<AnyProvider>> {
+        unimplemented!()
+    }
+
+    async fn upsert_credential(&self, _credential: AuthCredential) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn remove_credential(&self, _id: &ProviderId) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn check_credentials(&self) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn migrate_env_credentials(&self) -> anyhow::Result<Option<MigrationResult>> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl AppConfigService for Parts {
+    async fn get_session_config(&self) -> Option<ModelConfig> {
+        unimplemented!()
+    }
+
+    async fn get_commit_config(&self) -> anyhow::Result<Option<ModelConfig>> {
+        unimplemented!()
+    }
+
+    async fn get_suggest_config(&self) -> anyhow::Result<Option<ModelConfig>> {
+        unimplemented!()
+    }
+
+    async fn get_reasoning_effort(&self) -> anyhow::Result<Option<Effort>> {
+        unimplemented!()
+    }
+
+    async fn update_config(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl McpConfigManager for Parts {
+    async fn read_mcp_config(&self, _scope: Option<&Scope>) -> anyhow::Result<McpConfig> {
+        Ok(McpConfig::default())
+    }
+
+    async fn write_mcp_config(&self, _config: &McpConfig, _scope: &Scope) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn set_user_mcp_server_disable(
+        &self,
+        _name: &ServerName,
+        _disable: bool,
+    ) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn read_trusted_mcp_config(&self) -> anyhow::Result<McpConfig> {
+        Ok(McpConfig::default())
+    }
+}
+
+#[async_trait::async_trait]
+impl McpService for Parts {
+    async fn get_mcp_servers(&self, _wait: McpWait) -> anyhow::Result<McpServers> {
+        Ok(McpServers::default())
+    }
+
+    async fn execute_mcp(
+        &self,
+        _server: &ServerName,
+        _call: ToolCallFull,
+    ) -> anyhow::Result<ToolOutput> {
+        unimplemented!()
+    }
+
+    async fn reload_mcp(&self) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn init_mcp(&self) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl ConversationService for Parts {
+    async fn find_conversation(&self, id: &ConversationId) -> anyhow::Result<Option<Conversation>> {
+        Ok(self.conversations.lock().unwrap().get(id).cloned())
+    }
+
+    async fn upsert_conversation(&self, conversation: Conversation) -> anyhow::Result<()> {
+        let mut conversations = self.conversations.lock().unwrap();
+        conversations.insert(conversation.id, conversation);
+        Ok(())
+    }
+
+    async fn modify_conversation<F, T>(&self, _id: &ConversationId, _f: F) -> anyhow::Result<T>
+    where
+        F: FnOnce(&mut Conversation) -> T + Send,
+        T: Send,
+    {
+        unimplemented!()
+    }
+
+    async fn get_conversations(
+        &self,
+        _limit: Option<usize>,
+    ) -> anyhow::Result<Option<Vec<Conversation>>> {
+        unimplemented!()
+    }
+
+    async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
+        unimplemented!()
+    }
+
+    async fn delete_conversation(&self, _conversation_id: &ConversationId) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl TemplateService for Parts {
+    async fn register_template(&self, _path: PathBuf) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn render_template<V: serde::Serialize + Send + Sync>(
+        &self,
+        template: Template<V>,
+        _object: &V,
+    ) -> anyhow::Result<String> {
+        Ok(template.template)
+    }
+}
+
+#[async_trait::async_trait]
+impl AttachmentService for Parts {
+    async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait::async_trait]
+impl CustomInstructionsService for Parts {
+    async fn get_custom_instructions(&self) -> Vec<String> {
+        Vec::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl FileDiscoveryService for Parts {
+    async fn collect_files(&self, _config: Walker) -> anyhow::Result<Vec<File>> {
+        unimplemented!()
+    }
+
+    async fn list_current_directory(&self) -> anyhow::Result<Vec<File>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait::async_trait]
+impl FsWriteService for Parts {
+    async fn write(
+        &self,
+        _path: String,
+        _content: String,
+        _overwrite: bool,
+    ) -> anyhow::Result<FsWriteOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl PlanCreateService for Parts {
+    async fn create_plan(
+        &self,
+        _plan_name: String,
+        _version: String,
+        _content: String,
+    ) -> anyhow::Result<PlanCreateOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FsPatchService for Parts {
+    async fn patch(
+        &self,
+        _path: String,
+        _search: String,
+        _content: String,
+        _replace_all: bool,
+    ) -> anyhow::Result<PatchOutput> {
+        unimplemented!()
+    }
+
+    async fn multi_patch(
+        &self,
+        _path: String,
+        _edits: Vec<PatchEdit>,
+    ) -> anyhow::Result<PatchOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FsReadService for Parts {
+    async fn read(
+        &self,
+        _path: String,
+        _start_line: Option<u64>,
+        _end_line: Option<u64>,
+    ) -> anyhow::Result<ReadOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl ImageReadService for Parts {
+    async fn read_image(&self, _path: String) -> anyhow::Result<Image> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FsRemoveService for Parts {
+    async fn remove(&self, _path: String) -> anyhow::Result<FsRemoveOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FsSearchService for Parts {
+    async fn search(&self, _params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FollowUpService for Parts {
+    async fn follow_up(
+        &self,
+        _question: String,
+        _options: Vec<String>,
+        _multiple: Option<bool>,
+    ) -> anyhow::Result<Option<String>> {
+        unimplemented!()
+    }
+
+    async fn ask_user(&self, _input: AskUser) -> anyhow::Result<UserAnswer> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl FsUndoService for Parts {
+    async fn undo(&self, _path: String) -> anyhow::Result<FsUndoOutput> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl NetFetchService for Parts {
+    async fn fetch(&self, _url: String, _raw: Option<bool>) -> anyhow::Result<HttpResponse> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl ShellService for Parts {
+    async fn execute(
+        &self,
+        command: String,
+        _cwd: PathBuf,
+        _keep_ansi: bool,
+        silent: bool,
+        _env_vars: Option<Vec<String>>,
+        description: Option<String>,
+        sender: Option<Sender<String>>,
+    ) -> anyhow::Result<ShellOutput> {
+        let mut exit_code = 1;
+        // The system prompt also runs commands, but silently
+        if !silent {
+            exit_code = 0;
+            self.has_sender.lock().unwrap().push(sender.is_some());
+            if let Some(sender) = sender {
+                for piece in &self.pieces {
+                    sender.send(piece.to_string()).await?;
+                }
+            }
+        }
+        let output = CommandOutput {
+            command,
+            stdout: self.pieces.concat(),
+            stderr: String::new(),
+            exit_code: Some(exit_code),
+        };
+        Ok(ShellOutput { output, shell: "bash".to_string(), description })
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentRegistry for Parts {
+    async fn get_active_agent_id(&self) -> anyhow::Result<Option<AgentId>> {
+        Ok(None)
+    }
+
+    async fn set_active_agent_id(&self, _agent_id: AgentId) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn get_agents(&self) -> anyhow::Result<Vec<Agent>> {
+        Ok(self.agents.clone())
+    }
+
+    async fn get_agent_infos(&self) -> anyhow::Result<Vec<AgentInfo>> {
+        unimplemented!()
+    }
+
+    async fn get_invalid_agents(&self) -> anyhow::Result<Vec<InvalidDefinition>> {
+        unimplemented!()
+    }
+
+    async fn get_agent_source(
+        &self,
+        _agent_id: &AgentId,
+        _builtin: bool,
+    ) -> anyhow::Result<Option<String>> {
+        unimplemented!()
+    }
+
+    async fn get_agent(&self, agent_id: &AgentId) -> anyhow::Result<Option<Agent>> {
+        Ok(self
+            .agents
+            .iter()
+            .find(|agent| agent.id == *agent_id)
+            .cloned())
+    }
+
+    async fn reload_agents(&self) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl CommandLoaderService for Parts {
+    async fn get_commands(&self) -> anyhow::Result<Vec<Command>> {
+        unimplemented!()
+    }
+
+    async fn get_invalid_commands(&self) -> anyhow::Result<Vec<InvalidDefinition>> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl PolicyService for Parts {
+    async fn check_operation_permission(
+        &self,
+        _operation: &PermissionOperation,
+        _changed: Option<&PermissionOperation>,
+    ) -> anyhow::Result<PolicyDecision> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl SkillFetchService for Parts {
+    async fn fetch_skill(&self, _skill_name: String) -> anyhow::Result<Skill> {
+        unimplemented!()
+    }
+
+    async fn list_skills(&self) -> anyhow::Result<Vec<Skill>> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait::async_trait]
+impl CommandHookService for Parts {
+    async fn run_command_hooks(&self, _input: CommandHookInput) -> CommandHookOutcome {
+        CommandHookOutcome::default()
+    }
+
+    async fn list_command_hooks(&self) -> anyhow::Result<Vec<CommandHookFile>> {
+        unimplemented!()
+    }
+}
+
+#[async_trait::async_trait]
+impl ProviderAuthService for Parts {
+    async fn init_provider_auth(
+        &self,
+        _provider_id: ProviderId,
+        _method: AuthMethod,
+    ) -> anyhow::Result<AuthContextRequest> {
+        unimplemented!()
+    }
+
+    async fn complete_provider_auth(
+        &self,
+        _provider_id: ProviderId,
+        _context: AuthContextResponse,
+        _timeout: Duration,
+    ) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn refresh_provider_credential(
+        &self,
+        provider: Provider<Url>,
+    ) -> anyhow::Result<Provider<Url>> {
+        Ok(provider)
+    }
+}

@@ -29,6 +29,8 @@ mod set_conversation_id;
 pub mod system_prompt;
 mod template_engine;
 mod terminal_context;
+#[cfg(test)]
+mod test_services;
 mod title_generator;
 mod tool_executor;
 mod tool_registry;

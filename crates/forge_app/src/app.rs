@@ -180,6 +180,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             models,
             warnings,
             chat.messages,
+            chat.thread,
         )
     }
 
@@ -190,6 +191,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
     ///
     /// * `conversation` - The conversation with the next message of the user
     /// * `agent` - The agent with the applied configuration
+    /// * `thread` - Thread of this run, if the UI shows subagents separately
     ///
     /// # Errors
     /// Returns an error if the provider or its models can't be read.
@@ -197,6 +199,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         &self,
         conversation: Conversation,
         agent: Agent,
+        thread: Option<ThreadId>,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let provider = AgentProviderResolver::new(self.services.clone())
             .get_provider(Some(agent.id.clone()))
@@ -207,11 +210,12 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .as_ref()
             .map(|context| context.tools.clone())
             .unwrap_or_default();
-        self.launch(conversation, agent, tools, models, Vec::new(), None)
+        self.launch(conversation, agent, tools, models, Vec::new(), None, thread)
     }
 
     /// Runs the agent loop for a prepared conversation in the background and
     /// returns its events.
+    #[allow(clippy::too_many_arguments)]
     fn launch(
         &self,
         conversation: Conversation,
@@ -220,6 +224,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         models: Vec<Model>,
         warnings: Vec<String>,
         messages: Option<MessageQueue>,
+        thread: Option<ThreadId>,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let services = self.services.clone();
         let environment = services.get_environment();
@@ -267,7 +272,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         .models(models)
         .hook(Arc::new(hook))
         .is_subagent(self.is_subagent)
-        .messages(messages);
+        .messages(messages)
+        .thread(thread);
 
         // Create and return the stream
         let stream = MpscStream::spawn(
