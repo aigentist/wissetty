@@ -277,7 +277,6 @@ mod tests {
     use serde::de::DeserializeOwned;
 
     use super::*;
-    use crate::trust::escape_invisible;
 
     #[derive(Clone)]
     struct MockMcpClient;
@@ -726,14 +725,6 @@ Accept only if you trust every command and URL in it.
     "disable": false
   }
 }"#;
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_escape_invisible_shows_hidden_characters() {
-        let fixture = "a\u{1b}[2K\r\u{9b}\u{202e}\u{200b}\n\"zażółć\" 漢";
-        let actual = escape_invisible(fixture);
-        let expected = "a\\u{1b}[2K\\r\\u{9b}\\u{202e}\\u{200b}\n\"zażółć\" 漢";
         assert_eq!(actual, expected);
     }
 

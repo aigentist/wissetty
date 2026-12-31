@@ -1,0 +1,628 @@
+//! Converts the events of a turn to the updates that a client shows.
+
+use agent_client_protocol::v1::schema::{
+    ContentChunk, SessionUpdate, StopReason, ToolCall, ToolCallContent, ToolCallId, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields,
+};
+use forge_domain::{
+    Category, ChatResponse, ChatResponseContent, InterruptionReason, PermissionQuestion,
+    PolicyPermission, SubagentEvent, ThreadId, TitleFormat, ToolCallFull, ToolResult,
+};
+
+use crate::convert;
+
+/// The tool call that runs now. The agent runs them one after the other.
+struct OpenCall {
+    id: ToolCallId,
+    call: ToolCallFull,
+    title: String,
+    output: String,
+    is_refused: bool,
+}
+
+/// A subagent that works now, shown as one tool call.
+struct OpenSubagent {
+    id: ToolCallId,
+    thread: ThreadId,
+    text: String,
+}
+
+/// A permission question that is shown to the user.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownQuestion {
+    /// The tool call the question belongs to, with what the user must know
+    pub call: ToolCallUpdate,
+    /// Whether the tool call exists only for this question
+    is_own_call: bool,
+}
+
+/// Remembers what is still open in a turn.
+pub struct Updates {
+    prefix: String,
+    count: usize,
+    shows_retries: bool,
+    call: Option<OpenCall>,
+    subagents: Vec<OpenSubagent>,
+    questions: Vec<ToolCallId>,
+    stop_reason: StopReason,
+}
+
+impl Updates {
+    /// Creates the state for one turn.
+    ///
+    /// # Arguments
+    /// * `prefix` - Start of the tool call IDs, unique in the session
+    /// * `shows_retries` - Whether the user sees why a request is repeated
+    pub fn new(prefix: impl Into<String>, shows_retries: bool) -> Self {
+        Self {
+            prefix: prefix.into(),
+            count: 0,
+            shows_retries,
+            call: None,
+            subagents: Vec::new(),
+            questions: Vec::new(),
+            stop_reason: StopReason::EndTurn,
+        }
+    }
+
+    /// Why the turn has ended, when it was not cancelled.
+    pub fn stop_reason(&self) -> StopReason {
+        self.stop_reason
+    }
+
+    /// Converts an event of the agent. Tool calls are acknowledged, because
+    /// the agent waits for that before it runs them.
+    pub fn response(&mut self, response: ChatResponse) -> Vec<SessionUpdate> {
+        match response {
+            ChatResponse::TaskMessage { content } => match content {
+                ChatResponseContent::ToolInput(title) => self.title(&title),
+                ChatResponseContent::ToolOutput(text) => self.output(&text),
+                ChatResponseContent::Markdown { text, .. } => message(text),
+            },
+            ChatResponse::TaskReasoning { content } if !content.is_empty() => {
+                vec![SessionUpdate::AgentThoughtChunk(ContentChunk::new(
+                    content.into(),
+                ))]
+            }
+            ChatResponse::ToolCallStart { tool_call, notifier } => {
+                let updates = self.start_call(tool_call);
+                notifier.notify_one();
+                updates
+            }
+            ChatResponse::ToolCallEnd(result) => self.end_call(&result),
+            ChatResponse::Subagent { thread, event } => self.subagent(thread, event),
+            ChatResponse::RetryAttempt { cause, .. } if self.shows_retries => {
+                paragraph(&convert::plain_text(cause.as_str()))
+            }
+            ChatResponse::Interrupt { reason } => match reason {
+                InterruptionReason::MaxRequestPerTurnLimitReached { limit } => {
+                    self.stop_reason = StopReason::MaxTurnRequests;
+                    paragraph(&format!("Maximum request ({limit}) per turn achieved"))
+                }
+                InterruptionReason::MaxToolFailurePerTurnLimitReached { limit, .. } => paragraph(
+                    &format!("Maximum tool failure limit ({limit}) reached for this turn"),
+                ),
+            },
+            // Sizes and speeds have no place in version 1 of the protocol
+            _ => Vec::new(),
+        }
+    }
+
+    /// Prepares a permission question. The updates must be sent before it.
+    pub fn ask(&mut self, question: &PermissionQuestion) -> (Vec<SessionUpdate>, ShownQuestion) {
+        let title = convert::question_title(&question.message);
+        let fields = ToolCallUpdateFields::new()
+            .title(title.clone())
+            .content(convert::operation_content(&question.operation));
+
+        // A subagent does not announce its calls, so the question could belong
+        // to any of them
+        if let Some(open) = self.call.as_ref().filter(|_| self.subagents.is_empty()) {
+            let call = ToolCallUpdate::new(open.id.clone(), fields);
+            return (Vec::new(), ShownQuestion { call, is_own_call: false });
+        }
+
+        let id = self.next_id();
+        self.questions.push(id.clone());
+        let announced = ToolCall::new(id.clone(), title).status(ToolCallStatus::Pending);
+        let call = ToolCallUpdate::new(id, fields);
+        (
+            vec![SessionUpdate::ToolCall(announced)],
+            ShownQuestion { call, is_own_call: true },
+        )
+    }
+
+    /// Takes the answer to a permission question.
+    pub fn answered(
+        &mut self,
+        question: &ShownQuestion,
+        answer: &PolicyPermission,
+    ) -> Vec<SessionUpdate> {
+        let id = &question.call.tool_call_id;
+        let is_rejected = *answer == PolicyPermission::Reject;
+        if question.is_own_call {
+            self.questions.retain(|open| open != id);
+            return vec![status(id.clone(), !is_rejected)];
+        }
+        if let Some(open) = self.call.as_mut().filter(|open| open.id == *id) {
+            open.is_refused |= is_rejected;
+        }
+        Vec::new()
+    }
+
+    /// Marks everything that is still open as failed.
+    pub fn finish(&mut self) -> Vec<SessionUpdate> {
+        let call = self.call.take().map(|call| {
+            // The title may still be the one of a permission question
+            let fields = ToolCallUpdateFields::new()
+                .title(call.title)
+                .status(ToolCallStatus::Failed);
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(call.id, fields))
+        });
+        let subagents = self.subagents.drain(..).map(|subagent| subagent.id);
+        let others = subagents
+            .chain(self.questions.drain(..))
+            .map(|id| status(id, false));
+        call.into_iter().chain(others).collect()
+    }
+
+    fn next_id(&mut self) -> ToolCallId {
+        self.count += 1;
+        ToolCallId::from(format!("{}-{}", self.prefix, self.count))
+    }
+
+    fn start_call(&mut self, call: ToolCallFull) -> Vec<SessionUpdate> {
+        // `ask_user` announces its call again to wait for the interface
+        if self.call.as_ref().is_some_and(|open| open.call == call) {
+            return Vec::new();
+        }
+        let id = self.next_id();
+        let started = convert::tool_call(id.to_string(), &call);
+        let title = started.title.clone();
+        self.call = Some(OpenCall { id, call, title, output: String::new(), is_refused: false });
+        vec![SessionUpdate::ToolCall(started)]
+    }
+
+    fn end_call(&mut self, result: &ToolResult) -> Vec<SessionUpdate> {
+        let Some(open) = self.call.take() else {
+            return Vec::new();
+        };
+        let output = if open.output.is_empty() {
+            convert::plain_text(&result.output.joined_text().unwrap_or_default())
+        } else {
+            open.output
+        };
+        let is_done = !result.is_error() && !open.is_refused;
+        // Replaces the title and the content of a permission question
+        let fields = ToolCallUpdateFields::new()
+            .title(open.title)
+            .status(end_status(is_done))
+            .content(text_content(&output));
+        vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            open.id, fields,
+        ))]
+    }
+
+    fn title(&mut self, title: &TitleFormat) -> Vec<SessionUpdate> {
+        let text = convert::title_text(title);
+        match (&mut self.call, &title.category) {
+            (_, Category::Warning) => paragraph(&text),
+            // The result of the call says the same to the user
+            (Some(open), Category::Error) => {
+                open.is_refused = true;
+                Vec::new()
+            }
+            (Some(open), _) => {
+                open.title = text.clone();
+                let fields = ToolCallUpdateFields::new().title(text);
+                vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                    open.id.clone(),
+                    fields,
+                ))]
+            }
+            (None, Category::Debug) => Vec::new(),
+            (None, _) => paragraph(&text),
+        }
+    }
+
+    fn output(&mut self, text: &str) -> Vec<SessionUpdate> {
+        let text = convert::plain_text(text);
+        match &mut self.call {
+            Some(open) => {
+                open.output.push_str(&text);
+                Vec::new()
+            }
+            None => paragraph(&text),
+        }
+    }
+
+    fn subagent(&mut self, thread: ThreadId, event: SubagentEvent) -> Vec<SessionUpdate> {
+        if let SubagentEvent::Started { agent, task, .. } = event {
+            let id = self.next_id();
+            self.subagents
+                .push(OpenSubagent { id: id.clone(), thread, text: String::new() });
+            let first_line = task.lines().next().unwrap_or_default();
+            let title = convert::plain_text(&format!("{agent}: {first_line}"));
+            let started = ToolCall::new(id, title)
+                .status(ToolCallStatus::InProgress)
+                .content(vec![ToolCallContent::from(convert::plain_text(&task))]);
+            return vec![SessionUpdate::ToolCall(started)];
+        }
+
+        let position = self.subagents.iter().position(|open| open.thread == thread);
+        match event {
+            SubagentEvent::Response(response) => {
+                let subagent = position.and_then(|index| self.subagents.get_mut(index));
+                collect_answer(subagent, *response);
+                Vec::new()
+            }
+            SubagentEvent::Finished { is_error } => position
+                .map(|index| self.subagents.remove(index))
+                .map(|subagent| {
+                    let mut fields = ToolCallUpdateFields::new().status(end_status(!is_error));
+                    if !subagent.text.is_empty() {
+                        fields = fields.content(vec![ToolCallContent::from(subagent.text)]);
+                    }
+                    SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(subagent.id, fields))
+                })
+                .into_iter()
+                .collect(),
+            SubagentEvent::Started { .. } | SubagentEvent::CommandOutput(_) => Vec::new(),
+        }
+    }
+}
+
+/// Keeps the last text of a subagent, which is its answer.
+fn collect_answer(subagent: Option<&mut OpenSubagent>, response: ChatResponse) {
+    let mut unknown = String::new();
+    let text = subagent.map_or(&mut unknown, |subagent| &mut subagent.text);
+    match response {
+        ChatResponse::TaskMessage {
+            content: ChatResponseContent::Markdown { text: part, partial },
+        } => {
+            if !partial {
+                text.clear();
+            }
+            text.push_str(&part);
+        }
+        ChatResponse::ToolCallStart { notifier, .. } => {
+            text.clear();
+            notifier.notify_one();
+        }
+        ChatResponse::ToolCallEnd(_) => text.clear(),
+        _ => {}
+    }
+}
+
+fn end_status(is_done: bool) -> ToolCallStatus {
+    if is_done {
+        ToolCallStatus::Completed
+    } else {
+        ToolCallStatus::Failed
+    }
+}
+
+fn status(id: ToolCallId, is_done: bool) -> SessionUpdate {
+    let fields = ToolCallUpdateFields::new().status(end_status(is_done));
+    SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, fields))
+}
+
+fn text_content(text: &str) -> Vec<ToolCallContent> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![convert::code_block(text)]
+}
+
+fn message(text: String) -> Vec<SessionUpdate> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    vec![SessionUpdate::AgentMessageChunk(ContentChunk::new(
+        text.into(),
+    ))]
+}
+
+/// Shows a text of the application apart from the answer of the model.
+fn paragraph(text: &str) -> Vec<SessionUpdate> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    message(format!("\n\n{}\n\n", text.trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+
+    use agent_client_protocol::v1::schema::ToolKind;
+    use forge_domain::{AgentId, PermissionOperation, ToolCallArguments, ToolOutput};
+    use pretty_assertions::assert_eq;
+    use serde_json::json;
+    use tokio::sync::Notify;
+
+    use super::*;
+
+    fn fixture() -> Updates {
+        Updates::new("t", true)
+    }
+
+    fn shell() -> ToolCallFull {
+        ToolCallFull::new("shell").arguments(ToolCallArguments::from(json!({"command": "ls"})))
+    }
+
+    fn start(call: ToolCallFull) -> ChatResponse {
+        ChatResponse::ToolCallStart { tool_call: call, notifier: Arc::new(Notify::new()) }
+    }
+
+    fn end(text: &str) -> ChatResponse {
+        ChatResponse::ToolCallEnd(ToolResult::new("shell").output(Ok(ToolOutput::text(text))))
+    }
+
+    fn markdown(text: &str, partial: bool) -> ChatResponse {
+        ChatResponseContent::Markdown { text: text.to_string(), partial }.into()
+    }
+
+    fn question() -> PermissionQuestion {
+        PermissionQuestion::new(
+            "Run ls?",
+            PermissionOperation::Execute { command: "ls".to_string(), cwd: PathBuf::from("/work") },
+        )
+    }
+
+    fn started(thread: ThreadId) -> ChatResponse {
+        let event = SubagentEvent::Started {
+            parent: ThreadId::generate(),
+            agent: AgentId::new("sage"),
+            task: "Find it\nquickly".to_string(),
+            is_fork: false,
+        };
+        ChatResponse::Subagent { thread, event }
+    }
+
+    fn inner(thread: ThreadId, response: ChatResponse) -> ChatResponse {
+        let event = SubagentEvent::Response(Box::new(response));
+        ChatResponse::Subagent { thread, event }
+    }
+
+    fn update(id: &'static str, fields: ToolCallUpdateFields) -> SessionUpdate {
+        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, fields))
+    }
+
+    fn chunk(text: &str) -> SessionUpdate {
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(text.into()))
+    }
+
+    fn run(updates: &mut Updates, responses: Vec<ChatResponse>) -> Vec<SessionUpdate> {
+        responses
+            .into_iter()
+            .flat_map(|response| updates.response(response))
+            .collect()
+    }
+
+    #[test]
+    fn test_text_and_reasoning() {
+        let actual = run(
+            &mut fixture(),
+            vec![
+                ChatResponse::TaskReasoning { content: "Hm".to_string() },
+                ChatResponse::TaskReasoning { content: String::new() },
+                markdown("Hel", true),
+                markdown("", true),
+                markdown("lo", true),
+                ChatResponse::TaskComplete,
+            ],
+        );
+        let expected = vec![
+            SessionUpdate::AgentThoughtChunk(ContentChunk::new("Hm".into())),
+            chunk("Hel"),
+            chunk("lo"),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_tool_call_with_result() {
+        let actual = run(
+            &mut fixture(),
+            vec![
+                start(shell()),
+                TitleFormat::debug("Execute").sub_title("ls").into(),
+                end("\u{1b}[1ma.txt\u{1b}[0m"),
+            ],
+        );
+        let expected = vec![
+            SessionUpdate::ToolCall(
+                ToolCall::new("t-1", "shell")
+                    .kind(ToolKind::Execute)
+                    .status(ToolCallStatus::InProgress)
+                    .raw_input(json!({"command": "ls"})),
+            ),
+            update(
+                "t-1",
+                ToolCallUpdateFields::new().title("Execute ls".to_string()),
+            ),
+            update(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .title("Execute ls".to_string())
+                    .status(ToolCallStatus::Completed)
+                    .content(vec![ToolCallContent::from("```\na.txt\n```")]),
+            ),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_shown_output_replaces_the_text_for_the_model() {
+        let mut fixture = fixture();
+        run(&mut fixture, vec![start(shell())]);
+        let output = ChatResponseContent::ToolOutput("diff".to_string());
+        let actual = run(&mut fixture, vec![output.into(), end("<file/>")]);
+        let expected = vec![update(
+            "t-1",
+            ToolCallUpdateFields::new()
+                .title("shell".to_string())
+                .status(ToolCallStatus::Completed)
+                .content(vec![ToolCallContent::from("```\ndiff\n```")]),
+        )];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_tool_call_is_acknowledged_each_time() {
+        let mut fixture = fixture();
+        let notifier = Arc::new(Notify::new());
+        let mut actual = Vec::new();
+        for _ in 0..2 {
+            let response =
+                ChatResponse::ToolCallStart { tool_call: shell(), notifier: notifier.clone() };
+            actual.push(fixture.response(response).len());
+            notifier.notified().await;
+        }
+        let expected = vec![1, 0];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_question_belongs_to_the_open_call() {
+        let mut fixture = fixture();
+        run(&mut fixture, vec![start(shell())]);
+
+        let (announced, shown) = fixture.ask(&question());
+        let answered = fixture.answered(&shown, &PolicyPermission::Reject);
+        let actual = (
+            announced,
+            shown.call,
+            answered,
+            fixture.response(end("denied")),
+        );
+
+        let expected = (
+            vec![],
+            ToolCallUpdate::new(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .title("Run ls?".to_string())
+                    .content(convert::operation_content(&question().operation)),
+            ),
+            vec![],
+            vec![update(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .title("shell".to_string())
+                    .status(ToolCallStatus::Failed)
+                    .content(vec![ToolCallContent::from("```\ndenied\n```")]),
+            )],
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_question_of_a_subagent_has_its_own_call() {
+        let mut fixture = fixture();
+        run(&mut fixture, vec![started(ThreadId::generate())]);
+
+        let (announced, shown) = fixture.ask(&question());
+        let actual = (
+            announced,
+            shown.call.tool_call_id.to_string(),
+            fixture.answered(&shown, &PolicyPermission::Accept),
+        );
+
+        let expected = (
+            vec![SessionUpdate::ToolCall(
+                ToolCall::new("t-2", "Run ls?").status(ToolCallStatus::Pending),
+            )],
+            "t-2".to_string(),
+            vec![update(
+                "t-2",
+                ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+            )],
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_subagent_is_one_tool_call_with_its_answer() {
+        let thread = ThreadId::generate();
+        let actual = run(
+            &mut fixture(),
+            vec![
+                started(thread),
+                inner(thread, markdown("I look", true)),
+                inner(thread, start(shell())),
+                inner(thread, markdown("Fou", true)),
+                inner(thread, markdown("nd", true)),
+                ChatResponse::Subagent {
+                    thread,
+                    event: SubagentEvent::Finished { is_error: false },
+                },
+            ],
+        );
+        let expected = vec![
+            SessionUpdate::ToolCall(
+                ToolCall::new("t-1", "sage: Find it")
+                    .status(ToolCallStatus::InProgress)
+                    .content(vec![ToolCallContent::from("Find it\nquickly")]),
+            ),
+            update(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .status(ToolCallStatus::Completed)
+                    .content(vec![ToolCallContent::from("Found")]),
+            ),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_titles_outside_of_a_call() {
+        let actual = run(
+            &mut fixture(),
+            vec![
+                TitleFormat::debug("Hidden").into(),
+                TitleFormat::warning("Hook failed").into(),
+            ],
+        );
+        let expected = vec![chunk("\n\nHook failed\n\n")];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_finish_closes_everything_open() {
+        let mut fixture = fixture();
+        run(
+            &mut fixture,
+            vec![start(shell()), started(ThreadId::generate())],
+        );
+        fixture.ask(&question());
+
+        let actual = (fixture.finish(), fixture.finish());
+
+        let failed = || ToolCallUpdateFields::new().status(ToolCallStatus::Failed);
+        let expected = (
+            vec![
+                update("t-1", failed().title("shell".to_string())),
+                update("t-2", failed()),
+                update("t-3", failed()),
+            ],
+            vec![],
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_request_limit_is_the_stop_reason() {
+        let mut fixture = fixture();
+        let reason = InterruptionReason::MaxRequestPerTurnLimitReached { limit: 5 };
+        let shown = fixture.response(ChatResponse::Interrupt { reason });
+        let actual = (shown, fixture.stop_reason());
+        let expected = (
+            vec![chunk("\n\nMaximum request (5) per turn achieved\n\n")],
+            StopReason::MaxTurnRequests,
+        );
+        assert_eq!(actual, expected);
+    }
+}
