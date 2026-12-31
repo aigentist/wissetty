@@ -343,6 +343,11 @@
         }
       ]
     },
+    "tool_layout": {
+      "description": "Experimental: whether each call of a tool or an agent has a header with\nits output indented below, calls of subagents are indented, failed calls\nare marked and reasoning is shortened. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "tool_supported": {
       "description": "Whether tool use is supported in the current environment; when false,\nall tool calls are disabled.",
       "type": "boolean",

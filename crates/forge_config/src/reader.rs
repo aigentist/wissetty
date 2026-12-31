@@ -582,6 +582,28 @@ mod tests {
     }
 
     #[test]
+    fn test_tool_layout_is_off_until_the_variable_turns_it_on() {
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .build()
+                .unwrap()
+                .tool_layout
+        };
+        let without = {
+            let _guard = EnvGuard::set_and_remove(&[], &["WISSETTY_TOOL_LAYOUT"]);
+            read()
+        };
+        let _guard = EnvGuard::set(&[("WISSETTY_TOOL_LAYOUT", "true")]);
+
+        let actual = [without, read()];
+
+        let expected = [false, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_experiment_env_var_is_the_one_that_takes_effect() {
         let read = || {
             let config = ConfigReader::default().read_defaults().read_env().build();

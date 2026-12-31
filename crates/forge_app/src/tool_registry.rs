@@ -5,10 +5,10 @@ use std::time::Duration;
 use anyhow::Context;
 use console::style;
 use forge_domain::{
-    Agent, AgentId, AgentInput, ChatResponse, ChatResponseContent, Environment, InputModality,
-    McpConfig, Model, PermissionOperation, ServerName, SystemContext, TaskContext, TaskInput,
-    TemplateConfig, TitleFormat, ToolCallContext, ToolCallFull, ToolCatalog, ToolDefinition,
-    ToolKind, ToolName, ToolOutput, ToolResult,
+    Agent, AgentId, AgentInput, CallHeader, CallKind, ChatResponse, ChatResponseContent,
+    Environment, InputModality, McpConfig, Model, PermissionOperation, ServerName, SystemContext,
+    TaskContext, TaskInput, TemplateConfig, TitleFormat, ToolCallContext, ToolCallFull,
+    ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
 };
 use forge_template::Element;
 use futures::future::join_all;
@@ -95,14 +95,30 @@ fn mcp_operation(name: &ToolName, cwd: PathBuf) -> PermissionOperation {
     PermissionOperation::Mcp { tool: tool.into_string(), cwd }
 }
 
-/// Describes an MCP tool call on one line: its name and shortened arguments.
-fn describe_mcp_call(input: &ToolCallFull) -> String {
+/// Returns the arguments of an MCP tool call on one line, shortened.
+fn describe_arguments(input: &ToolCallFull) -> String {
     let arguments = input.arguments.clone().normalize().into_string();
     let mut shown: String = arguments.chars().take(MAX_SHOWN_ARGUMENTS).collect();
     if shown.len() < arguments.len() {
         shown.push('…');
     }
-    format!("{} {shown}", input.name)
+    shown
+}
+
+/// Returns the title of an MCP tool call.
+///
+/// # Arguments
+/// * `input` - The tool call
+/// * `has_arguments` - Whether the user sees the arguments
+fn mcp_title(input: &ToolCallFull, has_arguments: bool) -> TitleFormat {
+    let mut header = CallHeader::new(CallKind::Mcp, input.name.as_str());
+    let mut title = input.name.to_string();
+    if has_arguments {
+        let arguments = describe_arguments(input);
+        title = format!("{title} {arguments}");
+        header = header.parameters(arguments);
+    }
+    TitleFormat::info("MCP").sub_title(title).header(header)
 }
 
 /// Returns the time limit for calls to an MCP server: its own one, or
@@ -345,13 +361,9 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         } else if let Some(server) = self.mcp_executor.find_server(&input.name).await? {
             // The arguments are shown only in restricted mode, where the user
             // may have to decide about the call
-            let title = if self.services.get_config()?.restricted {
-                describe_mcp_call(&input)
-            } else {
-                input.name.to_string()
-            };
+            let has_arguments = self.services.get_config()?.restricted;
             context
-                .send_tool_input(TitleFormat::info("MCP").sub_title(title))
+                .send_tool_input(mcp_title(&input, has_arguments))
                 .await?;
 
             let operation = mcp_operation(&input.name, self.services.get_environment().cwd);
@@ -622,17 +634,17 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Agent, AgentId, ConfigOperation, Environment, McpConfig, ModelId, PermissionOperation,
-        ProviderId, TaskInput, TemplateConfig, ToolCallArguments, ToolCallContext, ToolCallFull,
-        ToolCatalog, ToolName,
+        Agent, AgentId, CallHeader, CallKind, ConfigOperation, Environment, McpConfig, ModelId,
+        PermissionOperation, ProviderId, TaskInput, TemplateConfig, ToolCallArguments,
+        ToolCallContext, ToolCallFull, ToolCatalog, ToolName,
     };
     use pretty_assertions::assert_eq;
 
     use crate::app::build_template_config;
     use crate::error::Error;
     use crate::tool_registry::{
-        ToolRegistry, call_with_timeout, create_test_agents, denied_output, describe_mcp_call,
-        fork_source, mcp_call_limit, mcp_operation, retain_enabled_tools, tool_call_limit,
+        ToolRegistry, call_with_timeout, create_test_agents, denied_output, fork_source,
+        mcp_call_limit, mcp_operation, mcp_title, retain_enabled_tools, tool_call_limit,
     };
     use crate::{EnvironmentInfra, PolicyDecision, PolicyService};
 
@@ -796,12 +808,26 @@ mod tests {
     }
 
     #[test]
-    fn test_describe_mcp_call_shortens_arguments() {
+    fn test_mcp_title_shortens_the_arguments_and_shows_them_only_when_asked() {
         let fixture = ToolCallFull::new("mcp_notes_tool_add").arguments(ToolCallArguments::from(
             serde_json::json!({ "text": format!("a\n{}", "ż".repeat(300)) }),
         ));
-        let actual = describe_mcp_call(&fixture);
-        let expected = format!("mcp_notes_tool_add {{\"text\":\"a\\n{}…", "ż".repeat(188));
+
+        let actual = [true, false].map(|has_arguments| {
+            let title = mcp_title(&fixture, has_arguments);
+            (title.sub_title, title.header)
+        });
+
+        let name = "mcp_notes_tool_add";
+        let arguments = format!("{{\"text\":\"a\\n{}…", "ż".repeat(188));
+        let header = CallHeader::new(CallKind::Mcp, name);
+        let expected = [
+            (
+                Some(format!("{name} {arguments}")),
+                Some(header.clone().parameters(arguments)),
+            ),
+            (Some(name.to_string()), Some(header)),
+        ];
         assert_eq!(actual, expected);
     }
 

@@ -221,8 +221,46 @@ pub enum Category {
     Info,
     Debug,
     Error,
+    /// A call that a hook did not allow
+    Blocked,
     Completion,
     Warning,
+}
+
+/// What a call does. Decides the colour of its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallKind {
+    /// Reads something, or asks the user
+    Read,
+    /// Creates or changes a file
+    Change,
+    /// Removes a file
+    Remove,
+    /// Runs a command
+    Run,
+    /// Starts another agent
+    Agent,
+    /// Calls the tool of an MCP server
+    Mcp,
+}
+
+/// Header of a call in the experimental layout `tool_layout`.
+#[derive(Clone, derive_setters::Setters, Debug, PartialEq)]
+#[setters(into, strip_option)]
+pub struct CallHeader {
+    /// What the call does
+    pub kind: CallKind,
+    /// Name of the tool or agent
+    pub name: String,
+    /// What it is called with
+    pub parameters: Option<String>,
+}
+
+impl CallHeader {
+    /// Creates a header without parameters.
+    pub fn new(kind: CallKind, name: impl Into<String>) -> Self {
+        Self { kind, name: name.into(), parameters: None }
+    }
 }
 
 #[derive(Clone, derive_setters::Setters, Debug, PartialEq)]
@@ -232,9 +270,24 @@ pub struct TitleFormat {
     pub sub_title: Option<String>,
     pub category: Category,
     pub timestamp: chrono::DateTime<chrono::Utc>,
+    /// Header in the experimental layout, ignored by the default one
+    pub header: Option<CallHeader>,
 }
 
 impl TitleFormat {
+    /// Adds a header with the title as name and the subtitle as parameters.
+    pub fn kind(mut self, kind: CallKind) -> Self {
+        let mut header = CallHeader::new(kind, &self.title);
+        header.parameters = self.sub_title.clone();
+        self.header = Some(header);
+        self
+    }
+
+    /// Create a status for a call that a hook has blocked
+    pub fn blocked(message: impl Into<String>) -> Self {
+        Self { category: Category::Blocked, ..Self::error(message) }
+    }
+
     /// Create a status for executing a tool
     pub fn info(message: impl Into<String>) -> Self {
         Self {
@@ -242,6 +295,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Info,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -252,6 +306,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Action,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -261,6 +316,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Error,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -270,6 +326,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Debug,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -279,6 +336,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Warning,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 }
@@ -301,6 +359,7 @@ mod tests {
             sub_title: Some("Subtitle".to_string()),
             category: Category::Action,
             timestamp,
+            header: None,
         };
 
         assert_eq!(title.title, "Test Action");

@@ -346,6 +346,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub agent_view: bool,
 
+    /// Experimental: whether each call of a tool or an agent has a header with
+    /// its output indented below, calls of subagents are indented, failed calls
+    /// are marked and reasoning is shortened. Defaults to `false`.
+    #[serde(default)]
+    pub tool_layout: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -389,6 +395,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
+            Experiment::ToolLayout => self.tool_layout,
         }
     }
 
@@ -406,6 +413,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
+            Experiment::ToolLayout => self.tool_layout = on,
         }
     }
 
