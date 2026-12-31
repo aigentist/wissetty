@@ -12,7 +12,7 @@ use forge_select::TerminalUser;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
 use tokio::sync::mpsc::Sender;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::console::StdConsoleWriter;
@@ -131,9 +131,13 @@ impl ForgeCommandExecutorService {
         working_dir: &Path,
         silent: bool,
         env_vars: Option<Vec<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         let ready = self.ready.lock().await;
         let terminal_user = TerminalUser::enter().await;
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
 
         let mut prepared_command = self.prepare_command(&command, working_dir, env_vars);
 
@@ -434,8 +438,9 @@ impl CommandInfra for ForgeCommandExecutorService {
         working_dir: PathBuf,
         silent: bool,
         env_vars: Option<Vec<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
-        self.execute_command_internal(command, &working_dir, silent, env_vars)
+        self.execute_command_internal(command, &working_dir, silent, env_vars, started)
             .await
     }
 
@@ -636,7 +641,7 @@ mod tests {
         let dir = ".";
 
         let actual = fixture
-            .execute_command(cmd.to_string(), PathBuf::new().join(dir), false, None)
+            .execute_command(cmd.to_string(), PathBuf::new().join(dir), false, None, None)
             .await
             .unwrap();
 
@@ -676,6 +681,7 @@ mod tests {
                 PathBuf::new().join("."),
                 false,
                 Some(vec!["TEST_ENV_VAR".to_string()]),
+                None,
             )
             .await
             .unwrap();
@@ -709,6 +715,7 @@ mod tests {
                 PathBuf::new().join("."),
                 false,
                 Some(vec!["MISSING_ENV_VAR".to_string()]),
+                None,
             )
             .await
             .unwrap();
@@ -728,6 +735,7 @@ mod tests {
                 PathBuf::new().join("."),
                 false,
                 Some(vec![]),
+                None,
             )
             .await
             .unwrap();
@@ -756,6 +764,7 @@ mod tests {
                 PathBuf::new().join("."),
                 false,
                 Some(vec!["FIRST_VAR".to_string(), "SECOND_VAR".to_string()]),
+                None,
             )
             .await
             .unwrap();
@@ -778,7 +787,7 @@ mod tests {
         let dir = ".";
 
         let actual = fixture
-            .execute_command(cmd.to_string(), PathBuf::new().join(dir), true, None)
+            .execute_command(cmd.to_string(), PathBuf::new().join(dir), true, None, None)
             .await
             .unwrap();
 
@@ -808,7 +817,7 @@ mod tests {
         let mut actual = Vec::new();
         for command in ["sleep 8 & echo first; echo problem >&2", "echo second"] {
             let output = fixture
-                .execute_command(command.to_string(), PathBuf::from("."), true, None)
+                .execute_command(command.to_string(), PathBuf::from("."), true, None, None)
                 .await
                 .unwrap();
             actual.push((output.stdout, output.stderr, output.exit_code));
@@ -831,7 +840,13 @@ mod tests {
         let command = "(sleep 3; echo late; echo late >&2; touch survived) & echo started";
 
         let actual = fixture
-            .execute_command(command.to_string(), dir.path().to_path_buf(), true, None)
+            .execute_command(
+                command.to_string(),
+                dir.path().to_path_buf(),
+                true,
+                None,
+                None,
+            )
             .await
             .unwrap()
             .stdout;
@@ -846,6 +861,44 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         assert!(survived.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_command_has_not_started_while_it_waits_for_another() {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let dir = tempfile::tempdir().unwrap();
+        let run = |command: &str, started| {
+            let (fixture, command) = (fixture.clone(), command.to_string());
+            let dir = dir.path().to_path_buf();
+            tokio::spawn(async move {
+                fixture
+                    .execute_command(command, dir, true, None, Some(started))
+                    .await
+            })
+        };
+        let (started, first_started) = oneshot::channel();
+        let first = run("until [ -e go ]; do sleep 0.05; done", started);
+        tokio::time::timeout(Duration::from_secs(10), first_started)
+            .await
+            .expect("The first command should report its start")
+            .unwrap();
+        let (started, mut second_started) = oneshot::channel();
+        let second = run("echo second", started);
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let while_waiting = second_started.try_recv();
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        first.await.unwrap().unwrap();
+        let output = second.await.unwrap().unwrap().stdout;
+
+        let actual = (while_waiting, second_started.try_recv(), output);
+        let expected = (
+            Err(oneshot::error::TryRecvError::Empty),
+            Ok(()),
+            "second\n".to_string(),
+        );
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
@@ -1128,7 +1181,7 @@ mod tests {
         };
         assert_eq!(actual, expected);
         let normal = ForgeCommandExecutorService::new(test_env(), test_printer())
-            .execute_command(fixture.to_string(), PathBuf::from("."), true, None)
+            .execute_command(fixture.to_string(), PathBuf::from("."), true, None, None)
             .await
             .unwrap();
         assert_eq!(normal, expected);

@@ -8,24 +8,26 @@ Issue #412: without the experiment `agent_view` only one shell command runs at a
 
 - Running commands of subagents in parallel without `agent_view` (#418)
 - Programs that go on after the time limit (#287)
-- A limit for the wait itself. Every command of an agent ahead in the queue has its own limit.
+- A limit for the wait itself. Every command of an agent ahead in the queue has its own limit; a Git operation of Wissetty that holds the same lock has none.
 - A sign in the terminal that a command is waiting. Its title is printed before the wait, as today.
 
 ## Status
 
 - Done: cause checked in the code of `main` (6414718a); the bug is reproduced there; a candidate exists as commit 968219c5 on the local branch `fix/412-queued-command-timeout`
-- Next: task 1
+- Done: tasks 1 to 4; the trials of the verification criteria pass on the branch, and a command with endless output is stopped too
+- Done: all quality checks pass
+- Next: remove this plan and open the pull request
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Take over the candidate 968219c5 on current `main`, except its body of `call_with_timeout`, which task 3 replaces.
-- [ ] 2. Let the executor report the start. `execute_command_internal` (`crates/forge_infra/src/executor.rs:128`) waits for its lock and then for `TerminalUser::enter`. After both it sends on an optional `oneshot` sender, a new last argument of `CommandInfra::execute_command` and `ShellService::execute`. All other callers pass nothing.
+- [x] 1. Take over the candidate 968219c5 on current `main`, except its body of `call_with_timeout`, which task 3 replaces.
+- [x] 2. Let the executor report the start. `execute_command_internal` (`crates/forge_infra/src/executor.rs:128`) waits for its lock and then for `TerminalUser::enter`. After both it sends on an optional `oneshot` sender, a new last argument of `CommandInfra::execute_command` and `ShellService::execute`. All other callers pass nothing.
   - Test in the same file: a second command has not reported its start while the first one runs, and does so afterwards.
-- [ ] 3. Start the clock at that signal. `call_with_timeout` (`crates/forge_app/src/tool_registry.rs:132`) gets a future that ends when the limit begins to count. It first runs the call until that future or the call ends, and then puts the unchanged `tokio::time::timeout` around the rest of the call. Only a `shell` call without a detached thread waits for the signal. For all other tools, MCP and detached commands the limit counts at once, as today. The error text stays the same.
+- [x] 3. Start the clock at that signal. `call_with_timeout` (`crates/forge_app/src/tool_registry.rs:132`) gets a future that ends when the limit begins to count. It first runs the call until that future or the call ends, and then puts the unchanged `tokio::time::timeout` around the rest of the call. Only a `shell` call without a detached thread waits for the signal. For all other tools, MCP and detached commands the limit counts at once, as today. The error text stays the same.
   - Tests with paused time: a wait longer than the limit does not stop a short command; a command that itself runs too long is stopped, with and without a wait; a detached command is limited at once. Test with real time: a call that is always ready to go on is stopped.
-- [ ] 4. Describe the behaviour in `docs/tools.md` (section of `shell`) and in the row `tool_timeout_secs` of `docs/configuration.md`.
-- [ ] 5. Run all quality checks and repeat the trial of the issue with a local fake model server, on `main` and on the branch. Then remove this plan and open the pull request.
+- [x] 4. Describe the behaviour in `docs/tools.md` (section of `shell`) and in the row `tool_timeout_secs` of `docs/configuration.md`.
+- [x] 5. Run all quality checks and repeat the trial of the issue with a local fake model server, on `main` and on the branch. Then remove this plan and open the pull request.
 
 ## Verification Criteria
 
