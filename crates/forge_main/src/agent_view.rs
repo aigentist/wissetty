@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use forge_domain::{ConsoleWriter, ThreadId};
 use forge_markdown_stream::StreamdownRenderer;
-use forge_spinner::{StatusPart, Tone, join_parts};
+use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts};
 
 use crate::agent_threads::{
     AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction,
@@ -169,6 +169,8 @@ enum Source<'a> {
     },
     Lines(&'a EntryContent),
     Output(OutputPartRef<'a>),
+    /// A search that runs for this many seconds.
+    Searching(u64),
 }
 
 fn is_prose(content: &EntryContent) -> bool {
@@ -178,7 +180,7 @@ fn is_prose(content: &EntryContent) -> bool {
     )
 }
 
-fn blocks(thread: &AgentThread, has_layout: bool) -> Vec<Block<'_>> {
+fn blocks(thread: &AgentThread, has_layout: bool, now: DateTime<Utc>) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
     let mut previous = None;
     let last = thread.entries.last().map(|entry| entry.id);
@@ -212,6 +214,12 @@ fn blocks(thread: &AgentThread, has_layout: bool) -> Vec<Block<'_>> {
                 }));
             }
         }
+    }
+    if let Some(started_at) = thread.search_started_at() {
+        let seconds = (now - started_at).num_seconds().unsigned_abs();
+        // The last key, because the blocks are sorted by it
+        let key = (u64::MAX, 0);
+        blocks.push(Block { key, has_gap: false, source: Source::Searching(seconds) });
     }
     blocks
 }
@@ -393,6 +401,10 @@ impl Cache {
                 EntryContent::ToolOutput(text) if has_layout => output(text.trim_matches('\n')),
                 EntryContent::ToolOutput(text) => output(text),
                 _ => Vec::new(),
+            })),
+            Source::Searching(seconds) => Ok(self.versioned(block.key, *seconds, || {
+                let elapsed = format_elapsed_time(Duration::from_secs(*seconds));
+                output(&format!("Searching… {elapsed}").dimmed().to_string())
             })),
             Source::Output(OutputPartRef::Part(part)) => {
                 Ok(self.versioned(block.key, part.version, || output(&part.text)))
@@ -716,7 +728,7 @@ impl<P: ConsoleWriter> View<P> {
             .saturating_sub(if has_header { 2 } else { 0 })
             .saturating_sub(usize::from(has_footer));
 
-        let body = self.body(thread, threads.has_layout(), width, body_height)?;
+        let body = self.body(thread, threads.has_layout(), now, width, body_height)?;
 
         let mut rows = Vec::with_capacity(height);
         if has_header {
@@ -738,13 +750,14 @@ impl<P: ConsoleWriter> View<P> {
         &mut self,
         thread: &AgentThread,
         has_layout: bool,
+        now: DateTime<Utc>,
         width: usize,
         height: usize,
     ) -> io::Result<Vec<String>> {
         if self.cache.width != width {
             self.cache = Cache { width, has_layout, ..Default::default() };
         }
-        let blocks = blocks(thread, has_layout);
+        let blocks = blocks(thread, has_layout, now);
         self.cache.prune(&blocks);
         let mut body = Body { blocks, cache: &mut self.cache };
 
@@ -1136,6 +1149,29 @@ mod tests {
 
         let actual = actual.replace(&local.format("%H:%M:%S").to_string(), "TIME");
         insta::assert_snapshot!(actual);
+    }
+
+    #[test]
+    fn test_view_shows_how_long_a_search_runs() {
+        let threads = AgentThreads::new(true);
+        let mut fixture = Fixture::with_threads(threads, &["Find foo"], (60, 20));
+        let title = TitleFormat::debug("Search")
+            .sub_title("'foo' in .")
+            .kind(CallKind::Read)
+            .timestamp(fixture.now);
+        fixture.respond(title);
+
+        fixture.now += chrono::Duration::seconds(12);
+        let running = fixture.body();
+        fixture.respond(ChatResponseContent::ToolOutput("no matches".to_string()));
+        let done = fixture.body();
+
+        let actual = [running, done].map(|body| {
+            let (_, output) = body.split_once('│').unwrap();
+            output.trim().to_string()
+        });
+        let expected = ["Searching… 12s", "no matches"].map(str::to_string);
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -554,7 +554,7 @@ impl FsRemoveService for Parts {
 #[async_trait::async_trait]
 impl FsSearchService for Parts {
     async fn search(&self, _params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
-        unimplemented!()
+        Ok(None)
     }
 }
 

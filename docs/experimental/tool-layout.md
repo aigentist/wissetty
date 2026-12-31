@@ -34,6 +34,16 @@ tool_layout = true
   │ error: test failed
   ✗ exit code 101
 
+● Search  'read_token' in src                              20:27:52
+  │ 7 matches in 2 files
+  │ src/parser.rs:12  let token = read_token(input);
+  │ src/parser.rs:40  let next = read_token(input);
+  │ src/lexer.rs:8  pub fn read_token(input: &str) -> Token {
+  │ src/lexer.rs:31  read_token(rest)
+  │ src/lexer.rs:52  let first = read_token("a b");
+  │ src/lexer.rs:58  let empty = read_token("");
+  │ … +1 line
+
 ● SAGE [Agent]                                             20:28:02
   │ Compare the two parsers
   │ and list the differences.
@@ -44,6 +54,7 @@ tool_layout = true
 - The header has the name of the tool in bold, its parameters and the time. Parameters that do not fit continue below it.
 - An empty line stands above each header.
 - Output stands behind `│`. The agent gets it without this sign.
+- `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
 - The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
 - Reasoning is always shown whole, below its own header.
 - The task of a subagent stands below its header, shortened to three lines. Start Wissetty with `--verbose` to see everything.

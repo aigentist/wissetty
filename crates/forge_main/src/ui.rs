@@ -24,7 +24,7 @@ use forge_domain::{
     ActiveWorktree, AgentThread, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
     CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
     InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, SubagentEvent, ThreadId,
-    TitleFormat, ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
+    TitleFormat, ToolKind, ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -5351,6 +5351,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 // Stop spinner only for tools that require stdout/stderr access
                 if tool_call.requires_stdout() {
                     self.spinner.stop(None)?;
+                } else if has_layout && tool_call.name == ToolKind::FsSearch.name() {
+                    self.spinner.start(Some("Searching"))?;
                 }
 
                 // Notify orch that the UI has rendered the tool header.

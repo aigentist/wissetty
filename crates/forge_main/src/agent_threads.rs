@@ -443,6 +443,18 @@ impl AgentThread {
             .unwrap_or_default()
     }
 
+    /// Returns when the search has started that runs now, if there is one.
+    pub fn search_started_at(&self) -> Option<DateTime<Utc>> {
+        let call = self.call.as_ref()?;
+        let is_search = call.kind == CallKind::Read && call.name == "Search";
+        match &self.entries.last()?.content {
+            EntryContent::Title(title) if is_search && title.header.as_ref() == Some(call) => {
+                (self.state == ThreadState::Running).then_some(title.timestamp)
+            }
+            _ => None,
+        }
+    }
+
     fn ends_with_call(&self, call: &CallHeader) -> bool {
         let is_output = |content: &EntryContent| {
             matches!(

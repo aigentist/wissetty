@@ -12,8 +12,8 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Status
 
-- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too
-- **Next:** fourth trial by the user with a real model, then the pull request and the removal of this plan
+- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too; `Search` shows its first hits and that it runs
+- **Next:** fifth trial by the user with a real model, then the pull request and the removal of this plan
 - **Open questions:** none
 
 ## Implementation Plan
@@ -39,6 +39,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 - **The header is not changed afterwards.** It is printed before the call runs, because the output of a command follows live. A failure is therefore a red line `✗` directly below the output of the call, with the exit code or the first line of the error. If another header was printed in between, or the call failed before it had one, the failure gets its own header with `✗` and the name. This differs from the sketch in the issue.
 - **An error title sent during a call counts as its failure,** so that no error is shown twice. The registry sends it, because `ToolCallEnd` is missing for agents and for other spellings of MCP names.
 - **Subagents use the existing threads,** which already carry start, end, name and nesting. Their commands stay attached without the agent view, because they could not ask for input otherwise.
+- **`Search` shows a summary and six hits** without syntax highlighting, because the highlighter asks the terminal for its colours and the key listener could catch the answer. The status line says `Searching` from the start of the call, not from its title, because a question about permission can follow the title and must not be covered.
 - **The prefix has no colour,** because resetting it would end a colour of the command.
 ## Potential Risks and Mitigations
 

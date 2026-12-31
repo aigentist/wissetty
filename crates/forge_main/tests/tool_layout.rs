@@ -137,6 +137,41 @@ Answer of main";
 }
 
 #[test]
+fn test_search_shows_its_hits() {
+    let Some(fixture) = Terminal::new(Mode::Interactive, "tool_layout = true").unwrap() else {
+        return;
+    };
+    std::fs::write(
+        fixture.dir.path().join("work/a.txt"),
+        "one\n  the sun\nsun\n",
+    )
+    .unwrap();
+    let search = json!({ "pattern": "sun", "output_mode": "content", "-n": true });
+    *fixture.provider.script.lock().unwrap() = vec![
+        shell("echo one"),
+        Reply::Calls(vec![("fs_search", search)]),
+        Reply::Text("Answer of main"),
+    ];
+
+    fixture.prompt("start");
+    let actual = turn(&fixture, &[]);
+
+    let expected = "● Execute  echo one TIME
+  │ one
+
+● Search  'sun' in . TIME
+  │ 2 matches in 1 file
+  │ a.txt:2  the sun
+  │ a.txt:3  sun
+
+Answer of main";
+    assert_eq!(actual, expected);
+    let requests = json!(fixture.provider.take_requests()).to_string();
+    assert!(requests.contains("a.txt:2:  the sun"), "{requests}");
+    assert!(!requests.contains("2 matches"), "{requests}");
+}
+
+#[test]
 fn test_layout_without_colors() {
     let Some(fixture) = Terminal::new(Mode::Bash, "tool_layout = true").unwrap() else {
         return;

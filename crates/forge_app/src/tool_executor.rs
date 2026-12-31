@@ -3,15 +3,16 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use forge_domain::{
-    ActiveWorktree, CallKind, ChatResponse, Metrics, NewWorktree, OutputDisplay, SubagentEvent,
-    ThreadId, ToolCallContext, ToolCatalog, ToolOutput, WorktreeAction, WorktreeInput,
-    WorktreeLosses, WorktreeRemoval,
+    ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
+    OutputDisplay, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
+    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{Receiver, channel};
 
 use crate::call_display::{failure_title, has_layout, show};
 use crate::fmt::content::FormatContent;
+use crate::fmt::search_fmt::format_search;
 use crate::operation::{TempContentFiles, ToolOperation, WorktreeOutput};
 use crate::services::{Services, ShellService};
 use crate::truncation::is_shell_output_truncated;
@@ -532,6 +533,13 @@ impl<
         if let Some(output) = operation.to_content(&env) {
             context.send(output).await?;
         }
+        if config.tool_layout
+            && let ToolOperation::FsSearch { input, output } = &operation
+        {
+            let text = format_search(input, output.as_ref(), &env.cwd);
+            let content = ChatResponseContent::ToolOutput(text);
+            show(context, [ChatResponse::TaskMessage { content }]).await;
+        }
 
         let truncation_path = self.dump_operation(&operation).await?;
 
@@ -545,13 +553,15 @@ impl<
 mod tests {
     use std::time::Duration;
 
-    use forge_domain::Metrics;
+    use forge_config::ForgeConfig;
+    use forge_domain::{FSSearch, Metrics};
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
     use tokio::sync::mpsc::Sender;
     use tokio::time::timeout;
 
     use super::*;
+    use crate::test_services::{Parts, TestServices};
 
     const LIMIT: Duration = Duration::from_secs(5);
 
@@ -566,6 +576,27 @@ mod tests {
             }
             other => panic!("Unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_only_the_layout_shows_the_result_of_a_search() {
+        let mut shown = Vec::new();
+        let mut results = Vec::new();
+        for tool_layout in [true, false] {
+            let parts = Parts::default().config(ForgeConfig::default().tool_layout(tool_layout));
+            let fixture = ToolExecutor::new(Arc::new(TestServices::new(parts)));
+            let (ui, mut messages) = channel(1);
+            let search = ToolCatalog::FsSearch(FSSearch::default());
+
+            results.push(fixture.execute(search, &context(ui)).await.unwrap());
+            shown.push(messages.recv().await.map(|message| match message.unwrap() {
+                ChatResponse::TaskMessage { content } => content.as_str().to_string(),
+                other => panic!("Unexpected event: {other:?}"),
+            }));
+        }
+
+        assert_eq!(shown, [Some("no matches".to_string()), None]);
+        assert_eq!(results.first(), results.last());
     }
 
     #[tokio::test]
