@@ -341,10 +341,10 @@ impl<
             }
             ToolCatalog::FsSearch(input) => {
                 let mut params = input.clone();
-                // Normalize path if provided
-                if let Some(ref path) = params.path {
-                    params.path = Some(self.normalize_path(path.clone()));
-                }
+                params.path = Some(match params.path.filter(|path| !path.is_empty()) {
+                    Some(path) => self.normalize_path(path),
+                    None => self.services.get_environment().cwd.display().to_string(),
+                });
                 let output = self.services.search(params).await?;
                 (input, output).into()
             }
@@ -527,13 +527,14 @@ impl<
 mod tests {
     use std::time::Duration;
 
-    use forge_domain::Metrics;
+    use forge_domain::{FSSearch, Metrics};
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
     use tokio::sync::mpsc::Sender;
     use tokio::time::timeout;
 
     use super::*;
+    use crate::test_services::{Parts, TestServices};
 
     const LIMIT: Duration = Duration::from_secs(5);
 
@@ -548,6 +549,25 @@ mod tests {
             }
             other => panic!("Unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_search_runs_in_the_directory_of_the_session() {
+        let fixture = TestServices::new(Parts::default());
+        let executor = ToolExecutor::new(Arc::new(fixture.clone()));
+        let context = ToolCallContext::new(Metrics::default());
+
+        for path in [None, Some(""), Some("src"), Some("/other")] {
+            let search = FSSearch { path: path.map(str::to_string), ..Default::default() };
+            executor
+                .call_internal(ToolCatalog::FsSearch(search), &context)
+                .await
+                .unwrap();
+        }
+
+        let actual = fixture.searched();
+        let expected = ["/project", "/project", "/project/src", "/other"].map(PathBuf::from);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

@@ -423,8 +423,8 @@ pub trait FsSearchService: Send + Sync {
     /// Searches for files and content based on the provided parameters.
     ///
     /// # Arguments
-    /// * `params` - Search parameters including pattern, path, output mode,
-    ///   etc.
+    /// * `params` - Search parameters including pattern, output mode and the
+    ///   path, which the caller must have set
     ///
     /// # Returns
     /// * `Ok(Some(SearchResult))` - Matches found

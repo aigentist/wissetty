@@ -48,7 +48,7 @@ Wissetty remembers both answers in `.mcp_trust.json` in the data directory and a
 }
 ```
 
-A server with `command` is a program that Wissetty starts. A server with `url` is reached over HTTP; Wissetty detects whether it uses streamable HTTP or SSE.
+A server with `command` is a program that Wissetty starts in the directory of the session: the current one, or that of `-C` or `--sandbox`. A server with `url` is reached over HTTP; Wissetty detects whether it uses streamable HTTP or SSE.
 
 | Field | For | Meaning |
 | --- | --- | --- |

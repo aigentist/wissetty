@@ -36,6 +36,9 @@ pub(crate) struct Parts {
     /// Whether each command got a sender for its output
     #[setters(skip)]
     has_sender: Mutex<Vec<bool>>,
+    /// Path of each search
+    #[setters(skip)]
+    searched: Mutex<Vec<PathBuf>>,
 }
 
 impl Parts {
@@ -80,6 +83,11 @@ impl TestServices {
     /// Returns whether each command got a sender for its output.
     pub(crate) fn has_sender(&self) -> Vec<bool> {
         self.0.has_sender.lock().unwrap().clone()
+    }
+
+    /// Returns the path of each search.
+    pub(crate) fn searched(&self) -> Vec<PathBuf> {
+        self.0.searched.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -546,8 +554,10 @@ impl FsRemoveService for Parts {
 
 #[async_trait::async_trait]
 impl FsSearchService for Parts {
-    async fn search(&self, _params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
-        unimplemented!()
+    async fn search(&self, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
+        let path = params.path.context("The search has no path")?;
+        self.searched.lock().unwrap().push(path.into());
+        Ok(None)
     }
 }
 

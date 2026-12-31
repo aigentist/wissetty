@@ -187,7 +187,9 @@ impl ForgeMcpClient {
                     cmd.env(key, value);
                 }
 
-                cmd.args(&stdio.args).kill_on_drop(true);
+                cmd.args(&stdio.args)
+                    .current_dir(&self.environment.cwd)
+                    .kill_on_drop(true);
 
                 // Use builder pattern to capture stderr
                 let (transport, stderr) = TokioChildProcess::builder(cmd)
@@ -1818,6 +1820,22 @@ mod tests {
         done
     "#;
 
+    /// Returns the variables with the replies of the local server.
+    #[cfg(unix)]
+    fn stdio_replies(
+        version: &str,
+        reply: impl Fn(&str, &str) -> Value,
+    ) -> BTreeMap<String, String> {
+        [
+            ("INITIALIZE", "initialize"),
+            ("DISCOVER", "server/discover"),
+            ("LIST", "tools/list"),
+            ("CALL", "tools/call"),
+        ]
+        .map(|(name, method)| (name.to_string(), reply(method, version).to_string()))
+        .into()
+    }
+
     /// Uses a local server and returns the result with the messages it got.
     #[cfg(unix)]
     async fn use_stdio_server(
@@ -1826,18 +1844,7 @@ mod tests {
     ) -> (anyhow::Result<(String, ToolOutput)>, Session) {
         let dir = TempDir::new().unwrap();
         let log = dir.path().join("log");
-        let replies = [
-            ("INITIALIZE", "initialize"),
-            ("DISCOVER", "server/discover"),
-            ("LIST", "tools/list"),
-            ("CALL", "tools/call"),
-        ];
-        let mut env: BTreeMap<String, String> = replies
-            .map(|(name, method)| {
-                let reply = reply(method, version.unwrap_or("2025-11-25"));
-                (name.to_string(), reply.to_string())
-            })
-            .into();
+        let mut env = stdio_replies(version.unwrap_or("2025-11-25"), reply);
         env.insert("LOG".to_string(), log.display().to_string());
         let mut server = McpStdioServer::default()
             .command("sh")
@@ -1852,6 +1859,25 @@ mod tests {
         let log = std::fs::read_to_string(log).unwrap();
         let messages = log.lines().map(|line| serde_json::from_str(line).unwrap());
         (result, sent(messages))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_stdio_server_runs_in_the_directory_of_the_session() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("server.sh"), STDIO_SERVER).unwrap();
+        let mut env = stdio_replies("2025-11-25", mcp_reply);
+        env.insert("LOG".to_string(), "log".to_string());
+        let fixture = McpStdioServer::default()
+            .command("sh")
+            .args(vec!["server.sh".to_string()])
+            .env(env);
+
+        let actual = use_server(McpServerConfig::Stdio(fixture), &env_fixture(&dir)).await;
+
+        let expected = greeting();
+        assert_eq!(actual.unwrap(), expected);
+        assert!(dir.path().join("log").exists());
     }
 
     #[cfg(unix)]

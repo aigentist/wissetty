@@ -11,13 +11,13 @@ The services can work for a session that has its own directory and gets its perm
 
 ## Status
 
-- Done: design
-- Next: task 1
+- Done: design, task 1
+- Next: task 2
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Use the directory of the session instead of that of the process.
+- [x] 1. Use the directory of the session instead of that of the process.
   - A search without a path, or with an empty one, gets the `cwd` of the environment in `crates/forge_app/src/tool_executor.rs:342`, where given paths are already resolved. The service then no longer needs `current_dir()` (`crates/forge_services/src/tool_services/fs_search.rs:34`).
   - `create_connection` (`crates/forge_infra/src/mcp_client.rs:177`) starts stdio servers in the `cwd` of its environment. In the terminal both change only `-C` and `--sandbox`: a search and a server then use the project whose `.mcp.json` is read. `docs/mcp.md` and `docs/tools.md:88` say so.
   - Tests: a search without a path; a server that reads a relative file.

@@ -85,7 +85,7 @@ Reverts the most recent change to the file at `path`: a create, a modify or a de
 Searches file contents with ripgrep. Parameters:
 
 - `pattern`, a ripgrep regular expression, required. Literal braces need escaping: use `interface\{\}` to find `interface{}` in Go code.
-- `path`, a file or directory to search, the current working directory by default
+- `path`, a file or directory to search, by default the directory of the session, which is the current one or that of `-C` or `--sandbox`
 - `glob`, a file name filter such as `*.js` or `**/*.tsx`
 - `type`, a file type such as `js`, `py` or `rust`
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`

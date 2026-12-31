@@ -28,12 +28,11 @@ impl<W> ForgeFsSearch<W> {
 #[async_trait::async_trait]
 impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> FsSearchService for ForgeFsSearch<W> {
     async fn search(&self, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
-        // Determine search path (default to current directory)
-        let search_path = match &params.path {
-            Some(p) if !p.is_empty() => PathBuf::from(p),
-            _ => std::env::current_dir()
-                .with_context(|| "Failed to get current working directory")?,
-        };
+        let search_path = params
+            .path
+            .as_ref()
+            .map(PathBuf::from)
+            .context("The search has no path")?;
 
         // Validate path exists
         if !self.infra.exists(&search_path).await? {
@@ -831,23 +830,6 @@ mod test {
                 .filter_map(|m| m.result.as_ref())
                 .all(|r| matches!(r, MatchResult::Found { line_number: None, .. }))
         );
-    }
-
-    #[tokio::test]
-    async fn test_path_defaults_to_cwd() {
-        let params = FSSearch {
-            pattern: "test".to_string(),
-            path: None,
-            ..Default::default()
-        };
-
-        // This should use current directory
-        let result = ForgeFsSearch::new(Arc::new(MockInfra::default()))
-            .search(params)
-            .await;
-
-        // Should not error (even if no matches found)
-        assert!(result.is_ok());
     }
 
     #[tokio::test]
