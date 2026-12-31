@@ -7,9 +7,9 @@ When one call starts several subagents and some fail, the main agent gets the an
 ## Out of Scope
 
 - Repeating a failed task automatically.
-- The conversation ID of a failed subagent. The text for the model does not contain the ID of a successful one either (`crates/forge_app/src/agent_executor.rs:383`), so this is a separate topic.
+- The conversation ID of a failed subagent. This is a separate topic.
 - The conversion of results for the providers. Since #417, Anthropic and Bedrock send all texts. OpenAI sends every value, and Gemini and the Responses API serialize the whole output.
-- Errors before any subagent starts, such as a refused fork or invalid arguments. They stay as they are.
+- Errors of the whole call, such as a refused fork or invalid arguments. They stay as they are. An error in the setup of a single task, such as an unknown session, is the error of this task.
 
 ## Status
 
@@ -20,9 +20,9 @@ When one call starts several subagents and some fail, the main agent gets the an
 ## Implementation Plan
 
 - [ ] 1. In `crates/forge_domain/src/tools/result.rs`, add a constructor of `ToolOutput` for a failed task
-  - It takes the task and the error and returns one text with `is_error` set: an element `task_failed` with the children `task` and `cause`, both as CDATA. Unlike an attribute, this also holds quotes and line breaks of a task.
+  - It takes the task and the error and returns one text with `is_error` set: an element `task_failed` with the children `task` and `cause`, both as escaped text (`Element::text`), as `task_completed` does with its output. An attribute would break on quotes and CDATA on `]]>`.
   - The cause contains the error and its sources, as `ToolResult::output` writes them today. Move that code to a private function that both use. The text of `tool_call_error` does not change.
-  - Test: the text for an error with a source.
+  - Test: the text for an error with a source and a task that contains `]]>`.
 - [ ] 2. In `crates/forge_app/src/tool_registry.rs`, use one helper for the three places that collect with `anyhow::Result<Vec<_>>` (lines 238, 261 and 338)
   - It gets each task with its result, turns an error into the output of task 1 and combines all outputs in the order of the tasks.
   - `is_error` of the combined output is set only when there is a failure and no success.
