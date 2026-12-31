@@ -9,6 +9,7 @@ use forge_domain::{AgentId, ConversationId, Experiment, UserCommand};
 use strum::{EnumProperty, IntoEnumIterator};
 use strum_macros::{EnumIter, EnumProperty};
 
+use crate::cli::WorktreeCommand;
 use crate::info::Info;
 
 /// Starts the description of every custom command, and only of those.
@@ -157,8 +158,12 @@ impl ForgeCommandManager {
     }
 
     /// Tells whether the name belongs to a command of an experiment that is
-    /// off.
+    /// off. The user still needs `worktree` then, for a worktree that is
+    /// active, unless a custom command has this name.
     fn is_switched_off(&self, name: &str) -> bool {
+        if name == "worktree" && self.find(name).is_none() {
+            return false;
+        }
         AppCommand::iter().any(|command| command.experiment().is_some() && command.name() == name)
             && !self
                 .commands
@@ -649,6 +654,16 @@ pub enum AppCommand {
     #[command(name = "mcp-toggle")]
     McpToggle,
 
+    /// Show the worktree in which the agent works, leave it or remove it.
+    /// This can be triggered with the '/worktree' command.
+    #[strum(props(
+        usage = "Show, leave or remove the worktree of the agent. Format: :worktree [leave|remove]"
+    ))]
+    Worktree {
+        /// What to do (optional — shows the worktrees if absent)
+        action: Option<WorktreeCommand>,
+    },
+
     /// Show the experimental features and turn them on or off.
     /// This can be triggered with the '/experiments' command.
     #[strum(props(usage = "Turn experimental features on or off"))]
@@ -964,6 +979,7 @@ impl AppCommand {
             AppCommand::McpReload => "mcp-reload",
             AppCommand::McpEdit => "mcp-edit",
             AppCommand::McpToggle => "mcp-toggle",
+            AppCommand::Worktree { .. } => "worktree",
             AppCommand::Experiments => "experiments",
             AppCommand::Edit { .. } => "edit",
             AppCommand::CommitPreview => "commit-preview",
@@ -1004,6 +1020,7 @@ impl AppCommand {
             | AppCommand::McpReload
             | AppCommand::McpEdit
             | AppCommand::McpToggle => Some(Experiment::McpCommands),
+            AppCommand::Worktree { .. } => Some(Experiment::AgentWorktree),
             _ => None,
         }
     }
@@ -2120,6 +2137,48 @@ mod tests {
             (vec![], unknown("mcp"), unknown("mcp-show")),
             (names.map(String::from).to_vec(), Ok(AppCommand::Mcp)),
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_worktree_command_works_while_the_experiment_is_off() {
+        let fixture = ForgeCommandManager::default();
+        fixture.update_experiments(&ForgeConfig::default());
+
+        let actual = (
+            fixture.find("worktree").is_some(),
+            ["/worktree", "/worktree leave", ":worktree remove"]
+                .map(|line| fixture.parse(line).unwrap()),
+            fixture.parse("/worktree delete").is_err(),
+        );
+
+        let expected = (
+            false,
+            [
+                None,
+                Some(WorktreeCommand::Leave),
+                Some(WorktreeCommand::Remove),
+            ]
+            .map(|action| AppCommand::Worktree { action }),
+            true,
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_custom_worktree_command_keeps_its_name_while_the_experiment_is_off() {
+        let fixture = ForgeCommandManager::default();
+        fixture.update_experiments(&ForgeConfig::default());
+        fixture.register_all(vec![forge_domain::Command {
+            name: "worktree".to_string(),
+            description: "Mine".to_string(),
+            prompt: Some("Do it".to_string()),
+        }]);
+
+        let actual = fixture.parse("/worktree").unwrap();
+
+        let expected =
+            AppCommand::Custom(UserCommand::new("worktree", Template::new("Do it"), vec![]));
         assert_eq!(actual, expected);
     }
 

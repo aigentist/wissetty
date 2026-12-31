@@ -7,6 +7,7 @@ use crate::input::InputBuilder;
 pub struct ConfirmBuilder {
     pub(crate) message: String,
     pub(crate) default: Option<bool>,
+    pub(crate) description: Option<String>,
 }
 
 impl ConfirmBuilder {
@@ -16,6 +17,17 @@ impl ConfirmBuilder {
     /// used.
     pub fn with_default(mut self, default: bool) -> Self {
         self.default = Some(default);
+        self
+    }
+
+    /// Shows a text above the question. The prompt covers what was printed
+    /// before, so the text must contain all that the user needs to decide.
+    ///
+    /// # Arguments
+    ///
+    /// * `description` - The text, which can have several lines
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = Some(description.into());
         self
     }
 
@@ -51,7 +63,7 @@ impl ConfirmBuilder {
                 allow_empty: true,
                 default: None,
                 default_display: None,
-                description: None,
+                description: self.description.clone(),
                 initial_text: None,
             };
 

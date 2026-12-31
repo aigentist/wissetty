@@ -12,6 +12,7 @@
 # - :conversation-rename <name> - Rename the current conversation
 # - :conversation-rename <id> <name> - Rename specific conversation by ID
 # - :conversation-delete [<id>] - Delete selected or given conversation (alias: :delete)
+# - :worktree [leave|remove] - Show, leave or remove the worktree of the agent
 
 # Switches to a conversation and tracks the previous one (like cd -)
 _wissetty_switch_conversation() {
@@ -250,4 +251,23 @@ _wissetty_clone_and_switch() {
         printf '\n'
         _wissetty_exec conversation info "$new_id"
     fi
+}
+
+# Action handler: Show, leave or remove the worktree in which the agent works
+_wissetty_action_worktree() {
+    local -a words
+    # The setting may have changed since the list was loaded
+    _WISSETTY_COMMANDS=""
+    _wissetty_load_commands
+    if grep -qE "^worktree +CUSTOM" <<<"$_WISSETTY_COMMANDS" && ! grep -qE "^worktree +COMMAND" <<<"$_WISSETTY_COMMANDS"; then
+        # The experiment is off and the user has a command with this name
+        _wissetty_action_default worktree "$1"
+        return
+    fi
+    if [[ -z "$_WISSETTY_CONVERSATION_ID" ]]; then
+        _wissetty_log error "No active conversation. Start a conversation first or use :conversation to see existing ones"
+        return 0
+    fi
+    read -ra words <<<"$1"
+    _wissetty_exec_interactive conversation worktree "$_WISSETTY_CONVERSATION_ID" "${words[@]}"
 }

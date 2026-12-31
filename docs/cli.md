@@ -67,6 +67,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `conversation retry <id>` | Repeat the last request |
 | `conversation compact <id>` | Shorten the conversation |
 | `conversation clone <id>` | Copy the conversation |
+| `conversation worktree <id> [leave\|remove]` | Show, leave or remove the [worktree of the agent](experimental/agent-worktree.md) (experimental) |
 | `conversation rename <id> <name>` | Rename it |
 | `conversation dump <id> [--html]` | Save it as JSON or HTML in the current directory |
 | `conversation delete <id>` | Delete it. Run this in the directory it belongs to. |

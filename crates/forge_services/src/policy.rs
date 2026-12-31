@@ -55,8 +55,9 @@ fn follow_operation_links(
 ) -> Option<PermissionOperation> {
     let mut followed = operation.clone();
     match &mut followed {
-        PermissionOperation::Read { path, .. } | PermissionOperation::Write { path, .. } => {
-            *path = follow_links(path, base);
+        PermissionOperation::Read { path, cwd, .. }
+        | PermissionOperation::Write { path, cwd, .. } => {
+            *path = follow_links(path, cwd);
         }
         PermissionOperation::Execute { cwd, .. } => *cwd = follow_links(cwd, base),
         PermissionOperation::Fetch { .. } | PermissionOperation::Mcp { .. } => {}
@@ -64,26 +65,39 @@ fn follow_operation_links(
     (followed != *operation).then_some(followed)
 }
 
+/// Returns the operation of an agent in a worktree as it looks from the
+/// directory of the session, if its file is there. Rules with a relative path
+/// or with a directory then protect that file as before.
+fn session_form(operation: &PermissionOperation, base: &Path) -> Option<PermissionOperation> {
+    let mut form = operation.clone();
+    match &mut form {
+        PermissionOperation::Read { path, cwd, .. }
+        | PermissionOperation::Write { path, cwd, .. }
+            if cwd != base && path.starts_with(base) =>
+        {
+            *cwd = base.to_path_buf();
+            Some(form)
+        }
+        _ => None,
+    }
+}
+
 /// Returns the strictest decision of an operation as it was requested, of the
-/// same operation with its links followed, and of the forms of the operation
-/// that a hook put in its place. A changed form counts only if a rule matches
-/// it.
+/// same operation with its links followed, and of other forms of the operation:
+/// those that a hook put in its place, and those seen from the directory of the
+/// session. Such a form counts only if a rule matches it.
 fn decide(
     policies: &PolicyConfig,
     operation: &PermissionOperation,
     followed: Option<&PermissionOperation>,
-    changed: &[PermissionOperation],
+    forms: &[PermissionOperation],
 ) -> Permission {
     let engine = PolicyEngine::new(policies);
     let requested = engine.can_perform(operation);
     let others = followed
         .map(|followed| engine.can_perform(followed))
         .into_iter()
-        .chain(
-            changed
-                .iter()
-                .filter_map(|form| engine.find_permission(form)),
-        );
+        .chain(forms.iter().filter_map(|form| engine.find_permission(form)));
     others.fold(requested, |strictest, other| {
         if other.restrictiveness() > strictest.restrictiveness() {
             other
@@ -271,13 +285,20 @@ where
         let base = self.infra.get_environment().cwd;
         let followed = follow_operation_links(operation, &base);
 
-        let changed_forms: Vec<_> = changed
+        let mut forms: Vec<_> = changed
             .into_iter()
             .flat_map(|form| [Some(form.clone()), follow_operation_links(form, &base)])
             .flatten()
             .collect();
+        let from_session: Vec<_> = [operation]
+            .into_iter()
+            .chain(&followed)
+            .chain(&forms)
+            .filter_map(|form| session_form(form, &base))
+            .collect();
+        forms.extend(from_session);
 
-        match decide(&policies, operation, followed.as_ref(), &changed_forms) {
+        match decide(&policies, operation, followed.as_ref(), &forms) {
             Permission::Deny => Ok(PolicyDecision { allowed: false, path }),
             Permission::Allow => Ok(PolicyDecision { allowed: true, path }),
             Permission::Confirm => {
@@ -495,6 +516,39 @@ mod tests {
             Permission::Allow,
             Permission::Confirm,
             Permission::Deny,
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_rules_of_the_session_protect_its_files_from_a_worktree() {
+        let base = Path::new("/app");
+        let worktree = Path::new("/app-feat");
+        let rule = |permission, read: &str| Policy::Simple {
+            permission,
+            rule: Rule::Read(ReadRule { read: read.to_string(), dir: None }),
+        };
+        let policies = PolicyConfig::new()
+            .add_policy(rule(Permission::Allow, "/**"))
+            .add_policy(rule(Permission::Deny, "secret/*"));
+        let fixture = [
+            "/app/secret/a",
+            "/app/src/a.rs",
+            "/app-feat/secret/a",
+            "/other/a",
+        ];
+
+        let actual = fixture.map(|path| {
+            let operation = read_fixture(PathBuf::from(path), worktree);
+            let forms: Vec<_> = session_form(&operation, base).into_iter().collect();
+            decide(&policies, &operation, None, &forms)
+        });
+
+        let expected = [
+            Permission::Deny,
+            Permission::Allow,
+            Permission::Deny,
+            Permission::Allow,
         ];
         assert_eq!(actual, expected);
     }

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use forge_app::{
     AgentRepository, CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
-    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, HttpInfra, KVStore,
-    McpServerInfra, Services, StrategyFactory, UserInfra, WalkerInfra,
+    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra,
+    KVStore, McpServerInfra, Services, StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
     ChatRepository, ConversationRepository, ProviderRepository, SkillRepository,
@@ -27,6 +27,7 @@ use crate::tool_services::{
     ForgeFetch, ForgeFollowup, ForgeFsPatch, ForgeFsRead, ForgeFsRemove, ForgeFsSearch,
     ForgeFsUndo, ForgeFsWrite, ForgeImageRead, ForgePlanCreate, ForgeShell, ForgeSkillFetch,
 };
+use crate::worktree::ForgeWorktree;
 
 type McpService<F> = ForgeMcpService<ForgeMcpManager<F>, F, <F as McpServerInfra>::Client>;
 
@@ -78,6 +79,7 @@ pub struct ForgeServices<
     provider_auth_service: ForgeProviderAuthService<F>,
     skill_service: Arc<ForgeSkillFetch<F>>,
     command_hook_service: Arc<ForgeCommandHookService<F>>,
+    worktree_service: Arc<ForgeWorktree<F>>,
     infra: Arc<F>,
 }
 
@@ -131,6 +133,7 @@ impl<
         let provider_auth_service = ForgeProviderAuthService::new(infra.clone());
         let skill_service = Arc::new(ForgeSkillFetch::new(infra.clone()));
         let command_hook_service = Arc::new(ForgeCommandHookService::new(infra.clone()));
+        let worktree_service = Arc::new(ForgeWorktree::new(infra.clone()));
 
         Self {
             conversation_service,
@@ -158,6 +161,7 @@ impl<
             provider_auth_service,
             skill_service,
             command_hook_service,
+            worktree_service,
             chat_service,
             infra,
         }
@@ -168,6 +172,7 @@ impl<
     F: FileReaderInfra
         + FileWriterInfra
         + CommandInfra
+        + GitInfra
         + UserInfra
         + McpServerInfra
         + FileRemoverInfra
@@ -221,6 +226,7 @@ impl<
     type ProviderService = ForgeProviderService<F>;
     type SkillFetchService = ForgeSkillFetch<F>;
     type CommandHookService = ForgeCommandHookService<F>;
+    type WorktreeService = ForgeWorktree<F>;
 
     fn config_service(&self) -> &Self::AppConfigService {
         &self.config_service
@@ -315,6 +321,10 @@ impl<
 
     fn command_hook_service(&self) -> &Self::CommandHookService {
         &self.command_hook_service
+    }
+
+    fn worktree_service(&self) -> &Self::WorktreeService {
+        &self.worktree_service
     }
 
     fn provider_service(&self) -> &Self::ProviderService {

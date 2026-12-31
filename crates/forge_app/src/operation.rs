@@ -6,8 +6,9 @@ use derive_setters::Setters;
 use forge_config::ForgeConfig;
 use forge_display::DiffFormat;
 use forge_domain::{
-    Environment, FSMultiPatch, FSPatch, FSRead, FSRemove, FSSearch, FSUndo, FSWrite, FileOperation,
-    LineNumbers, Metrics, NetFetch, PlanCreate, ToolKind,
+    ActiveWorktree, CreatedWorktree, Environment, FSMultiPatch, FSPatch, FSRead, FSRemove,
+    FSSearch, FSUndo, FSWrite, FileOperation, LineNumbers, Metrics, NetFetch, PlanCreate, ToolKind,
+    WorktreeLosses,
 };
 use forge_template::Element;
 
@@ -76,6 +77,9 @@ pub enum ToolOperation {
     AskUser {
         output: UserAnswer,
     },
+    Worktree {
+        output: WorktreeOutput,
+    },
     PlanCreate {
         input: PlanCreate,
         output: PlanCreateOutput,
@@ -90,6 +94,64 @@ pub enum ToolOperation {
     TodoRead {
         output: Vec<forge_domain::Todo>,
     },
+}
+
+/// What the `worktree` tool did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WorktreeOutput {
+    /// A worktree was created, the agent works in it from now on.
+    Created(CreatedWorktree),
+    /// The active worktree was removed, its branch stays.
+    Removed(ActiveWorktree),
+    /// Nothing was removed, because these losses need the user.
+    Kept(ActiveWorktree, WorktreeLosses),
+}
+
+/// The most changed files that the result of the `worktree` tool lists.
+const MAX_LISTED_CHANGES: usize = 20;
+
+/// Returns one line for each change, and how many are left out.
+fn list_changes(changes: Vec<String>) -> String {
+    let left_out = changes.len().saturating_sub(MAX_LISTED_CHANGES);
+    let mut lines = changes;
+    lines.truncate(MAX_LISTED_CHANGES);
+    if left_out > 0 {
+        lines.push(format!("... and {left_out} more"));
+    }
+    lines.join("\n")
+}
+
+impl WorktreeOutput {
+    fn into_element(self) -> Element {
+        match self {
+            WorktreeOutput::Created(CreatedWorktree { worktree, uncommitted }) => {
+                let element = Element::new("worktree_created")
+                    .attr("path", worktree.path.display())
+                    .attr("cwd", worktree.cwd.display())
+                    .attr("branch", &worktree.branch)
+                    .attr("main_directory", worktree.main_dir.display());
+                if uncommitted.is_empty() {
+                    element
+                } else {
+                    element.append(
+                        Element::new("uncommitted_changes_not_in_the_worktree")
+                            .cdata(list_changes(uncommitted)),
+                    )
+                }
+            }
+            WorktreeOutput::Removed(worktree) => Element::new("worktree_removed")
+                .attr("path", worktree.path.display())
+                .attr("kept_branch", &worktree.branch)
+                .attr("main_directory", worktree.main_dir.display()),
+            WorktreeOutput::Kept(worktree, losses) => Element::new("worktree_not_removed")
+                .attr("path", worktree.path.display())
+                .attr(
+                    "reason",
+                    "Removing it would lose this. Only the user can remove it anyway, with /worktree remove.",
+                )
+                .cdata(list_changes(losses.lines())),
+        }
+    }
 }
 
 /// Trait for stream elements that can be converted to XML elements
@@ -462,7 +524,7 @@ impl ToolOperation {
                     output.after_undo.as_deref().unwrap_or(""),
                     output.before_undo.as_deref().unwrap_or(""),
                 );
-                let content_hash = output.after_undo.as_ref().map(|s| compute_hash(s));
+                let content_hash = output.after_undo.as_ref().map(compute_hash);
 
                 *metrics = metrics.clone().insert(
                     input.path.clone(),
@@ -587,6 +649,9 @@ impl ToolOperation {
                     Element::new("nobody_can_answer").text(NOBODY_CAN_ANSWER),
                 ),
             },
+            ToolOperation::Worktree { output } => {
+                forge_domain::ToolOutput::text(output.into_element())
+            }
             ToolOperation::PlanCreate { input, output } => {
                 let elm = Element::new("plan_created")
                     .attr("path", output.path.display().to_string())
@@ -2387,6 +2452,38 @@ mod tests {
         ]
         .map(forge_domain::ToolOutput::text);
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_worktree_results() {
+        let env = fixture_environment();
+        let config = fixture_config();
+        let worktree = ActiveWorktree::new("/work/app-feat", "feat", "/work/app");
+        let uncommitted = (0..22).map(|n| format!(" M {n}.txt")).collect();
+        let losses = WorktreeLosses::default().uncommitted(vec!["?? new.txt".to_string()]);
+        let fixture = [
+            WorktreeOutput::Created(CreatedWorktree { worktree: worktree.clone(), uncommitted }),
+            WorktreeOutput::Created(CreatedWorktree {
+                worktree: worktree.clone(),
+                uncommitted: vec![],
+            }),
+            WorktreeOutput::Removed(worktree.clone()),
+            WorktreeOutput::Kept(worktree, losses),
+        ];
+
+        let actual = fixture
+            .map(|output| {
+                to_value(ToolOperation::Worktree { output }.into_tool_output(
+                    ToolKind::Worktree,
+                    TempContentFiles::default(),
+                    &env,
+                    &config,
+                    &mut Metrics::default(),
+                ))
+            })
+            .join("\n");
+
+        insta::assert_snapshot!(actual);
     }
 
     #[test]

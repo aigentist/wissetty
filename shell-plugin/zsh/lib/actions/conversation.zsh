@@ -354,3 +354,22 @@ function _forge_clone_and_switch() {
         _forge_log error "Failed to clone conversation: $clone_output"
     fi
 }
+
+# Action handler: Show, leave or remove the worktree in which the agent works
+function _forge_action_worktree() {
+    # The setting may have changed since the list was loaded
+    _WISSETTY_COMMANDS=""
+    local available="$(_forge_get_commands)"
+    if grep -qE "^worktree +CUSTOM" <<<"$available" && ! grep -qE "^worktree +COMMAND" <<<"$available"; then
+        # The experiment is off and the user has a command with this name
+        _forge_action_default worktree "$1"
+        return
+    fi
+
+    echo
+    if [[ -z "$_WISSETTY_CONVERSATION_ID" ]]; then
+        _forge_log error "No active conversation. Start a conversation first or use :conversation to see existing ones"
+        return 0
+    fi
+    _forge_exec_interactive conversation worktree "$_WISSETTY_CONVERSATION_ID" ${=1}
+}

@@ -78,6 +78,7 @@ mod tests {
             "[on]   Questions during the work       The agent asks you a question and continues with your answer (set by WISSETTY_ASK_USER)",
             "[off]  Messages while the agent works  You write to the agent without stopping it",
             "[off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers",
+            "[off]  Worktree for the agent          The agent works in its own git worktree when you ask for it",
         ];
         assert_eq!(displays(actual), expected);
     }
@@ -100,6 +101,7 @@ mod tests {
             "[off]       Questions during the work       The agent asks you a question and continues with your answer",
             "[off]       Messages while the agent works  You write to the agent without stopping it",
             "[off]       MCP commands                    Commands such as mcp and mcp-login for your MCP servers",
+            "[off]       Worktree for the agent          The agent works in its own git worktree when you ask for it",
             "[built in]  Alpha                           Always on since 1.3.0",
             "[removed]   Beta                            Removed in 1.4.0: Nobody used it",
         ];

@@ -2,7 +2,7 @@
 //! output of the commands are prepared; what no test needs is not implemented.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -144,6 +144,7 @@ impl Services for TestServices {
     type PolicyService = Parts;
     type ProviderAuthService = Parts;
     type SkillFetchService = Parts;
+    type WorktreeService = Parts;
     type CommandHookService = Parts;
 
     fn provider_service(&self) -> &Parts {
@@ -239,6 +240,10 @@ impl Services for TestServices {
     }
 
     fn provider_auth_service(&self) -> &Parts {
+        &self.0
+    }
+
+    fn worktree_service(&self) -> &Parts {
         &self.0
     }
 
@@ -401,12 +406,14 @@ impl ConversationService for Parts {
         Ok(())
     }
 
-    async fn modify_conversation<F, T>(&self, _id: &ConversationId, _f: F) -> anyhow::Result<T>
+    async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Conversation) -> T + Send,
         T: Send,
     {
-        unimplemented!()
+        let mut conversations = self.conversations.lock().unwrap();
+        let conversation = conversations.get_mut(id).context("No such conversation")?;
+        Ok(f(conversation))
     }
 
     async fn get_conversations(
@@ -442,7 +449,7 @@ impl TemplateService for Parts {
 
 #[async_trait::async_trait]
 impl AttachmentService for Parts {
-    async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+    async fn attachments(&self, _url: &str, _directory: &Path) -> anyhow::Result<Vec<Attachment>> {
         Ok(Vec::new())
     }
 }
@@ -484,6 +491,7 @@ impl PlanCreateService for Parts {
         _plan_name: String,
         _version: String,
         _content: String,
+        _directory: PathBuf,
     ) -> anyhow::Result<PlanCreateOutput> {
         unimplemented!()
     }
@@ -717,5 +725,40 @@ impl ProviderAuthService for Parts {
         provider: Provider<Url>,
     ) -> anyhow::Result<Provider<Url>> {
         Ok(provider)
+    }
+}
+
+#[async_trait::async_trait]
+impl WorktreeService for Parts {
+    async fn create_worktree(
+        &self,
+        _request: NewWorktree,
+        _cwd: &Path,
+    ) -> anyhow::Result<CreatedWorktree> {
+        unimplemented!()
+    }
+
+    async fn discard_worktree(&self, _worktree: &ActiveWorktree) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn remove_worktree(
+        &self,
+        _worktree: &ActiveWorktree,
+        _confirmed: &WorktreeLosses,
+    ) -> anyhow::Result<WorktreeRemoval> {
+        unimplemented!()
+    }
+
+    async fn list_worktrees(&self, _cwd: &Path) -> anyhow::Result<Vec<ListedWorktree>> {
+        unimplemented!()
+    }
+
+    fn check_worktree(
+        &self,
+        _worktree: &ActiveWorktree,
+        _path: Option<&Path>,
+    ) -> anyhow::Result<()> {
+        unimplemented!()
     }
 }

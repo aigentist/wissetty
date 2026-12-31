@@ -11,6 +11,7 @@ mod fs_read;
 mod fs_read_dir;
 mod fs_remove;
 mod fs_write;
+mod git;
 mod http;
 mod inquire;
 mod kv_storage;

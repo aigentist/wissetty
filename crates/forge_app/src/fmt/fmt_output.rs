@@ -4,7 +4,7 @@ use forge_domain::{ChatResponseContent, Environment, TitleFormat};
 use crate::UserAnswer;
 use crate::fmt::content::FormatContent;
 use crate::fmt::todo_fmt::{format_todos, format_todos_diff};
-use crate::operation::ToolOperation;
+use crate::operation::{ToolOperation, WorktreeOutput};
 use crate::utils::{format_display_path, single_line};
 
 impl FormatContent for ToolOperation {
@@ -48,6 +48,25 @@ impl FormatContent for ToolOperation {
             ToolOperation::AskUser { output: UserAnswer::Answered(answer) } => Some(
                 TitleFormat::debug("Answer")
                     .sub_title(single_line(answer))
+                    .into(),
+            ),
+            ToolOperation::Worktree { output: WorktreeOutput::Created(created) } => Some(
+                TitleFormat::info("Working in")
+                    .sub_title(single_line(&format!(
+                        "{} ({})",
+                        created.worktree.path.display(),
+                        created.worktree.branch
+                    )))
+                    .into(),
+            ),
+            ToolOperation::Worktree { output: WorktreeOutput::Removed(worktree) } => Some(
+                TitleFormat::info("Back in")
+                    .sub_title(single_line(&worktree.main_dir.display().to_string()))
+                    .into(),
+            ),
+            ToolOperation::Worktree { output: WorktreeOutput::Kept(worktree, _) } => Some(
+                TitleFormat::warning("Worktree kept, removing it would lose changes")
+                    .sub_title(single_line(&worktree.path.display().to_string()))
                     .into(),
             ),
             ToolOperation::AskUser { output: UserAnswer::Cancelled | UserAnswer::Unavailable }

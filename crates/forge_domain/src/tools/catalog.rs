@@ -55,6 +55,7 @@ pub enum ToolCatalog {
     Fetch(NetFetch),
     Followup(Followup),
     AskUser(AskUser),
+    Worktree(WorktreeInput),
     Plan(PlanCreate),
     Skill(SkillFetch),
     TodoWrite(TodoWrite),
@@ -671,6 +672,69 @@ pub struct AskUser {
     pub multiple: bool,
 }
 
+/// Input type for the tool that creates and removes the worktree of the agent
+#[derive(
+    Default, Debug, Clone, Serialize, Deserialize, JsonSchema, ToolDescription, PartialEq, Setters,
+)]
+#[setters(strip_option, into)]
+#[tool_description_file = "crates/forge_domain/src/tools/descriptions/worktree.md"]
+pub struct WorktreeInput {
+    /// Whether to create a worktree or to remove the active one
+    pub action: WorktreeAction,
+
+    /// Name of the new branch, for example `feat/login-limit`. Required for
+    /// `create`, not used for `remove`.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+
+    /// Commit, branch or tag to start from. Leave it out to start from the
+    /// current commit, unless the user or the project rules name another one.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+}
+
+impl WorktreeInput {
+    /// Returns the git command that corresponds to the call, for the permission
+    /// rules and the summary of the conversation.
+    pub fn command(&self) -> String {
+        match self.action {
+            WorktreeAction::Create => ["git worktree add -b"]
+                .into_iter()
+                .chain(self.branch.as_deref())
+                .chain(self.base.as_deref())
+                .collect::<Vec<_>>()
+                .join(" "),
+            WorktreeAction::Remove => "git worktree remove".to_string(),
+        }
+    }
+}
+
+/// What to do with the worktree of the agent
+#[derive(
+    Default, Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, AsRefStr, EnumIter,
+)]
+#[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
+pub enum WorktreeAction {
+    /// Create a worktree with a new branch and work there
+    #[default]
+    Create,
+    /// Remove the active worktree and keep its branch
+    Remove,
+}
+
+impl JsonSchema for WorktreeAction {
+    fn schema_name() -> Cow<'static, str> {
+        <Self as SimpleEnumSchema>::simple_enum_schema_name()
+    }
+
+    fn json_schema(r#gen: &mut schemars::generate::SchemaGenerator) -> Schema {
+        <Self as SimpleEnumSchema>::simple_enum_schema(r#gen)
+    }
+}
+
 /// An option of a question to the user.
 #[derive(Default, Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Setters)]
 #[setters(strip_option, into)]
@@ -759,6 +823,7 @@ impl ToolDescription for ToolCatalog {
             ToolCatalog::Shell(v) => v.description(),
             ToolCatalog::Followup(v) => v.description(),
             ToolCatalog::AskUser(v) => v.description(),
+            ToolCatalog::Worktree(v) => v.description(),
             ToolCatalog::Fetch(v) => v.description(),
             ToolCatalog::FsSearch(v) => v.description(),
             ToolCatalog::Read(v) => v.description(),
@@ -819,6 +884,7 @@ impl ToolCatalog {
             ToolCatalog::Shell(_) => r#gen.into_root_schema_for::<Shell>(),
             ToolCatalog::Followup(_) => r#gen.into_root_schema_for::<Followup>(),
             ToolCatalog::AskUser(_) => r#gen.into_root_schema_for::<AskUser>(),
+            ToolCatalog::Worktree(_) => r#gen.into_root_schema_for::<WorktreeInput>(),
             ToolCatalog::Fetch(_) => r#gen.into_root_schema_for::<NetFetch>(),
             ToolCatalog::FsSearch(_) => r#gen.into_root_schema_for::<FSSearch>(),
             ToolCatalog::Read(_) => r#gen.into_root_schema_for::<FSRead>(),
@@ -873,6 +939,78 @@ impl ToolCatalog {
     pub fn is_cancelled_question(result: &ToolResult) -> bool {
         normalize_tool_name(&result.name) == ToolKind::AskUser.name()
             && result.output.is_interrupted()
+    }
+
+    /// Returns whether a call creates or removes a worktree. Such a call must
+    /// be the only one of its message, because it changes where the others
+    /// work.
+    ///
+    /// # Arguments
+    /// * `tool_name` - The name of the tool as the model wrote it
+    pub fn is_worktree(tool_name: &ToolName) -> bool {
+        normalize_tool_name(tool_name) == ToolKind::Worktree.name()
+    }
+
+    /// Returns the call with every path as an absolute one, and with `cwd` as
+    /// the directory of a search or command that names none.
+    ///
+    /// # Arguments
+    /// * `cwd` - The directory in which the agent works
+    pub fn resolve_paths(mut self, cwd: &Path) -> Self {
+        let absolute = |path: &str| {
+            crate::policies::absolute_path(Path::new(path), cwd)
+                .display()
+                .to_string()
+        };
+        match &mut self {
+            ToolCatalog::Read(input) => input.file_path = absolute(&input.file_path),
+            ToolCatalog::Write(input) => input.file_path = absolute(&input.file_path),
+            ToolCatalog::Patch(input) => input.file_path = absolute(&input.file_path),
+            ToolCatalog::MultiPatch(input) => input.file_path = absolute(&input.file_path),
+            ToolCatalog::Remove(input) => input.path = absolute(&input.path),
+            ToolCatalog::Undo(input) => input.path = absolute(&input.path),
+            ToolCatalog::FsSearch(input) => {
+                input.path = Some(absolute(input.path.as_deref().unwrap_or(".")))
+            }
+            ToolCatalog::Shell(input) => {
+                let dir = input.cwd.take().unwrap_or_default();
+                input.cwd = Some(crate::policies::absolute_path(&dir, cwd))
+            }
+            ToolCatalog::Fetch(_)
+            | ToolCatalog::Followup(_)
+            | ToolCatalog::AskUser(_)
+            | ToolCatalog::Worktree(_)
+            | ToolCatalog::Plan(_)
+            | ToolCatalog::Skill(_)
+            | ToolCatalog::TodoWrite(_)
+            | ToolCatalog::TodoRead(_)
+            | ToolCatalog::Task(_) => {}
+        }
+        self
+    }
+
+    /// Returns the path that a file tool changes, as it is in the call. Returns
+    /// None for a tool that changes no file, and for a command.
+    pub fn changed_path(&self) -> Option<&Path> {
+        match self {
+            ToolCatalog::Write(input) => Some(Path::new(&input.file_path)),
+            ToolCatalog::Patch(input) => Some(Path::new(&input.file_path)),
+            ToolCatalog::MultiPatch(input) => Some(Path::new(&input.file_path)),
+            ToolCatalog::Remove(input) => Some(Path::new(&input.path)),
+            ToolCatalog::Undo(input) => Some(Path::new(&input.path)),
+            ToolCatalog::Read(_)
+            | ToolCatalog::FsSearch(_)
+            | ToolCatalog::Shell(_)
+            | ToolCatalog::Fetch(_)
+            | ToolCatalog::Followup(_)
+            | ToolCatalog::AskUser(_)
+            | ToolCatalog::Worktree(_)
+            | ToolCatalog::Plan(_)
+            | ToolCatalog::Skill(_)
+            | ToolCatalog::TodoWrite(_)
+            | ToolCatalog::TodoRead(_)
+            | ToolCatalog::Task(_) => None,
+        }
     }
 
     /// Convert a tool input to its corresponding domain operation for policy
@@ -965,6 +1103,10 @@ impl ToolCatalog {
                     Some(dir) => crate::policies::absolute_path(dir, &cwd),
                     None => cwd,
                 },
+            }),
+            ToolCatalog::Worktree(input) => Some(crate::policies::PermissionOperation::Execute {
+                command: input.command(),
+                cwd,
             }),
             ToolCatalog::Fetch(input) => Some(crate::policies::PermissionOperation::Fetch {
                 url: input.url.clone(),
@@ -1063,6 +1205,13 @@ impl ToolCatalog {
     /// Creates an AskUser tool call with the specified question
     pub fn tool_call_ask_user(question: &str) -> ToolCallFull {
         ToolCallFull::from(ToolCatalog::AskUser(AskUser::default().question(question)))
+    }
+
+    /// Creates a Worktree tool call that creates a worktree with a branch
+    pub fn tool_call_worktree(branch: &str) -> ToolCallFull {
+        ToolCallFull::from(ToolCatalog::Worktree(
+            WorktreeInput::default().branch(branch),
+        ))
     }
 
     /// Creates a Plan tool call with the specified plan name, version, and
@@ -1188,7 +1337,7 @@ impl From<ToolCatalog> for ToolCallFull {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -1214,6 +1363,33 @@ mod tests {
     fn test_requires_stdout_for_ask_user() {
         let fixture = ToolName::new("ask_user");
         assert!(ToolCatalog::requires_stdout(&fixture));
+    }
+
+    #[test]
+    fn test_worktree_is_checked_as_a_git_command() {
+        use crate::{WorktreeAction, WorktreeInput};
+
+        let fixture = [
+            WorktreeInput::default().branch("feat/a"),
+            WorktreeInput::default().branch("feat/a").base("main"),
+            WorktreeInput::default().action(WorktreeAction::Remove),
+        ];
+
+        let actual = fixture
+            .map(|input| ToolCatalog::Worktree(input).to_policy_operation(PathBuf::from("/app")));
+
+        let expected = [
+            "git worktree add -b feat/a",
+            "git worktree add -b feat/a main",
+            "git worktree remove",
+        ]
+        .map(|command| {
+            Some(crate::policies::PermissionOperation::Execute {
+                command: command.to_string(),
+                cwd: PathBuf::from("/app"),
+            })
+        });
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -1466,6 +1642,41 @@ mod tests {
             cwd: PathBuf::from("/w/project"),
             message: "Read file: `/w/secrets/key`".to_string(),
         });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_resolve_paths_uses_the_directory_of_the_agent() {
+        let fixture = [
+            json!({"name": "read", "arguments": {"file_path": "src/a.rs"}}),
+            json!({"name": "write", "arguments": {"file_path": "../app/a.rs", "content": ""}}),
+            json!({"name": "undo", "arguments": {"path": "/app/a.rs"}}),
+            json!({"name": "fs_search", "arguments": {"pattern": "a"}}),
+            json!({"name": "shell", "arguments": {"command": "ls"}}),
+            json!({"name": "shell", "arguments": {"command": "ls", "cwd": "src"}}),
+        ];
+
+        let actual = fixture.map(|call| {
+            let call: ToolCatalog = serde_json::from_value(call).unwrap();
+            match call.resolve_paths(Path::new("/app-feat")) {
+                ToolCatalog::Read(input) => input.file_path,
+                ToolCatalog::Write(input) => input.file_path,
+                ToolCatalog::Undo(input) => input.path,
+                ToolCatalog::FsSearch(input) => input.path.unwrap(),
+                ToolCatalog::Shell(input) => input.cwd.unwrap().display().to_string(),
+                other => panic!("{other:?}"),
+            }
+        });
+
+        let expected = [
+            "/app-feat/src/a.rs",
+            "/app/a.rs",
+            "/app/a.rs",
+            "/app-feat",
+            "/app-feat",
+            "/app-feat/src",
+        ]
+        .map(str::to_string);
         assert_eq!(actual, expected);
     }
 

@@ -377,6 +377,33 @@ expression: tools
   ]
 }
 {
+  "description": "Input type for the tool that creates and removes the worktree of the agent",
+  "type": "object",
+  "properties": {
+    "action": {
+      "description": "Whether to create a worktree or to remove the active one",
+      "type": "string",
+      "enum": [
+        "create",
+        "remove"
+      ]
+    },
+    "base": {
+      "description": "Commit, branch or tag to start from. Leave it out to start from the\ncurrent commit, unless the user or the project rules name another one.",
+      "type": "string",
+      "nullable": true
+    },
+    "branch": {
+      "description": "Name of the new branch, for example `feat/login-limit`. Required for\n`create`, not used for `remove`.",
+      "type": "string",
+      "nullable": true
+    }
+  },
+  "required": [
+    "action"
+  ]
+}
+{
   "type": "object",
   "properties": {
     "content": {

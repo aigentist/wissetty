@@ -286,7 +286,9 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
         let mut context = conversation.context.take().unwrap_or_default();
 
         // Parse Attachments (do NOT parse piped input for attachments)
-        let attachments = self.services.attachments(content).await?;
+        let session = self.services.get_environment().cwd;
+        let directory = conversation.metrics.working_directory(session);
+        let attachments = self.services.attachments(content, &directory).await?;
 
         // Track file attachments as read operations in metrics
         let mut metrics = conversation.metrics.clone();
@@ -340,7 +342,7 @@ where
         + EnvironmentInfra<Config = forge_config::ForgeConfig>,
 {
     let mut event = Event::new(text);
-    let warnings = submit_prompt(&*services, conversation.id, agent.id.clone(), &mut event).await?;
+    let warnings = submit_prompt(&*services, &conversation, agent.id.clone(), &mut event).await?;
     let conversation =
         UserPromptGenerator::new(services, agent.clone(), event, chrono::Local::now())
             .add_message(conversation)
@@ -362,7 +364,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl AttachmentService for MockService {
-        async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+        async fn attachments(
+            &self,
+            _url: &str,
+            _directory: &std::path::Path,
+        ) -> anyhow::Result<Vec<Attachment>> {
             Ok(Vec::new())
         }
     }
@@ -663,7 +669,11 @@ mod tests {
 
         #[async_trait::async_trait]
         impl AttachmentService for MockServiceWithFiles {
-            async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+            async fn attachments(
+                &self,
+                _url: &str,
+                _directory: &std::path::Path,
+            ) -> anyhow::Result<Vec<Attachment>> {
                 Ok(vec![
                     Attachment {
                         path: "/test/file1.rs".to_string(),
@@ -768,7 +778,11 @@ mod tests {
 
         #[async_trait::async_trait]
         impl AttachmentService for MockServiceWithTodos {
-            async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+            async fn attachments(
+                &self,
+                _url: &str,
+                _directory: &std::path::Path,
+            ) -> anyhow::Result<Vec<Attachment>> {
                 Ok(Vec::new())
             }
         }
@@ -869,7 +883,11 @@ mod tests {
 
         #[async_trait::async_trait]
         impl AttachmentService for MockServiceNoTodos {
-            async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<Attachment>> {
+            async fn attachments(
+                &self,
+                _url: &str,
+                _directory: &std::path::Path,
+            ) -> anyhow::Result<Vec<Attachment>> {
                 Ok(Vec::new())
             }
         }

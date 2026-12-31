@@ -78,13 +78,14 @@ max_attempts = 5
 | `restricted` | `false` | Check tools against [permission rules](security-and-privacy.md#restricted-mode-and-permission-rules) |
 | `max_requests_per_turn` | `100` | Model requests per prompt before Wissetty asks whether to continue |
 | `max_tool_failure_per_turn` | `3` | Failed tool calls per prompt before Wissetty asks whether to continue |
-| `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands |
+| `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands, except `task`, `ask_user` and `worktree` |
 | `subagents` | `true` | Let the agent delegate work to other agents |
 | `research_subagent` | `false` | Suggest `sage` to the model for delegated work |
 | `fork_subagent` | `false` | [Experimental](experimental/README.md): let the agent start [forks](experimental/forks.md), subagents that know the conversation so far |
 | `ask_user` | `false` | [Experimental](experimental/README.md): let the agent [ask you a question](experimental/questions.md) during its work and continue with the answer |
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
 | `mcp_commands` | `false` | [Experimental](experimental/README.md): [commands for your MCP servers](experimental/mcp-commands.md) such as `:mcp` and `:mcp-login` |
+| `agent_worktree` | `false` | [Experimental](experimental/README.md): let the agent work in [its own git worktree](experimental/agent-worktree.md) when you ask for it |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |
 | `use_forge_committer` | `true` | Set Wissetty as the committer in `wissetty commit` |

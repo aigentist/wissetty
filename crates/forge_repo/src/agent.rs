@@ -106,6 +106,13 @@ impl<I: FileInfoInfra + EnvironmentInfra<Config = ForgeConfig> + DirectoryReader
                 tools.push(ToolName::new("ask_user"));
             }
         }
+        // The other built-in agents only read and plan
+        if config.agent_worktree {
+            let agent = agents.iter_mut().find(|a| a.id.as_str() == "wissetty");
+            if let Some(tools) = agent.and_then(|agent| agent.tools.as_mut()) {
+                tools.push(ToolName::new("worktree"));
+            }
+        }
         Ok(agents)
     }
 
@@ -517,6 +524,34 @@ Body keeps {{tool_names.read}} untouched.
         }
 
         let expected = vec![vec![], vec!["wissetty", "muse", "sage"]];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_only_the_main_builtin_agent_gets_the_worktree_when_it_is_turned_on() {
+        let mut actual = Vec::new();
+        for agent_worktree in [false, true] {
+            let infra = Arc::new(forge_infra::ForgeInfra::new(
+                std::env::temp_dir(),
+                ForgeConfig { agent_worktree, ..config() },
+            ));
+            let agents = ForgeAgentRepository::new(infra)
+                .init_default()
+                .await
+                .unwrap();
+            actual.push(
+                agents
+                    .into_iter()
+                    .filter(|agent| {
+                        let mut tools = agent.tools.iter().flatten();
+                        tools.any(|tool| tool.as_str() == "worktree")
+                    })
+                    .map(|agent| agent.id.to_string())
+                    .collect::<Vec<_>>(),
+            );
+        }
+
+        let expected = vec![vec![], vec!["wissetty"]];
         assert_eq!(actual, expected);
     }
 

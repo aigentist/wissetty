@@ -1,22 +1,23 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use forge_domain::{
-    ChatResponse, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
+    ActiveWorktree, ChatResponse, Metrics, NewWorktree, SubagentEvent, ThreadId, ToolCallContext,
+    ToolCatalog, ToolOutput, WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{Receiver, channel};
 
 use crate::fmt::content::FormatContent;
-use crate::operation::{TempContentFiles, ToolOperation};
+use crate::operation::{TempContentFiles, ToolOperation, WorktreeOutput};
 use crate::services::{Services, ShellService};
 use crate::truncation::is_shell_output_truncated;
 use crate::{
     AgentRegistry, ConversationService, EnvironmentInfra, FollowUpService, FsPatchService,
     FsReadService, FsRemoveService, FsSearchService, FsUndoService, FsWriteService,
     ImageReadService, NetFetchService, PlanCreateService, ProviderService, SkillFetchService,
-    UserAnswer,
+    UserAnswer, WorktreeService,
 };
 
 /// Most pieces of command output that wait for the UI. A command that writes
@@ -117,6 +118,104 @@ impl<
                 "You must read the file with the read tool before attempting to {action}.",
                 action = action
             ))
+        }
+    }
+
+    /// Creates the worktree of the conversation or removes it. The conversation
+    /// is saved at once, so an interrupted turn does not lose the worktree.
+    async fn change_worktree(
+        &self,
+        input: WorktreeInput,
+        context: &ToolCallContext,
+    ) -> anyhow::Result<WorktreeOutput> {
+        if !context.allows_worktree() {
+            anyhow::bail!(
+                "Only the agent of the main conversation can create or remove a worktree"
+            );
+        }
+        let active = context.active_worktree()?;
+        match (input.action, active) {
+            (WorktreeAction::Create, Some(active)) => anyhow::bail!(
+                "You already work in the worktree {}. The user can leave it with /worktree leave.",
+                active.path.display()
+            ),
+            (WorktreeAction::Create, None) => {
+                let branch = input
+                    .branch
+                    .context("Creating a worktree needs the name of a new branch")?;
+                let request = NewWorktree { branch, base: input.base };
+                let cwd = self.services.get_environment().cwd;
+                let created = self.services.create_worktree(request, &cwd).await?;
+                if let Err(error) = self.save_worktree(&created.worktree, context).await {
+                    self.services.discard_worktree(&created.worktree).await?;
+                    return Err(error.context("The worktree was removed again"));
+                }
+                Ok(WorktreeOutput::Created(created))
+            }
+            (WorktreeAction::Remove, None) => {
+                anyhow::bail!("This conversation has no active worktree")
+            }
+            (WorktreeAction::Remove, Some(active)) => {
+                let confirmed = WorktreeLosses::default();
+                match self.services.remove_worktree(&active, &confirmed).await? {
+                    WorktreeRemoval::Refused(losses) => Ok(WorktreeOutput::Kept(active, losses)),
+                    WorktreeRemoval::Removed => {
+                        context.with_metrics(Metrics::forget_worktree)?;
+                        let id = context.conversation_id();
+                        self.services
+                            .modify_conversation(&id, |conversation| {
+                                conversation.metrics.forget_worktree()
+                            })
+                            .await?;
+                        Ok(WorktreeOutput::Removed(active))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Saves a new worktree in the conversation, then makes it the active one.
+    async fn save_worktree(
+        &self,
+        worktree: &ActiveWorktree,
+        context: &ToolCallContext,
+    ) -> anyhow::Result<()> {
+        self.services
+            .modify_conversation(&context.conversation_id(), |conversation| {
+                conversation.metrics.worktree = Some(worktree.clone())
+            })
+            .await?;
+        context.with_metrics(|metrics| metrics.worktree = Some(worktree.clone()))
+    }
+
+    /// Refuses a call that would change the main directory while the agent
+    /// works in a worktree, and any change while that worktree is missing.
+    ///
+    /// # Arguments
+    /// * `tool_input` - The call, with absolute paths
+    /// * `context` - The context with the active worktree
+    ///
+    /// # Errors
+    /// Returns an error that tells the agent why the call was refused
+    pub fn check_worktree(
+        &self,
+        tool_input: &ToolCatalog,
+        context: &ToolCallContext,
+    ) -> anyhow::Result<()> {
+        let Some(worktree) = context.active_worktree()? else {
+            return Ok(());
+        };
+        if let Some(path) = tool_input.changed_path() {
+            return self.services.check_worktree(&worktree, Some(path));
+        }
+        match tool_input {
+            ToolCatalog::Plan(_) => {
+                let env = context.working_environment(self.services.get_environment())?;
+                self.services
+                    .check_worktree(&worktree, Some(&env.plans_path()))
+            }
+            ToolCatalog::Shell(_) => self.services.check_worktree(&worktree, None),
+            _ => Ok(()),
         }
     }
 
@@ -337,6 +436,10 @@ impl<
                 };
                 ToolOperation::AskUser { output }
             }
+            ToolCatalog::Worktree(input) => {
+                let output = self.change_worktree(input, context).await?;
+                ToolOperation::Worktree { output }
+            }
             ToolCatalog::Plan(input) => {
                 let output = self
                     .services
@@ -344,6 +447,9 @@ impl<
                         input.plan_name.clone(),
                         input.version.clone(),
                         input.content.clone(),
+                        context
+                            .working_environment(self.services.get_environment())?
+                            .plans_path(),
                     )
                     .await?;
                 (input, output).into()
@@ -375,7 +481,7 @@ impl<
         context: &ToolCallContext,
     ) -> anyhow::Result<ToolOutput> {
         let tool_kind = tool_input.kind();
-        let env = self.services.get_environment();
+        let env = context.working_environment(self.services.get_environment())?;
         let config = self.services.get_config()?;
 
         // Enforce read-before-edit for patch operations

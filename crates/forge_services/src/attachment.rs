@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::ensure;
@@ -55,21 +55,20 @@ impl<
         Self { infra }
     }
 
-    fn resolve_attachment_path(&self, tag: &FileTag) -> PathBuf {
-        let path = tag.as_ref();
-        if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.infra.get_environment().cwd.join(path)
-        }
+    fn resolve_attachment_path(tag: &FileTag, directory: &Path) -> PathBuf {
+        directory.join(tag.as_ref())
     }
 
     /// Checks every path before anything is read, so that one error names all
     /// the missing ones.
-    async fn validate_attachment_paths(&self, tags: &[FileTag]) -> anyhow::Result<()> {
+    async fn validate_attachment_paths(
+        &self,
+        tags: &[FileTag],
+        directory: &Path,
+    ) -> anyhow::Result<()> {
         let mut missing = Vec::new();
         for tag in tags {
-            let path = self.resolve_attachment_path(tag);
+            let path = Self::resolve_attachment_path(tag, directory);
             if !missing.contains(&path) && !self.infra.exists(&path).await? {
                 missing.push(path);
             }
@@ -81,16 +80,28 @@ impl<
         Ok(())
     }
 
-    async fn prepare_attachments(&self, paths: Vec<FileTag>) -> anyhow::Result<Vec<Attachment>> {
-        self.validate_attachment_paths(&paths).await?;
-        futures::future::join_all(paths.into_iter().map(|v| self.populate_attachments(v)))
-            .await
-            .into_iter()
-            .collect::<anyhow::Result<Vec<_>>>()
+    async fn prepare_attachments(
+        &self,
+        paths: Vec<FileTag>,
+        directory: &Path,
+    ) -> anyhow::Result<Vec<Attachment>> {
+        self.validate_attachment_paths(&paths, directory).await?;
+        futures::future::join_all(
+            paths
+                .into_iter()
+                .map(|v| self.populate_attachments(v, directory)),
+        )
+        .await
+        .into_iter()
+        .collect::<anyhow::Result<Vec<_>>>()
     }
 
-    async fn populate_attachments(&self, tag: FileTag) -> anyhow::Result<Attachment> {
-        let path = self.resolve_attachment_path(&tag);
+    async fn populate_attachments(
+        &self,
+        tag: FileTag,
+        directory: &Path,
+    ) -> anyhow::Result<Attachment> {
+        let path = Self::resolve_attachment_path(&tag, directory);
         let extension = path.extension().map(|v| v.to_string_lossy().to_string());
 
         // Check if path is a directory (exists but is not a file)
@@ -176,8 +187,9 @@ impl<
         + DirectoryReaderInfra,
 > AttachmentService for ForgeChatRequest<F>
 {
-    async fn attachments(&self, url: &str) -> anyhow::Result<Vec<Attachment>> {
-        self.prepare_attachments(Attachment::parse_all(url)).await
+    async fn attachments(&self, url: &str, directory: &Path) -> anyhow::Result<Vec<Attachment>> {
+        self.prepare_attachments(Attachment::parse_all(url), directory)
+            .await
     }
 }
 
@@ -629,6 +641,22 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn test_relative_path_refers_to_the_directory() {
+        let fixture = ForgeChatRequest::new(Arc::new(MockCompositeService::new()));
+
+        let mut actual = vec![];
+        for directory in ["/test", "/other"] {
+            let result = fixture
+                .attachments("@[file1.txt]", Path::new(directory))
+                .await;
+            actual.push(result.is_ok());
+        }
+
+        let expected = vec![true, false];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_add_url_with_text_file() {
         // Setup
         let infra = Arc::new(MockCompositeService::new());
@@ -638,7 +666,10 @@ pub mod tests {
         let url = "@[/test/file1.txt]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert
         // Text files should be included in the attachments
@@ -661,7 +692,10 @@ pub mod tests {
         let url = "@[/test/image.png]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert
         assert_eq!(attachments.len(), 1);
@@ -688,7 +722,10 @@ pub mod tests {
         let url = "@[/test/image with spaces.jpg]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert
         assert_eq!(attachments.len(), 1);
@@ -721,7 +758,10 @@ pub mod tests {
         let url = "@[/test/file1.txt] @[/test/file2.txt] @[/test/image.png]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert
         // All files should be included in the attachments
@@ -753,7 +793,7 @@ pub mod tests {
 
         // Execute
         let actual = chat_request
-            .attachments("@[/test/nonexistent.txt]")
+            .attachments("@[/test/nonexistent.txt]", Path::new("/test"))
             .await
             .unwrap_err();
         let expected = "Attachment path does not exist: `/test/nonexistent.txt`. If you pasted a shortened display path, paste the full path instead.";
@@ -769,7 +809,10 @@ pub mod tests {
         let chat_request = ForgeChatRequest::new(fixture);
 
         let actual = chat_request
-            .attachments("@[/test/a.txt] @[/test/present.txt] @[/test/b.png] @[/test/a.txt:1:2]")
+            .attachments(
+                "@[/test/a.txt] @[/test/present.txt] @[/test/b.png] @[/test/a.txt:1:2]",
+                Path::new("/test"),
+            )
             .await
             .unwrap_err()
             .to_string();
@@ -786,7 +829,10 @@ pub mod tests {
 
         // Execute
         let actual = chat_request
-            .attachments("@[/Volumes/990Pro2TB/OtherProjects/forgecode-fork/...]")
+            .attachments(
+                "@[/Volumes/990Pro2TB/OtherProjects/forgecode-fork/...]",
+                Path::new("/test"),
+            )
             .await
             .unwrap_err();
         let expected = "Attachment path does not exist: `/Volumes/990Pro2TB/OtherProjects/forgecode-fork/...`. If you pasted a shortened display path, paste the full path instead.";
@@ -805,7 +851,10 @@ pub mod tests {
         let url = "".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert - no attachments
         assert_eq!(attachments.len(), 0);
@@ -828,7 +877,10 @@ pub mod tests {
         let url = "@[/test/unknown.xyz]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert - should be treated as text
         assert_eq!(attachments.len(), 1);
@@ -855,7 +907,10 @@ pub mod tests {
         let url = "@[/test/multiline.txt]".to_string();
 
         // Execute
-        let attachments = chat_request.attachments(&url).await.unwrap();
+        let attachments = chat_request
+            .attachments(&url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Assert
         assert_eq!(attachments.len(), 1);
@@ -897,7 +952,10 @@ pub mod tests {
 
         // Test reading line 2 only
         let url = "@[/test/multiline.txt:2:2]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         assert_eq!(attachments.len(), 1);
         assert_eq!(
@@ -928,7 +986,10 @@ pub mod tests {
 
         // Test reading lines 2-4
         let url = "@[/test/range_test.txt:2:4]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments.len(), 1);
@@ -959,7 +1020,10 @@ pub mod tests {
 
         // Test reading from start to line 2
         let url = "@[/test/start_range.txt:1:2]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
         assert_eq!(
             attachments[0].content,
             AttachmentContent::FileContent {
@@ -982,7 +1046,10 @@ pub mod tests {
 
         // Test reading from line 3 to end
         let url = "@[/test/end_range.txt:3:5]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
         assert_eq!(
             attachments[0].content,
             AttachmentContent::FileContent {
@@ -1005,7 +1072,10 @@ pub mod tests {
 
         // Test reading beyond file length
         let url = "@[/test/edge_case.txt:1:10]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
         assert_eq!(
             attachments[0].content,
             AttachmentContent::FileContent {
@@ -1029,7 +1099,10 @@ pub mod tests {
 
         // Test multiple files with different ranges
         let url = "Check @[/test/file_a.txt:1:2] and @[/test/file_b.txt:3:4]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         assert_eq!(attachments.len(), 2);
         assert_eq!(
@@ -1061,7 +1134,10 @@ pub mod tests {
 
         // Test that metadata is preserved correctly with ranges
         let url = "@[/test/metadata_test.txt:3:5]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         assert_eq!(attachments.len(), 1);
         assert_eq!(attachments[0].path, "/test/metadata_test.txt");
@@ -1099,9 +1175,18 @@ pub mod tests {
         let url_range = "@[/test/comparison.txt:2:4]";
         let url_range_start = "@[/test/comparison.txt:2]";
 
-        let attachments_full = chat_request.attachments(url_full).await.unwrap();
-        let attachments_range = chat_request.attachments(url_range).await.unwrap();
-        let attachments_range_start = chat_request.attachments(url_range_start).await.unwrap();
+        let attachments_full = chat_request
+            .attachments(url_full, Path::new("/test"))
+            .await
+            .unwrap();
+        let attachments_range = chat_request
+            .attachments(url_range, Path::new("/test"))
+            .await
+            .unwrap();
+        let attachments_range_start = chat_request
+            .attachments(url_range_start, Path::new("/test"))
+            .await
+            .unwrap();
 
         assert_eq!(attachments_full.len(), 1);
         assert_eq!(
@@ -1153,7 +1238,10 @@ pub mod tests {
 
         // Test with directory path
         let url = "@[/test/mydir]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Should return a single DirectoryListing attachment
         assert_eq!(attachments.len(), 1);
@@ -1194,7 +1282,10 @@ pub mod tests {
 
         // Test with empty directory path
         let url = "@[/test/emptydir]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Should return a single DirectoryListing attachment with empty files
         // list
@@ -1233,7 +1324,10 @@ pub mod tests {
 
         // Test with both file and directory
         let url = "@[/test/mixdir] @[/test/standalone.txt]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Should include both the directory listing and the standalone file
         assert_eq!(attachments.len(), 2);
@@ -1294,7 +1388,10 @@ pub mod tests {
 
         let chat_request = ForgeChatRequest::new(infra.clone());
         let url = "@[/test/sortdir]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         // Verify directory listing
         assert_eq!(attachments.len(), 1);
@@ -1346,7 +1443,10 @@ pub mod tests {
 
         let chat_request = ForgeChatRequest::new(infra.clone());
         let url = "@[/test/onlydirs]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         match &attachments[0].content {
             AttachmentContent::DirectoryListing { entries } => {
@@ -1378,7 +1478,10 @@ pub mod tests {
 
         let chat_request = ForgeChatRequest::new(infra.clone());
         let url = "@[/test/onlyfiles]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         match &attachments[0].content {
             AttachmentContent::DirectoryListing { entries } => {
@@ -1415,7 +1518,10 @@ pub mod tests {
 
         let chat_request = ForgeChatRequest::new(infra.clone());
         let url = "@[/test/casetest]";
-        let attachments = chat_request.attachments(url).await.unwrap();
+        let attachments = chat_request
+            .attachments(url, Path::new("/test"))
+            .await
+            .unwrap();
 
         match &attachments[0].content {
             AttachmentContent::DirectoryListing { entries } => {

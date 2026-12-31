@@ -7,8 +7,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use forge_app::{
     CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra, FileInfoInfra,
-    FileReaderInfra, FileRemoverInfra, FileWriterInfra, HttpInfra, McpServerInfra, StrategyFactory,
-    UserInfra, WalkerInfra,
+    FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra, McpServerInfra,
+    StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
     AuthMethod, CommandOutput, FileInfo as FileInfoData, McpServerConfig, ProviderId, URLParamSpec,
@@ -27,6 +27,7 @@ use crate::fs_read::ForgeFileReadService;
 use crate::fs_read_dir::ForgeDirectoryReaderService;
 use crate::fs_remove::ForgeFileRemoveService;
 use crate::fs_write::ForgeFileWriteService;
+use crate::git::run_git;
 use crate::http::ForgeHttpInfra;
 use crate::inquire::ForgeInquire;
 use crate::mcp_client::ForgeMcpClient;
@@ -269,6 +270,13 @@ impl CommandInfra for ForgeInfra {
         self.command_executor_service
             .execute_command_detached(command, working_dir, env_vars, output)
             .await
+    }
+}
+
+#[async_trait::async_trait]
+impl GitInfra for ForgeInfra {
+    async fn run_git(&self, args: &[&str], dir: &Path) -> anyhow::Result<CommandOutput> {
+        run_git(args, dir).await
     }
 }
 

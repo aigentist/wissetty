@@ -200,6 +200,9 @@ _wissetty_dispatch() {
         mcp-toggle)
             _wissetty_action_mcp_toggle
         ;;
+        worktree)
+            _wissetty_action_worktree "$input_text"
+        ;;
         experiments)
             _wissetty_action_experiments
         ;;

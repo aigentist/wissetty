@@ -330,6 +330,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub mcp_commands: bool,
 
+    /// Experimental: whether the main agent can create a git worktree next to
+    /// the repository and work there when it is asked to. Defaults to `false`.
+    #[serde(default)]
+    pub agent_worktree: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -370,6 +375,7 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user,
             Experiment::MessageWhileWorking => self.message_while_working,
             Experiment::McpCommands => self.mcp_commands,
+            Experiment::AgentWorktree => self.agent_worktree,
         }
     }
 
@@ -384,6 +390,7 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user = on,
             Experiment::MessageWhileWorking => self.message_while_working = on,
             Experiment::McpCommands => self.mcp_commands = on,
+            Experiment::AgentWorktree => self.agent_worktree = on,
         }
     }
 

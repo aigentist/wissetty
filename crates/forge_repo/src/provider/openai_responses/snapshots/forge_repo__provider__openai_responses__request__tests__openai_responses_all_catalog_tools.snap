@@ -642,6 +642,54 @@ expression: actual.tools
   },
   {
     "type": "function",
+    "name": "worktree",
+    "parameters": {
+      "additionalProperties": false,
+      "description": "Input type for the tool that creates and removes the worktree of the agent",
+      "properties": {
+        "action": {
+          "description": "Whether to create a worktree or to remove the active one",
+          "enum": [
+            "create",
+            "remove"
+          ],
+          "type": "string"
+        },
+        "base": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Commit, branch or tag to start from. Leave it out to start from the\ncurrent commit, unless the user or the project rules name another one."
+        },
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Name of the new branch, for example `feat/login-limit`. Required for\n`create`, not used for `remove`."
+        }
+      },
+      "required": [
+        "action",
+        "base",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "strict": true,
+    "description": "Creates a separate git worktree with its own new branch and lets you work there, or removes that worktree. The conversation and the terminal of the user stay in the main directory.\n\nWhen to use it:\n- Only when the user asks for a worktree, or when the rules of the project ask for one. Otherwise work in the current directory.\n- Make it the only tool call of your message. A message with more calls runs none of them.\n\n`create`:\n- Choose a short name for `branch` from the task, for example `feat/login-limit`, unless the user or the project rules name one. The branch must not exist yet. The directory is created next to the repository.\n- Set `base` only when the user or the project rules name another starting point than the current commit.\n- Afterwards relative paths, searches and shell commands without a directory use the worktree. File tools refuse to change the main directory, but you can still read it. Do not change it with shell commands either.\n- Uncommitted changes of the main directory are not in the worktree. The result lists them. Tell the user the path, the branch and these changes.\n- You can have one active worktree.\n\n`remove`:\n- Use it only when the user or the project rules ask for it. It removes only the active worktree of this conversation. The branch and its commits stay.\n- It is refused while files are uncommitted or untracked, or copied files such as `.env` were changed. Never delete or commit files only to make it work. Tell the user what is left. The user can decide with `/worktree remove`.\n\nOnly the agent of the main conversation can use this tool."
+  },
+  {
+    "type": "function",
     "name": "plan",
     "parameters": {
       "additionalProperties": false,

@@ -6,8 +6,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use forge_app::{
     AgentRepository, CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
-    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, HttpInfra, KVStore,
-    McpServerInfra, StrategyFactory, UserInfra, WalkedFile, Walker, WalkerInfra,
+    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra,
+    KVStore, McpServerInfra, StrategyFactory, UserInfra, WalkedFile, Walker, WalkerInfra,
 };
 use forge_config::ForgeConfig;
 use forge_domain::{
@@ -478,6 +478,13 @@ where
         environment: &Environment,
     ) -> anyhow::Result<F::Client> {
         self.infra.connect(config, env_vars, environment).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<F: GitInfra> GitInfra for ForgeRepo<F> {
+    async fn run_git(&self, args: &[&str], dir: &Path) -> anyhow::Result<CommandOutput> {
+        self.infra.run_git(args, dir).await
     }
 }
 

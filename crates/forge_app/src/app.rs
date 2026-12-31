@@ -29,6 +29,15 @@ use crate::{
     ProviderService, Services,
 };
 
+/// Returns the environment of an agent that continues `conversation`. Its
+/// current directory is in the active worktree, if there is one.
+fn working_environment(environment: Environment, conversation: &Conversation) -> Environment {
+    let cwd = conversation
+        .metrics
+        .working_directory(environment.cwd.clone());
+    environment.cwd(cwd)
+}
+
 /// Builds a [`TemplateConfig`] from a [`ForgeConfig`].
 ///
 /// Converts the configuration-layer field names into the domain-layer struct
@@ -90,22 +99,19 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let warnings = if self.is_subagent {
             Vec::new()
         } else {
-            submit_prompt(
-                &*services,
-                chat.conversation_id,
-                agent_id.clone(),
-                &mut chat.event,
-            )
-            .await?
+            submit_prompt(&*services, &conversation, agent_id.clone(), &mut chat.event).await?
         };
 
         // Discover files using the discovery service
         let forge_config = self.services.get_config()?;
-        let environment = services.get_environment();
+        let environment = working_environment(services.get_environment(), &conversation);
 
         let files = services.list_current_directory().await?;
 
-        let custom_instructions = services.get_custom_instructions().await;
+        let mut custom_instructions = services.get_custom_instructions().await;
+        if let Some(worktree) = &conversation.metrics.worktree {
+            custom_instructions.push(worktree.rules());
+        }
 
         // Prepare agents with user configuration
         let agent_provider_resolver = AgentProviderResolver::new(services.clone());
@@ -137,7 +143,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let mut tool_definitions: Vec<ToolDefinition> =
             tool_resolver.resolve(&agent).into_iter().cloned().collect();
         if self.is_subagent {
-            tool_definitions.retain(|tool| tool.name != ToolKind::AskUser.name());
+            let main_only = [ToolKind::AskUser.name(), ToolKind::Worktree.name()];
+            tool_definitions.retain(|tool| !main_only.contains(&tool.name));
         }
         let current_time = Local::now();
 
@@ -227,7 +234,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         thread: Option<ThreadId>,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let services = self.services.clone();
-        let environment = services.get_environment();
+        let environment = working_environment(services.get_environment(), &conversation);
         let forge_config = services.get_config()?;
         let max_tool_failure_per_turn = agent.max_tool_failure_per_turn.unwrap_or(3);
 
@@ -345,7 +352,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let compact = agent.apply_config(&forge_config).compact;
 
         // Apply compaction using the Compactor
-        let environment = self.services.get_environment();
+        let environment = working_environment(self.services.get_environment(), &conversation);
         let compacted_context =
             Compactor::new(compact, environment).compact(context.clone(), true)?;
         let result = CompactionResult::from_contexts(&context, &compacted_context);

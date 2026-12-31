@@ -16,6 +16,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Questions during the work](questions.md) | The agent asks you a question and continues with your answer | `ask_user` |
 | [Messages while the agent works](messages.md) | You write to the agent without stopping it | `message_while_working` |
 | [MCP commands](mcp-commands.md) | Commands such as `:mcp` and `:mcp-login` for your MCP servers | `mcp_commands` |
+| [Worktree for the agent](agent-worktree.md) | The agent works in its own git worktree when you ask for it | `agent_worktree` |
 
 ## Turn an experiment on or off
 
@@ -27,6 +28,7 @@ Experiments ❯
 ▌ [off]  Questions during the work       The agent asks you a question and continues with your answer
 ▌ [off]  Messages while the agent works  You write to the agent without stopping it
 ▌ [off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers
+▌ [off]  Worktree for the agent          The agent works in its own git worktree when you ask for it
 ```
 
 `Enter` switches the selected experiment and saves the change in your [configuration file](../configuration.md#find-your-configuration) at once. The list stays open until you press `Esc`. In the interactive mode the change applies from your next message. Other sessions that are already running keep their state until you restart them.

@@ -4,6 +4,11 @@
   "description": "Top-level Wissetty configuration merged from all sources (defaults, file,\nenvironment).",
   "type": "object",
   "properties": {
+    "agent_worktree": {
+      "description": "Experimental: whether the main agent can create a git worktree next to\nthe repository and work there when it is asked to. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "ask_user": {
       "description": "Experimental: whether the main agent can ask the user a question during\nits work and continue with the answer. Defaults to `false`.",
       "type": "boolean",

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use forge_app::AllProviderModels;
@@ -108,6 +108,42 @@ pub trait API: Sync + Send {
         conversation_id: &ConversationId,
         title: String,
     ) -> Result<()>;
+
+    /// Returns all worktrees of the repository of a directory, the main one
+    /// first.
+    ///
+    /// # Arguments
+    /// * `directory` - A directory in the repository
+    ///
+    /// # Errors
+    /// Returns an error if the directory is not in a git repository
+    async fn list_worktrees(&self, directory: &Path) -> Result<Vec<ListedWorktree>>;
+
+    /// Lets the agent of a conversation work in the main directory again. The
+    /// worktree is kept.
+    ///
+    /// # Arguments
+    /// * `conversation_id` - The ID of the conversation
+    ///
+    /// # Errors
+    /// Returns an error if the conversation is not found or cannot be saved
+    async fn leave_worktree(&self, conversation_id: &ConversationId) -> Result<()>;
+
+    /// Removes the active worktree of a conversation and keeps its branch.
+    /// Nothing is removed if something would be lost that is not confirmed.
+    ///
+    /// # Arguments
+    /// * `conversation_id` - The ID of the conversation
+    /// * `confirmed` - The losses that the user accepted
+    ///
+    /// # Errors
+    /// Returns an error if there is no active worktree, its directory is
+    /// missing or git fails
+    async fn remove_worktree(
+        &self,
+        conversation_id: &ConversationId,
+        confirmed: &WorktreeLosses,
+    ) -> Result<WorktreeRemoval>;
 
     /// Compacts the context of the main agent for the given conversation and
     /// persists it. Returns metrics about the compaction (original vs.

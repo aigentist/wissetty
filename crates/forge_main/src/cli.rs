@@ -736,6 +736,15 @@ pub enum ConfigGetField {
     ReasoningEffort,
 }
 
+/// What the user does with the active worktree of a conversation.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorktreeCommand {
+    /// Work in the main directory again and keep the worktree.
+    Leave,
+    /// Remove the worktree and keep its branch.
+    Remove,
+}
+
 /// Command group for conversation management.
 #[derive(Parser, Debug, Clone)]
 pub struct ConversationCommandGroup {
@@ -831,6 +840,17 @@ pub enum ConversationCommand {
 
         /// New name for the conversation.
         name: String,
+    },
+
+    /// Show the worktree in which the agent of a conversation works, leave it
+    /// or remove it (experimental).
+    Worktree {
+        /// Conversation ID.
+        id: ConversationId,
+
+        /// What to do with the worktree. Without it, the worktree and the
+        /// others of the repository are shown.
+        action: Option<WorktreeCommand>,
     },
 }
 
