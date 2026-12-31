@@ -37,10 +37,12 @@ tool_layout = true
 ● SAGE [Agent]                                             20:28:02
   │ Compare the two parsers
   │ and list the differences.
+
   ● Read  src/parser.rs                                    20:28:04
 ```
 
 - The header has the name of the tool in bold, its parameters and the time. Parameters that do not fit continue below it.
+- An empty line stands above each header.
 - Output stands behind `│`. The agent gets it without this sign.
 - The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
 - Reasoning is always shown whole, below its own header.

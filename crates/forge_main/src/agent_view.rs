@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use bstr::ByteSlice;
 use chrono::{DateTime, Utc};
 use colored::Colorize;
-use forge_domain::{CallKind, Category, ConsoleWriter, ThreadId};
+use forge_domain::{ConsoleWriter, ThreadId};
 use forge_markdown_stream::StreamdownRenderer;
 use forge_spinner::{StatusPart, Tone, join_parts};
 
@@ -178,21 +178,6 @@ fn is_prose(content: &EntryContent) -> bool {
     )
 }
 
-/// Returns whether the next header of the layout `tool_layout` needs an empty
-/// line above.
-fn has_details(content: &EntryContent) -> bool {
-    match content {
-        EntryContent::Title(title) => {
-            matches!(title.category, Category::Error | Category::Blocked)
-                || title
-                    .header
-                    .as_ref()
-                    .is_some_and(|header| matches!(header.kind, CallKind::Run | CallKind::Agent))
-        }
-        _ => true,
-    }
-}
-
 fn blocks(thread: &AgentThread, has_layout: bool) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
     let mut previous = None;
@@ -202,7 +187,7 @@ fn blocks(thread: &AgentThread, has_layout: bool) -> Vec<Block<'_>> {
         let has_gap = previous.is_some_and(|previous| {
             is_prose(previous)
                 || is_prose(content)
-                || has_layout && matches!(content, EntryContent::Title(_)) && has_details(previous)
+                || has_layout && matches!(content, EntryContent::Title(_))
         });
         previous = Some(content);
         let block = |part, has_gap, source| Block { key: (entry.id, part), has_gap, source };
@@ -958,8 +943,8 @@ fn char_width(c: char) -> usize {
 #[cfg(test)]
 mod tests {
     use forge_domain::{
-        AgentId, ChatResponse, ChatResponseContent, SubagentEvent, TitleFormat, TokenCount,
-        ToolResult,
+        AgentId, CallKind, ChatResponse, ChatResponseContent, SubagentEvent, TitleFormat,
+        TokenCount, ToolResult,
     };
     use pretty_assertions::assert_eq;
 

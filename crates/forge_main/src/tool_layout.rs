@@ -91,7 +91,7 @@ pub struct ToolLayout {
     /// Whose call the last header describes.
     #[setters(skip)]
     last_header: Option<Option<ThreadId>>,
-    /// Whether the next header of the main agent needs an empty line above.
+    /// Whether the next header needs an empty line above.
     #[setters(skip)]
     needs_gap: bool,
     /// Whether the last text is about a call.
@@ -178,7 +178,7 @@ impl ToolLayout {
                     std::mem::take(&mut self.follows_call).then(String::new)
                 }
             },
-            ChatResponse::TaskReasoning { .. } => {
+            ChatResponse::TaskReasoning { content } if !content.trim().is_empty() => {
                 // Its block already ends with an empty line
                 self.needs_gap = false;
                 self.follows_call = false;
@@ -202,7 +202,7 @@ impl ToolLayout {
     ) -> String {
         self.follows_call = true;
         let look = Look::of(header.kind);
-        let mut text = self.gap(depth);
+        let mut text = self.gap().to_string();
         text.push_str(&self.header_line(depth, look, &header, None, width, now).0);
 
         let task = clean(task, false);
@@ -257,14 +257,13 @@ impl ToolLayout {
             Category::Info => Look::new("●", Color::White),
             Category::Debug => Look::new("●", Color::Cyan),
         };
-        let mut text = self.gap(depth);
+        let mut text = self.gap().to_string();
         let agent = self.agent_label(source);
         let (line, rest) = self.header_line(depth, look, &header, agent, width, title.timestamp);
         text.push_str(&line);
         push_details(&mut text, depth, rest.iter().map(String::as_str));
 
-        // The output of a command does not pass through here
-        self.needs_gap = !rest.is_empty() || is_failure || header.kind == CallKind::Run;
+        self.needs_gap = true;
         self.last_header = (is_call && header.kind != CallKind::Agent).then_some(source);
         if is_call && !is_failure {
             self.calls.insert(source, header);
@@ -300,7 +299,7 @@ impl ToolLayout {
                 let agent = name.filter(|name| *name != header.name);
                 let look = Look::of(header.kind);
                 let (line, _) = self.header_line(depth, look, &header, agent, width, Utc::now());
-                text = self.gap(depth) + &line + "\n";
+                text = format!("{}{line}\n", self.gap());
                 self.last_header = Some(source);
             }
         }
@@ -319,9 +318,8 @@ impl ToolLayout {
         (self.subagents.len() > 1).then(|| agent.name.clone())
     }
 
-    fn gap(&self, depth: usize) -> String {
-        let has_gap = self.needs_gap && depth == 0;
-        if has_gap { "\n" } else { "" }.to_string()
+    fn gap(&self) -> &'static str {
+        if self.needs_gap { "\n" } else { "" }
     }
 
     fn paint(&self, text: &str, style: Style) -> String {
@@ -582,6 +580,7 @@ mod tests {
 
         let expected = "\
 ● Read  src/auth.rs                                 20:26:46
+
 ● search                                            20:26:46
   │ first
   │
@@ -639,6 +638,7 @@ mod tests {
 
         let expected = "\
 ● Read  a.rs                                        20:26:46
+
 ✗ patch  not found                                  20:26:46";
         assert_eq!(actual, expected);
     }
@@ -681,10 +681,14 @@ mod tests {
   │ two
   │ three
   │ … +2 lines
+
   ● Read  a.rs                                      20:26:46
+
   ● HELPER [Agent]                                  20:26:46
     │ Look
+
     ● HELPER · Read  b.rs                           20:26:46
+
   ● search                                          20:26:46
     │ found
 
@@ -707,11 +711,13 @@ mod tests {
 
         let actual = show(fixture, events);
 
-        let expected = "  \
+        let expected = "
   ● A · Execute  make                               20:26:46
+
   ● B · Read  b.rs                                  20:26:46
+
   ✗ A · Execute  exit code 2                        20:26:46";
-        assert_eq!(actual, expected.trim_start_matches("  \n"));
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -734,7 +740,7 @@ mod tests {
         let actual = actual
             .lines()
             .map(|line| line.get(..18).unwrap_or(line).trim_end());
-        let expected = ["  ● A · search", "    │ found"];
+        let expected = ["", "  ● A · search", "    │ found"];
         assert_eq!(actual.collect::<Vec<_>>(), expected);
     }
 

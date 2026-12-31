@@ -12,7 +12,9 @@ Fix the tests
   places.
 
 ● Read  src/a.rs                                   TIME
+
 ● Read  src/b.rs                                   TIME
+
 ● Execute  cargo test                              TIME
   │ 0123456789012345678901234567890123456789012345678901234
   │ 56789
@@ -28,8 +30,6 @@ Fix the tests
 ● SAGE [Agent]  Compare the parsers                TIME
 
 Done
-
-
 
 
 

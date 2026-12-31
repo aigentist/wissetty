@@ -79,6 +79,7 @@ fn test_command_of_a_subagent_reads_an_answer() {
 
 ● WISSETTY [Agent] TIME
   │ Look around
+
   ● Execute  printf 'name? '; read -r name; printf "\ngot-$name"; false TIME
     │ name? sun
 
