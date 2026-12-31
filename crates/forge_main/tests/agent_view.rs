@@ -8,6 +8,7 @@
 mod scripted_provider;
 mod terminal;
 
+use std::process::Command;
 use std::time::Duration;
 
 use nix::sys::signal::{Signal, kill};
@@ -84,10 +85,25 @@ impl Terminal {
     }
 }
 
+/// A killed process can stay as a zombie until its parent reaps it, which does
+/// not count. Signal 0 cannot tell the two apart.
+fn is_running(process: Pid) -> bool {
+    let output = Command::new("ps")
+        .args(["-A", "-o", "pid=", "-o", "stat="])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "ps failed: {output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.trim().split_once(' '))
+        .any(|(pid, state)| pid == process.to_string() && !state.trim_start().starts_with('Z'))
+}
+
 fn wait_for_the_end_of(process: Pid) {
     let is_ended = (0..500).any(|_| {
         std::thread::sleep(Duration::from_millis(20));
-        kill(process, None).is_err()
+        !is_running(process)
     });
     assert!(is_ended, "The command still runs");
 }
@@ -223,6 +239,22 @@ fn check_closed_terminal(mode: Mode) {
     fixture.tmux(&["kill-server"]);
 
     wait_for_the_end_of(process);
+}
+
+#[test]
+fn test_wait_for_the_end_of_accepts_an_unreaped_process() {
+    let mut fixture = Command::new("sleep").arg("60").spawn().unwrap();
+    let process = Pid::from_raw(fixture.id() as i32);
+
+    let before = is_running(process);
+    fixture.kill().unwrap();
+    wait_for_the_end_of(process);
+    let after = is_running(process);
+    fixture.wait().unwrap();
+
+    let actual = (before, after);
+    let expected = (true, false);
+    assert_eq!(actual, expected);
 }
 
 #[test]
