@@ -16,8 +16,8 @@ Issue #236. Today everything that a task or a fork does is printed between the l
 
 ## Status
 
-- Done: tasks 1 to 2
-- Next: tasks 3 and 4 in parallel, tasks 5 and 6 in parallel
+- Done: tasks 1, 2 and 5
+- Next: tasks 3 and 4 in parallel, task 6
 - Open questions: none
 
 ## Implementation Plan
@@ -31,7 +31,7 @@ First pull request, branch `feat/236-agent-core`. Nothing sets a thread id yet e
 
 Second pull request, branch `feat/236-agent-view`, based on the first.
 
-- [ ] 5. State and drawing: `agent_threads.rs` and `agent_view.rs` in `crates/forge_main/src`, rows below the status row in `crates/forge_spinner`. Unit and snapshot tests.
+- [x] 5. State and drawing: `agent_threads.rs` and `agent_view.rs` in `crates/forge_main/src`, rows below the status row in `crates/forge_spinner`. Unit and snapshot tests.
 - [ ] 6. Keys in `crates/forge_main/src/key_listener.rs`: arrows, enter, escape and page keys besides message characters. Pty tests.
 - [ ] 7. Connect everything in `crates/forge_main/src/ui.rs` and `main.rs`, with the setting and the experiment `agent_view`. Pty tests in `crates/forge_main/tests`: rows, view, a question while the view is open, Ctrl+C, closing the terminal. Depends on tasks 3 to 6.
 - [ ] 8. User documentation, page of the experiment and decision records. Depends on task 7.
