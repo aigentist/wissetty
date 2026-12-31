@@ -899,6 +899,7 @@ impl FromDomain<forge_domain::ContextMessage> for aws_sdk_bedrockruntime::types:
             }
             forge_domain::ContextMessage::Image(img) => {
                 let image_block = ImageBlock::builder()
+                    .format(image_format_from_mime_type(img.mime_type())?)
                     .source(ImageSource::Bytes(Blob::new(
                         base64::Engine::decode(
                             &base64::engine::general_purpose::STANDARD,
@@ -917,6 +918,31 @@ impl FromDomain<forge_domain::ContextMessage> for aws_sdk_bedrockruntime::types:
             }
         }
     }
+}
+
+/// Maps an image MIME type to the image format that Bedrock requires for an
+/// `ImageBlock`.
+fn image_format_from_mime_type(
+    mime_type: &str,
+) -> Result<aws_sdk_bedrockruntime::types::ImageFormat> {
+    use aws_sdk_bedrockruntime::types::ImageFormat;
+
+    let mime_type = mime_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let format = match mime_type.as_str() {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/gif" => ImageFormat::Gif,
+        "image/webp" => ImageFormat::Webp,
+        other => anyhow::bail!(
+            "Unsupported image MIME type `{other}` for Bedrock; expected image/png, image/jpeg, image/gif or image/webp"
+        ),
+    };
+    Ok(format)
 }
 
 /// Converts schemars Schema to AWS Bedrock ToolInputSchema
@@ -1446,6 +1472,55 @@ mod tests {
             aws_smithy_types::Document::Object(inner_map),
         );
         let expected = aws_smithy_types::Document::Object(outer_map);
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_image_message_sets_format_from_mime_type() {
+        use aws_sdk_bedrockruntime::primitives::Blob;
+        use aws_sdk_bedrockruntime::types::{
+            ContentBlock, ConversationRole, ImageBlock, ImageFormat, ImageSource, Message,
+        };
+        use forge_domain::{ContextMessage, Image};
+
+        let cases = [
+            ("image/png", ImageFormat::Png),
+            ("image/jpeg", ImageFormat::Jpeg),
+            ("image/jpg", ImageFormat::Jpeg),
+            ("image/gif", ImageFormat::Gif),
+            ("image/webp", ImageFormat::Webp),
+            ("image/png; charset=binary", ImageFormat::Png),
+        ];
+
+        for (mime_type, expected_format) in cases {
+            let fixture =
+                ContextMessage::Image(Image::new_base64("aGVsbG8=".to_string(), mime_type));
+            let actual = Message::from_domain(fixture).unwrap();
+            let expected = Message::builder()
+                .role(ConversationRole::User)
+                .content(ContentBlock::Image(
+                    ImageBlock::builder()
+                        .format(expected_format)
+                        .source(ImageSource::Bytes(Blob::new(b"hello")))
+                        .build()
+                        .unwrap(),
+                ))
+                .build()
+                .unwrap();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn test_image_message_rejects_unsupported_mime_type() {
+        use forge_domain::{ContextMessage, Image};
+
+        let fixture = ContextMessage::Image(Image::new_base64("aGVsbG8=".to_string(), "image/bmp"));
+        let actual = aws_sdk_bedrockruntime::types::Message::from_domain(fixture)
+            .unwrap_err()
+            .to_string();
+        let expected = "Unsupported image MIME type `image/bmp` for Bedrock; expected image/png, image/jpeg, image/gif or image/webp";
 
         assert_eq!(actual, expected);
     }
