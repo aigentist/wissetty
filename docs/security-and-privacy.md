@@ -146,7 +146,7 @@ The agent can also write such a command itself. Then there is no original comman
 Wissetty has no telemetry and no server of its own. Your prompts go directly to the provider of the model you use, and its terms apply. A request can contain:
 
 - your prompts, attached files and piped text
-- everything the agent has read in the conversation: files, search results, command output, web pages and results from MCP servers
+- everything the agent has read in the conversation: files, search results, command output, web pages, answers of subagents and results from MCP servers
 - your operating system, shell, home directory and current directory, the names of the files in it, and statistics of the file types in the Git repository
 - the reasons and texts that your [hooks](customization.md#what-a-hook-can-answer) return
 - your `AGENTS.md` files, and the names and descriptions of your skills

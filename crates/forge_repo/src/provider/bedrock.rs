@@ -738,9 +738,8 @@ impl FromDomain<Vec<forge_domain::ContextMessage>> for aws_sdk_bedrockruntime::t
                         .set_content(Some(vec![ToolResultContentBlock::Text(
                             tool_result
                                 .output
-                                .as_str()
-                                .ok_or_else(|| anyhow::anyhow!("Tool result has no text output"))?
-                                .to_string(),
+                                .joined_text()
+                                .ok_or_else(|| anyhow::anyhow!("Tool result has no text output"))?,
                         )]))
                         .status(if is_error {
                             ToolResultStatus::Error
@@ -879,9 +878,8 @@ impl FromDomain<forge_domain::ContextMessage> for aws_sdk_bedrockruntime::types:
                     .set_content(Some(vec![ToolResultContentBlock::Text(
                         tool_result
                             .output
-                            .as_str()
-                            .ok_or_else(|| anyhow::anyhow!("Tool result has no text output"))?
-                            .to_string(),
+                            .joined_text()
+                            .ok_or_else(|| anyhow::anyhow!("Tool result has no text output"))?,
                     )]))
                     .status(if is_error {
                         ToolResultStatus::Error
@@ -2079,6 +2077,43 @@ mod tests {
             }
             _ => panic!("Expected tool result content block"),
         }
+    }
+
+    #[test]
+    fn test_from_domain_tool_result_contains_all_texts() {
+        use aws_sdk_bedrockruntime::types::{
+            ContentBlock, ConversationRole, Message, ToolResultBlock, ToolResultContentBlock,
+            ToolResultStatus,
+        };
+        use forge_domain::{ContextMessage, ConversationId, ToolCallId, ToolOutput, ToolResult};
+
+        let output = ToolOutput::ai(ConversationId::generate(), "first")
+            .combine(ToolOutput::ai(ConversationId::generate(), "second"));
+        let fixture = ContextMessage::Tool(
+            ToolResult::new("task")
+                .call_id(ToolCallId::new("call_1"))
+                .output(Ok(output)),
+        );
+
+        let actual = [
+            Message::from_domain(fixture.clone()).unwrap(),
+            Message::from_domain(vec![fixture]).unwrap(),
+        ];
+
+        let message = Message::builder()
+            .role(ConversationRole::User)
+            .content(ContentBlock::ToolResult(
+                ToolResultBlock::builder()
+                    .tool_use_id("call_1")
+                    .content(ToolResultContentBlock::Text("first\n\nsecond".to_string()))
+                    .status(ToolResultStatus::Success)
+                    .build()
+                    .unwrap(),
+            ))
+            .build()
+            .unwrap();
+        let expected = [message.clone(), message];
+        assert_eq!(actual, expected);
     }
 
     #[test]
