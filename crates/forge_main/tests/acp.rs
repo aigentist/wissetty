@@ -475,10 +475,14 @@ async fn run_with_answer(answer: Answer) -> (bool, bool, Vec<String>) {
     let shows_command = questions
         .iter()
         .all(|question| question["content"].to_string().contains(&command));
+    // The first question also creates the file of the rules, in a random
+    // directory
+    let mut log = received.log();
+    log.retain(|line| !line.contains("permissions.yaml"));
     (
         work.join("created.txt").exists(),
         questions.len() == 1 && shows_command,
-        received.log(),
+        log,
     )
 }
 
