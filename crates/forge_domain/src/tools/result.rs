@@ -137,8 +137,8 @@ impl ToolOutput {
             .is_some_and(|text| text.starts_with(&format!("<{INTERRUPTED}>")))
     }
 
-    /// Adds a text to the end of the first value that has a text, because some
-    /// providers get only this one. Without such a value it becomes a new one.
+    /// Adds a text to the end of the first value that has a text. Without such
+    /// a value it becomes a new one.
     ///
     /// # Arguments
     ///
@@ -170,6 +170,14 @@ impl ToolOutput {
     /// Returns the first item as a string if it exists
     pub fn as_str(&self) -> Option<&str> {
         self.values.iter().find_map(|item| item.as_str())
+    }
+
+    /// Returns all texts in their order as one text, with an empty line between
+    /// them, or `None` if there is no text. It is for providers whose tool
+    /// results are sent as a single text.
+    pub fn joined_text(&self) -> Option<String> {
+        let texts: Vec<_> = self.values.iter().filter_map(ToolValue::as_str).collect();
+        (!texts.is_empty()).then(|| texts.join("\n\n"))
     }
 }
 
@@ -248,6 +256,34 @@ mod tests {
                 ToolValue::Text("second".to_string()),
             ],
             vec![image, ToolValue::Text("note".to_string())],
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_joined_text_has_all_texts_in_their_order() {
+        let image = ToolValue::Image(Image::new_base64("data".to_string(), "image/png"));
+        let answer = ToolValue::AI {
+            value: "answer".to_string(),
+            conversation_id: ConversationId::generate(),
+        };
+        let fixture = [
+            vec![
+                answer,
+                image.clone(),
+                ToolValue::Empty,
+                ToolValue::Text("note".to_string()),
+            ],
+            vec![ToolValue::Text("single\n".to_string())],
+            vec![image, ToolValue::Empty],
+        ];
+
+        let actual = fixture.map(|values| ToolOutput::default().values(values).joined_text());
+
+        let expected = [
+            Some("answer\n\nnote".to_string()),
+            Some("single\n".to_string()),
+            None,
         ];
         assert_eq!(actual, expected);
     }

@@ -459,12 +459,7 @@ impl TryFrom<forge_domain::ToolResult> for Content {
         Ok(Content::ToolResult {
             tool_use_id: call_id.as_str().to_string(),
             cache_control: None,
-            content: value
-                .output
-                .values
-                .iter()
-                .filter_map(|item| item.as_str().map(|s| s.to_string()))
-                .next(),
+            content: value.output.joined_text(),
             is_error: Some(value.is_error()),
         })
     }
@@ -541,7 +536,9 @@ impl TryFrom<forge_domain::ToolDefinition> for ToolDefinition {
 
 #[cfg(test)]
 mod tests {
-    use forge_domain::{Context, ReasoningConfig, ReasoningFull};
+    use forge_domain::{
+        Context, ConversationId, ReasoningConfig, ReasoningFull, ToolCallId, ToolOutput, ToolResult,
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -885,6 +882,34 @@ mod tests {
         let actual = Request::try_from(fixture).unwrap();
 
         assert_eq!(actual.stream, Some(false));
+    }
+
+    #[test]
+    fn test_tool_result_contains_all_texts() {
+        let answers = ToolOutput::ai(ConversationId::generate(), "first")
+            .combine(ToolOutput::ai(ConversationId::generate(), "second"));
+        let failure = ToolOutput::text("error")
+            .is_error(true)
+            .combine(ToolOutput::text("retry"));
+        let fixture = [answers, failure].map(|output| {
+            ToolResult::new("task")
+                .call_id(ToolCallId::new("call_1"))
+                .output(Ok(output))
+        });
+
+        let actual =
+            fixture.map(|result| serde_json::to_value(Content::try_from(result).unwrap()).unwrap());
+
+        let expected =
+            [("first\n\nsecond", false), ("error\n\nretry", true)].map(|(content, is_error)| {
+                serde_json::json!({
+                    "type": "tool_result",
+                    "tool_use_id": "call_1",
+                    "content": content,
+                    "is_error": is_error
+                })
+            });
+        assert_eq!(actual, expected);
     }
 
     #[test]

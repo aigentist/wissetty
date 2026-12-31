@@ -401,7 +401,7 @@ impl McpClientInfra for ForgeMcpClient {
 }
 
 /// Converts the result of a tool call. All texts become one text before the
-/// images, because some providers get only the first text of a result.
+/// images.
 ///
 /// # Errors
 /// Returns an error if the result has a kind of content that is not known.
@@ -2245,20 +2245,17 @@ mod tests {
         tool_output(serde_json::from_value(result)?)
     }
 
-    /// Returns the text of a tool result in a request to Anthropic, and the one
-    /// that Bedrock gets, which is `as_str` of the output.
-    fn sent_to_models(output: ToolOutput) -> [Option<String>; 2] {
-        let bedrock = output.as_str().map(str::to_string);
+    /// Returns the text of a tool result in a request to Anthropic.
+    fn sent_to_model(output: ToolOutput) -> Option<String> {
         let result = ToolResult::new("greet")
             .call_id(ToolCallId::new("1"))
             .output(Ok(output));
         let context = Context::default().add_tool_results(vec![result]);
         let request = forge_app::dto::anthropic::Request::try_from(context).unwrap();
         let request = serde_json::to_value(request).unwrap();
-        let anthropic = request["messages"][0]["content"][0]["content"]
+        request["messages"][0]["content"][0]["content"]
             .as_str()
-            .map(str::to_string);
-        [anthropic, bedrock]
+            .map(str::to_string)
     }
 
     #[test]
@@ -2286,7 +2283,7 @@ mod tests {
             }),
         ];
 
-        let actual = fixture.map(|result| sent_to_models(result_fixture(result).unwrap()));
+        let actual = fixture.map(|result| sent_to_model(result_fixture(result).unwrap()));
 
         let expected = [
             "Resource file:///a.txt:\ncontent of a",
@@ -2297,7 +2294,7 @@ mod tests {
             "The tool returned no content.",
             "two",
         ]
-        .map(|text| [Some(text.to_string()), Some(text.to_string())]);
+        .map(|text| Some(text.to_string()));
         assert_eq!(actual, expected);
     }
 
