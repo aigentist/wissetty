@@ -664,8 +664,8 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             for warning in hook_warnings(warnings) {
                 self.send(warning).await?;
             }
-            self.send(TitleFormat::info("Delivered").sub_title(text).into())
-                .await?;
+            let title = TitleFormat::info("Delivered").sub_title(text);
+            self.send(title.kind(CallKind::User).into()).await?;
         }
         Ok(is_added)
     }

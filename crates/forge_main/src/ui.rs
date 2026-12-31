@@ -21,10 +21,11 @@ use forge_app::{AllProviderModels, CommitResult, ToolResolver, summarize_provide
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_display::MarkdownFormat;
 use forge_domain::{
-    ActiveWorktree, AgentThread, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
-    CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
-    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, SubagentEvent, ThreadId,
-    TitleFormat, ToolKind, ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
+    ActiveWorktree, AgentThread, Attachment, AuthMethod, CallKind, ChatResponseContent,
+    CommandHookFile, CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS,
+    EventValue, Experiment, InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role,
+    SubagentEvent, ThreadId, TitleFormat, ToolKind, ToolValue, UserCommand, WorktreeLosses,
+    WorktreeRemoval, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -5013,10 +5014,22 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             self.spinner.set_hint(None);
             messages.close();
             for text in messages.take_all() {
-                self.writeln_title(TitleFormat::warning("Not delivered").sub_title(text))?;
+                self.show_user_message(TitleFormat::warning("Not delivered").sub_title(text))?;
             }
         }
         Ok(())
+    }
+
+    fn show_user_message(&mut self, title: TitleFormat) -> Result<()> {
+        let message = title.clone().kind(CallKind::User).into();
+        let text = self
+            .layout
+            .as_mut()
+            .and_then(|layout| layout.show(&message, term_width(), Utc::now()));
+        match text {
+            Some(text) => self.writeln(text),
+            None => self.writeln_title(title),
+        }
     }
 
     /// Returns what the main screen shows for an event of a subagent.
@@ -5076,7 +5089,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         match text {
             Ok(Some(text)) => {
                 writer.finish()?;
-                self.writeln_title(TitleFormat::info("Queued").sub_title(&text))?;
+                self.show_user_message(TitleFormat::info("Queued").sub_title(&text))?;
                 self.show_attached_images(&text)?;
             }
             Ok(None) => {}

@@ -265,6 +265,8 @@ pub enum CallKind {
     Run,
     Agent,
     Mcp,
+    /// No call but a message that the user wrote during the turn
+    User,
 }
 
 /// Header of a call in the experimental layout `tool_layout`.

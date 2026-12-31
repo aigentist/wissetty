@@ -172,6 +172,37 @@ Answer of main";
 }
 
 #[test]
+fn test_message_of_the_user_has_its_own_header() {
+    let settings = "tool_layout = true\nmessage_while_working = true";
+    let Some(fixture) = Terminal::new(Mode::Bash, settings).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    fixture.wait_until("the input", || {
+        fixture.write(":");
+        std::thread::sleep(Duration::from_millis(300));
+        fixture.screen().contains("Message to the agent")
+    });
+    fixture.key("C-u");
+    fixture.write("use tabs");
+    fixture.key("Enter");
+    fixture.wait_for_text("❯ You · Queued  use tabs");
+    *script = vec![shell("echo one"), Reply::Text("Answer of main")];
+    drop(script);
+    let actual = turn(&fixture, &[]);
+
+    let expected = "● Execute  echo one TIME
+  │ one
+
+❯ You · Delivered  use tabs TIME
+
+Answer of main";
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_layout_without_colors() {
     let Some(fixture) = Terminal::new(Mode::Bash, "tool_layout = true").unwrap() else {
         return;

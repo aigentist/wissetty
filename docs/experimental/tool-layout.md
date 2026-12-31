@@ -55,6 +55,7 @@ tool_layout = true
 - An empty line stands above each header.
 - Output stands behind `│`. The agent gets it without this sign.
 - `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
+- A [message that you write while the agent works](messages.md) has the sign `❯`, the name `You` in inverse colours and its text in bold: `❯ You · Queued` when you send it, `❯ You · Delivered` where the agent gets it.
 - The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
 - Reasoning is always shown whole, below its own header.
 - The task of a subagent stands below its header, shortened to three lines. Start Wissetty with `--verbose` to see everything.
@@ -66,6 +67,7 @@ tool_layout = true
 | `●` magenta | Removes something or starts an agent |
 | `●` blue | Runs a command |
 | `●` white | Calls an MCP tool |
+| `❯` | Your message to the agent |
 | `✗` red | Failed, with the exit code or the first line of the error |
 | `⊘` yellow | Blocked by a [hook](../customization.md#run-your-own-commands-with-hooks), with the reason |
 

@@ -236,7 +236,11 @@ impl ToolLayout {
     ) -> String {
         self.follows_call = true;
         let depth = self.depth(source);
-        let is_call = title.header.is_some();
+        let is_message = title
+            .header
+            .as_ref()
+            .is_some_and(|header| header.kind == CallKind::User);
+        let is_call = title.header.is_some() && !is_message;
         let mut header = title.header.clone().unwrap_or_else(|| CallHeader {
             kind: CallKind::Mcp,
             name: title.title.clone(),
@@ -257,7 +261,12 @@ impl ToolLayout {
             header.name = call.name.clone();
         }
 
+        if is_message {
+            header.name = format!("You · {}", header.name);
+        }
+
         let look = match title.category {
+            _ if is_message => Look::of(CallKind::User),
             Category::Error => Look::new("✗", Color::Red),
             Category::Blocked => Look::new("⊘", Color::Yellow),
             Category::Warning => Look::new("⚠", Color::Yellow),
@@ -270,6 +279,7 @@ impl ToolLayout {
         let agent = self.agent_label(source);
         let (line, rest) = self.header_line(depth, look, &header, agent, width, title.timestamp);
         text.push_str(&line);
+        let rest: Vec<_> = rest.iter().map(|row| self.paint(row, look.text)).collect();
         push_details(&mut text, depth, rest.iter().map(String::as_str));
 
         self.needs_gap = true;
@@ -363,7 +373,7 @@ impl ToolLayout {
         let first = if first.is_empty() {
             first
         } else {
-            format!("  {first}")
+            format!("  {}", self.paint(&first, look.text))
         };
         let padding = columns
             .saturating_sub(used + console::measure_text_width(&first) + time.len())
@@ -371,7 +381,7 @@ impl ToolLayout {
         let line = format!(
             "{indent}{} {agent}{}{first}{}{}",
             self.paint(look.sign, look.color.normal()),
-            self.paint(&name, Style::new().bold()),
+            self.paint(&name, look.name),
             " ".repeat(padding),
             self.paint(&time, Style::new().dimmed()),
         );
@@ -433,11 +443,13 @@ impl ToolLayout {
 struct Look {
     sign: &'static str,
     color: Color,
+    name: Style,
+    text: Style,
 }
 
 impl Look {
     fn new(sign: &'static str, color: Color) -> Self {
-        Self { sign, color }
+        Self { sign, color, name: Style::new().bold(), text: Style::new() }
     }
 
     fn of(kind: CallKind) -> Self {
@@ -447,6 +459,16 @@ impl Look {
             CallKind::Remove | CallKind::Agent => Color::Magenta,
             CallKind::Run => Color::Blue,
             CallKind::Mcp => Color::White,
+            CallKind::User => {
+                let bold = Style::new().bold();
+                // Inverse stands out with light and dark themes
+                return Self {
+                    sign: "❯",
+                    color: Color::Default,
+                    name: bold.reverse(),
+                    text: bold,
+                };
+            }
         };
         Self::new("●", color)
     }
@@ -781,6 +803,56 @@ mod tests {
         let actual = show(plain().is_verbose(true), [fixture]).lines().count();
 
         let expected = 6;
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_message_of_the_user_is_no_call() {
+        let message = TitleFormat::info("Queued")
+            .sub_title("use tabs, not spaces, and add a test for it")
+            .timestamp(now())
+            .kind(CallKind::User);
+        let fixture = [
+            title(CallKind::Run, "Execute", "ls"),
+            message.into(),
+            output("one"),
+        ];
+
+        let actual = show(plain(), fixture);
+
+        let expected = format!(
+            "\
+● Execute  ls                                       20:26:46
+
+❯ You · Queued  use tabs, not spaces, and add a …   20:26:46
+  │ test for it
+
+● Execute                                           {}
+  │ one",
+            actual
+                .lines()
+                .rev()
+                .nth(1)
+                .and_then(|line| line.split_whitespace().last())
+                .unwrap()
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_message_of_the_user_stands_out() {
+        let fixture = [TitleFormat::info("Delivered")
+            .sub_title("use tabs")
+            .timestamp(now())
+            .kind(CallKind::User)
+            .into()];
+
+        let actual = show(ToolLayout::default().with_colors(true), fixture);
+
+        let expected = format!(
+            "\x1b[39m❯\x1b[0m \x1b[1;7mYou · Delivered\x1b[0m  \x1b[1muse tabs\x1b[0m{}\x1b[2m20:26:46\x1b[0m",
+            " ".repeat(25)
+        );
         assert_eq!(actual, expected);
     }
 
