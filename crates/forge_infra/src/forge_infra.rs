@@ -477,6 +477,8 @@ mod tests {
 
     use super::*;
     use crate::interaction::PermissionRequest;
+    #[cfg(unix)]
+    use crate::test_process::{is_in_terminal, run_in_terminal};
 
     fn client_fixture() -> (ForgeInfra, Receiver<PermissionRequest>) {
         let (client, requests) = channel(1);
@@ -543,14 +545,25 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    /// In a terminal without input a command that inherits it waits forever.
     #[cfg(unix)]
     #[tokio::test]
     async fn test_commands_of_a_client_have_no_input_and_complete_output() {
+        if !is_in_terminal() {
+            let actual = run_in_terminal(
+                "forge_infra::tests::test_commands_of_a_client_have_no_input_and_complete_output",
+            )
+            .unwrap();
+            let expected = "0";
+            assert_eq!(actual, expected);
+            return;
+        }
+
         let (fixture, _requests) = client_fixture();
         let command = "cat; head -c 300000 /dev/zero | tr '\\0' x";
 
         let actual = tokio::time::timeout(
-            Duration::from_secs(20),
+            Duration::from_secs(10),
             fixture.execute_command(command.to_string(), std::env::temp_dir(), false, None),
         )
         .await

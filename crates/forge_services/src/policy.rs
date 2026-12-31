@@ -146,6 +146,12 @@ static DEFAULT_POLICIES: LazyLock<PolicyConfig> = LazyLock::new(|| {
     )
 });
 
+impl<I> ForgePolicyService<I> {
+    pub fn new(infra: Arc<I>) -> Self {
+        Self { infra }
+    }
+}
+
 impl<I> ForgePolicyService<I>
 where
     I: FileReaderInfra
@@ -155,10 +161,6 @@ where
         + DirectoryReaderInfra
         + 'static,
 {
-    pub fn new(infra: Arc<I>) -> Self {
-        Self { infra }
-    }
-
     fn permissions_path(&self) -> PathBuf {
         self.infra.get_environment().permissions_path()
     }
