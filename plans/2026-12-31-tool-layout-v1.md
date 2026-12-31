@@ -2,7 +2,7 @@
 
 ## Objective
 
-Implement issue #423 as the experiment `tool_layout`, off by default. In the terminal every tool call, MCP call and agent call gets the same one-line header (coloured sign, bold name, short parameters, time). Everything that belongs to it stands below behind `│`. Calls of a subagent are indented below it, failed and blocked calls are visible, and reasoning has a header and is shortened. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
+Implement issue #423 as the experiment `tool_layout`, off by default. In the terminal every tool call, MCP call and agent call gets the same one-line header (coloured sign, bold name, short parameters, time). Its details stand below behind `│`. Calls of a subagent are indented below it, failed and blocked calls are visible, and reasoning has a header and is shortened. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
 
 ## Out of Scope
 
@@ -41,20 +41,20 @@ Implement issue #423 as the experiment `tool_layout`, off by default. In the ter
 
 - **The header is not changed afterwards.** It is printed before the call runs, because the output of a command follows live. A failure is therefore a red line `✗` directly below the output of the call, with the exit code or the first line of the error. If another header was printed in between, or the call failed before it had one, the failure gets its own header with `✗` and the name. This differs from the sketch in the issue, where `✗` replaces the sign.
 - **An error title sent during a call counts as its failure,** so that the same error is not shown twice, for example after `Permission Denied`.
-- **Subagents use the existing threads** instead of a new kind of event. They already carry start, end, name and nesting.
+- **Subagents use the existing threads,** which already carry start, end, name and nesting.
 - **The prefix has no colour,** because resetting it would end a colour that the command has set for several lines.
 
 ## Potential Risks and Mitigations
 
-1. **[A `ToolCallStart` inside a subagent event is not acknowledged and the turn hangs]**
+1. **A `ToolCallStart` inside a subagent event is not acknowledged and the turn hangs**
    Mitigation: attached events take the same path as today after unwrapping; the end-to-end test runs a command in a subagent.
-2. **[Commands of subagents lose the terminal]**
+2. **Commands of subagents lose the terminal**
    Mitigation: only a detached thread runs them without it; task 3 tests this.
-3. **[Known limits]**
+3. **Known limits**
    Mitigation: described on the page of the experiment. A line that the terminal wraps has no `│` on its next rows, a program that moves the cursor can overwrite it, and output of commands from parallel subagents can stand below the header of another one, as today.
 
 ## Alternative Approaches
 
 1. Print the header only when the call has ended: `✗` could replace the sign, but a running command would have no header and its output could not be shown live.
 2. Move the cursor back to change the sign: breaks when the output has scrolled, or is written to a file.
-3. Run commands of subagents detached, as the agent view does: they could no longer ask for input.
+3. Run commands of subagents detached: they could no longer ask for input.
