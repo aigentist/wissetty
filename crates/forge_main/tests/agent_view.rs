@@ -286,6 +286,35 @@ fn test_interrupt_ends_the_command_in_the_interactive_mode() {
 }
 
 #[test]
+fn test_nested_subagent_is_below_its_caller() {
+    let Some(fixture) = Terminal::new(Mode::Bash, "agent_view = true").unwrap() else {
+        return;
+    };
+    let mut script = vec![task(), task(), shell()];
+    script.extend([
+        Reply::Text("Answer of the nested subagent"),
+        Reply::Text("Answer of the subagent"),
+        Reply::Text("Answer of main"),
+    ]);
+    *fixture.provider.script.lock().unwrap() = script;
+    fixture.prompt("start");
+    fixture.wait_for_file("pid");
+    fixture.wait_for_text(&format!("└─ ● {ROW}"));
+    let actual: Vec<_> = fixture
+        .screen()
+        .lines()
+        .filter_map(|line| line.split_once(ROW))
+        .map(|(start, _)| start.to_string())
+        .collect();
+    fixture.end_command();
+    fixture.wait_for_text("Answer of main");
+    fixture.check_the_end();
+
+    let expected = ["  ● ", "  └─ ● "];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_many_subagents_run_together() {
     let Some(fixture) = Terminal::new(Mode::Bash, "agent_view = true").unwrap() else {
         return;

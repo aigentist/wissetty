@@ -24,6 +24,8 @@ const MAX_NAME_WIDTH: usize = 24;
 const MIN_TASK_WIDTH: usize = 8;
 const SELECTED_MARKER: &str = "❯ ";
 const MARKER: &str = "  ";
+/// Columns of one level in the tree of threads.
+const LEVEL_WIDTH: usize = 3;
 
 /// What a text does to the terminal, reduced to what can be shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -412,6 +414,8 @@ pub struct AgentThread {
     pub ended_at: Option<DateTime<Utc>>,
     /// Everything it has done, in this order.
     pub entries: Vec<Entry>,
+    /// Number of subagents above it, 0 if main has started it.
+    depth: usize,
     /// Holds only the size of the context and the speed.
     status: StatusLine,
     /// Whether the last entry can grow.
@@ -482,7 +486,8 @@ impl AgentThread {
 /// The subagents of the current turn, without any input or output.
 #[derive(Debug, Default)]
 pub struct AgentThreads {
-    /// In the order of their start.
+    /// As a tree: each one after the thread that has started it, and those with
+    /// the same parent in the order of their start.
     threads: Vec<AgentThread>,
     selected: Option<ThreadId>,
     next_entry: u64,
@@ -514,7 +519,8 @@ impl AgentThreads {
                 }
                 let title = started_title(&agent, &task, is_fork, now);
                 self.push(parent, EntryContent::Title(title.clone()));
-                self.threads.push(AgentThread {
+                let (index, depth) = self.place_below(parent);
+                let thread = AgentThread {
                     id,
                     parent,
                     agent: agent_name(&agent),
@@ -524,11 +530,13 @@ impl AgentThreads {
                     started_at: now,
                     ended_at: None,
                     entries: Vec::new(),
+                    depth,
                     status: StatusLine::default(),
                     is_open: false,
                     answer_start: 0,
                     cleaner: Cleaner::default(),
-                });
+                };
+                self.threads.insert(index, thread);
                 self.push(id, EntryContent::Prompt(clean(&task, false)));
                 Some(title)
             }
@@ -784,6 +792,47 @@ impl AgentThreads {
         self.threads.iter().position(|thread| thread.id == id)
     }
 
+    /// Returns the index and the depth for a new thread of a parent, after
+    /// everything that the parent has already started.
+    fn place_below(&self, parent: ThreadId) -> (usize, usize) {
+        let Some(index) = self.index(Some(parent)) else {
+            return (self.threads.len(), 0);
+        };
+        let depth = self.get(parent).map_or(0, |thread| thread.depth + 1);
+        (index + 1 + self.below(index, depth).count(), depth)
+    }
+
+    /// Returns the threads that follow an index and are at least at a depth.
+    fn below(&self, index: usize, depth: usize) -> impl Iterator<Item = &AgentThread> {
+        self.threads
+            .iter()
+            .skip(index + 1)
+            .take_while(move |thread| thread.depth >= depth)
+    }
+
+    /// Returns the lines of the tree before a thread. The outer levels are left
+    /// out when they need more than a third of the width.
+    fn branch(&self, index: usize, width: usize) -> String {
+        let mut levels = Vec::new();
+        let mut current = self.threads.get(index).map(|thread| (index, thread));
+        while let Some((place, thread)) = current
+            && thread.depth > 0
+            && levels.len() < width / (3 * LEVEL_WIDTH)
+        {
+            let has_next = self
+                .below(place, thread.depth)
+                .any(|next| next.depth == thread.depth);
+            levels.push(match (place == index, has_next) {
+                (true, true) => "├─ ",
+                (true, false) => "└─ ",
+                (false, true) => "│  ",
+                (false, false) => "   ",
+            });
+            current = self.index(Some(thread.parent)).zip(self.get(thread.parent));
+        }
+        levels.into_iter().rev().collect()
+    }
+
     /// Removes all threads and the selection at the end of the turn.
     pub fn clear(&mut self) {
         self.threads.clear();
@@ -792,8 +841,8 @@ impl AgentThreads {
     }
 
     /// Returns the rows for the panel below the status row: the selected thread
-    /// and those around it, otherwise the last ones, and the number of the
-    /// others. A very low terminal has no rows.
+    /// or else the newest one, those around it in the tree, and the number of
+    /// the others. A very low terminal has no rows.
     ///
     /// # Arguments
     ///
@@ -806,24 +855,34 @@ impl AgentThreads {
             return Vec::new();
         }
         let hidden = self.threads.len().saturating_sub(visible);
-        let first = match self.index(self.selected) {
-            Some(index) => index.saturating_sub(visible / 2).min(hidden),
-            None => hidden,
+        let newest = || {
+            let threads = self.threads.iter().enumerate();
+            threads
+                .max_by_key(|(_, thread)| thread.started_at)
+                .map(|(index, _)| index)
         };
+        let first = self
+            .index(self.selected)
+            .or_else(newest)
+            .map_or(0, |index| index.saturating_sub(visible / 2).min(hidden));
 
         let width = max_row_width(width).saturating_sub(MARKER.len());
         let mut rows: Vec<_> = self
             .threads
             .iter()
+            .enumerate()
             .skip(first)
             .take(visible)
-            .map(|thread| {
+            .map(|(index, thread)| {
                 let is_selected = self.selected == Some(thread.id);
-                let summary = thread.summary(width, now, is_selected);
+                let branch = self.branch(index, width);
+                let free = width - console::measure_text_width(&branch);
+                let summary = thread.summary(free, now, is_selected);
+                let branch = branch.dimmed();
                 if is_selected {
-                    format!("{}{summary}", SELECTED_MARKER.green())
+                    format!("{}{branch}{summary}", SELECTED_MARKER.green())
                 } else {
-                    format!("{MARKER}{summary}")
+                    format!("{MARKER}{branch}{summary}")
                 }
             })
             .collect();
@@ -1326,6 +1385,103 @@ mod tests {
         ]
         .map(String::from);
         assert_eq!(actual, expected);
+    }
+
+    /// Starts subagents, each with the index of its parent, nothing for main.
+    fn tree_fixture(parents: &[Option<usize>]) -> (AgentThreads, Vec<ThreadId>) {
+        let mut threads = AgentThreads::default();
+        let mut ids: Vec<ThreadId> = Vec::new();
+        for (index, parent) in parents.iter().enumerate() {
+            let id = ThreadId::generate();
+            let event = SubagentEvent::Started {
+                parent: parent.map_or_else(ThreadId::generate, |parent| ids[parent]),
+                agent: AgentId::new("sage"),
+                task: format!("task {index}"),
+                is_fork: false,
+            };
+            threads.apply(id, event, time(index as i64));
+            ids.push(id);
+        }
+        (threads, ids)
+    }
+
+    /// The rows up to the task, without the statistics.
+    fn tree_rows(threads: &AgentThreads, width: u16) -> Vec<String> {
+        plain_rows(threads, (width, 24))
+            .iter()
+            .map(|row| row.split(" · ").take(2).collect::<Vec<_>>().join(" "))
+            .collect()
+    }
+
+    #[test]
+    fn test_rows_show_nested_subagents_as_a_tree() {
+        let (fixture, _) = tree_fixture(&[None, None, Some(0), Some(2), Some(0)]);
+
+        let actual = tree_rows(&fixture, 80);
+
+        let expected = [
+            "  ● SAGE task 0",
+            "  ├─ ● SAGE task 2",
+            "  │  └─ ● SAGE task 3",
+            "  └─ ● SAGE task 4",
+            "  ● SAGE task 1",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_selection_follows_the_tree() {
+        let (mut fixture, ids) = tree_fixture(&[None, None, Some(0), Some(2), Some(0)]);
+
+        let actual: Vec<_> = (0..6)
+            .map(|_| {
+                fixture.select_down();
+                ids.iter().position(|id| fixture.selected() == Some(*id))
+            })
+            .collect();
+
+        let expected = [Some(0), Some(2), Some(3), Some(4), Some(1), None];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_rows_without_a_selection_include_the_newest_subagent() {
+        let mut parents = vec![None; 9];
+        parents.push(Some(0));
+        let (fixture, _) = tree_fixture(&parents);
+
+        let actual = tree_rows(&fixture, 80);
+
+        let expected = [
+            "  ● SAGE task 0",
+            "  └─ ● SAGE task 9",
+            "  ● SAGE task 1",
+            "  ● SAGE task 2",
+            "  ● SAGE task 3",
+            "  +5 more",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_deep_tree_leaves_space_for_the_name() {
+        let parents: Vec<_> = (0..5_usize).map(|index| index.checked_sub(1)).collect();
+        let (fixture, _) = tree_fixture(&parents);
+
+        let actual: Vec<_> = [80, 24, 6, 1, 0]
+            .into_iter()
+            .map(|width| plain_rows(&fixture, (width, 24)).pop().unwrap())
+            .collect();
+
+        assert!(actual[0].starts_with("           └─ ● SAGE · task 4"));
+        assert!(actual[1].starts_with("  └─ ● SAGE"));
+        assert!(
+            actual
+                .iter()
+                .zip([80, 24, 6, 1, 0])
+                .all(|(row, width)| console::measure_text_width(row)
+                    <= max_row_width(width).max(MARKER.len()))
+        );
     }
 
     #[test]

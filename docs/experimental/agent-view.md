@@ -28,6 +28,17 @@ Without the agent view, everything that subagents do is printed between the outp
 
 Each subagent, also a [fork](forks.md), has a row below the status line with its name, its task, its time and the size of its context. The sign at the start of the row shows the state: `●` works, `✓` is done and `✗` has failed. The row stays until the main agent has finished, so you can also open a subagent that is already done.
 
+A subagent that was started by another subagent is shown below it, as a tree. The keys go through the rows in the same order:
+
+```text
+  ● SAGE · Compare the two parsers · 42s · ctx 31.0k/200.0k
+  ├─ ✓ SAGE · Read the old parser · 12s · ctx 18.2k/200.0k
+  └─ ● SAGE · Read the new parser · 09s · ctx 9.4k/200.0k
+  ● WISSETTY · Fix the tests · 20s · ctx 22.7k/200.0k
+```
+
+At most five rows are shown: those around the selected subagent, or around the newest one, with the number of the others.
+
 | Key | In the rows | In an open view |
 | --- | --- | --- |
 | `↑`, `↓` | Select a row; `↓` starts at the first subagent, `↑` at the last | Scroll |
