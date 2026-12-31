@@ -497,11 +497,11 @@ where
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
-            .execute_command(command, working_dir, silent, env_vars)
+            .execute_command(command, working_dir, display, env_vars)
             .await
     }
 

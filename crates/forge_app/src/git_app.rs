@@ -154,7 +154,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
 
         let commit_result = self
             .services
-            .execute(commit_command, cwd, false, true, None, None, None)
+            .execute(
+                commit_command,
+                cwd,
+                false,
+                forge_domain::OutputDisplay::Silent,
+                None,
+                None,
+                None,
+            )
             .await
             .context("Failed to commit changes")?;
 
@@ -231,7 +239,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
                 git_log_cmd,
                 cwd.to_path_buf(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 None
@@ -240,7 +248,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
                 "git rev-parse --abbrev-ref HEAD".into(),
                 cwd.to_path_buf(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 None,
@@ -260,7 +268,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
                 "git diff --staged".into(),
                 cwd.to_path_buf(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 None,
@@ -269,7 +277,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
                 "git diff".into(),
                 cwd.to_path_buf(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 None,

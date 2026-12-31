@@ -153,7 +153,7 @@ pub trait CommandInfra: Send + Sync {
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
     ) -> anyhow::Result<CommandOutput>;
 

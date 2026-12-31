@@ -7,6 +7,8 @@ use crate::{ConversationId, Image, ToolCallFull, ToolCallId, ToolName};
 /// Element with the reason why a hook blocked a tool call.
 const HOOK_BLOCKED: &str = "hook_blocked";
 
+const TASK_FAILED: &str = "task_failed";
+
 /// Element of the result when the user cancelled a question.
 const INTERRUPTED: &str = "interrupted";
 
@@ -123,11 +125,17 @@ impl ToolOutput {
     /// * `err` - Why it failed
     pub fn failed_task(task: &str, err: &anyhow::Error) -> Self {
         Self::text(
-            Element::new("task_failed")
+            Element::new(TASK_FAILED)
                 .append(Element::new("task").text(task))
                 .append(Element::new("cause").text(error_text(err))),
         )
         .is_error(true)
+    }
+
+    /// Returns whether the first text is about a task that failed.
+    pub fn is_failed_task(&self) -> bool {
+        self.as_str()
+            .is_some_and(|text| text.starts_with(&format!("<{TASK_FAILED}>")))
     }
 
     /// Creates the output of a call that a hook blocked.

@@ -1,13 +1,15 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use bstr::ByteSlice;
 use forge_app::CommandInfra;
-use forge_domain::{CommandOutput, ConsoleWriter as OutputPrinterTrait, Environment};
+use forge_domain::{
+    CommandOutput, ConsoleWriter as OutputPrinterTrait, Environment, OutputDisplay, detail_prefix,
+};
 use forge_select::TerminalUser;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
@@ -16,6 +18,7 @@ use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
 use crate::console::StdConsoleWriter;
+use crate::indented_output::IndentedOutput;
 use crate::process_tree::{DetachedChild, ProcessTreeGuard};
 
 /// How long the output is still read after a command has ended. A background
@@ -129,7 +132,7 @@ impl ForgeCommandExecutorService {
         &self,
         command: String,
         working_dir: &Path,
-        silent: bool,
+        display: OutputDisplay,
         env_vars: Option<Vec<String>>,
     ) -> anyhow::Result<CommandOutput> {
         let ready = self.ready.lock().await;
@@ -155,31 +158,54 @@ impl ForgeCommandExecutorService {
         };
 
         // Stream the output of the command to stdout and stderr concurrently
-        let (status, stdout_buffer, stderr_buffer) = if silent {
-            tokio::try_join!(
+        let (status, stdout_buffer, stderr_buffer) = match display {
+            OutputDisplay::Silent => tokio::try_join!(
                 wait,
                 stream(&mut stdout_pipe, io::sink(), ended.subscribe()),
                 stream(&mut stderr_pipe, io::sink(), ended.subscribe())
-            )?
-        } else {
-            let stdout_writer = OutputPrinterWriter::stdout(self.output_printer.clone());
-            let stderr_writer = OutputPrinterWriter::stderr(self.output_printer.clone());
-            let result = tokio::try_join!(
-                wait,
-                stream(&mut stdout_pipe, stdout_writer, ended.subscribe()),
-                stream(&mut stderr_pipe, stderr_writer, ended.subscribe())
-            )?;
-
-            // If the command's stdout did not end with a newline, the terminal
-            // cursor is left mid-line. Write a newline so that subsequent
-            // output (e.g. the LLM response) starts on a fresh
-            // line.
-            if result.1.last() != Some(&b'\n') && !result.1.is_empty() {
-                let _ = self.output_printer.write(b"\n");
-                let _ = self.output_printer.flush();
+            )?,
+            OutputDisplay::Indented { depth } => {
+                let width = terminal_size::terminal_size().map_or(80, |(width, _)| width.0.into());
+                let (mut stdout_writer, mut stderr_writer) = IndentedOutput::pair(
+                    OutputPrinterWriter::stdout(self.output_printer.clone()),
+                    OutputPrinterWriter::stderr(self.output_printer.clone()),
+                    detail_prefix(depth),
+                    (
+                        io::stdout().is_terminal().then_some(width),
+                        io::stderr().is_terminal().then_some(width),
+                    ),
+                );
+                let result = tokio::try_join!(
+                    wait,
+                    stream(&mut stdout_pipe, &mut stdout_writer, ended.subscribe()),
+                    stream(&mut stderr_pipe, &mut stderr_writer, ended.subscribe())
+                )?;
+                // The command has run, so its result counts more than the
+                // display
+                let _ = stdout_writer.finish();
+                let _ = stderr_writer.finish();
+                result
             }
+            OutputDisplay::Plain => {
+                let stdout_writer = OutputPrinterWriter::stdout(self.output_printer.clone());
+                let stderr_writer = OutputPrinterWriter::stderr(self.output_printer.clone());
+                let result = tokio::try_join!(
+                    wait,
+                    stream(&mut stdout_pipe, stdout_writer, ended.subscribe()),
+                    stream(&mut stderr_pipe, stderr_writer, ended.subscribe())
+                )?;
 
-            result
+                // If the command's stdout did not end with a newline, the
+                // terminal cursor is left mid-line. Write a newline so that
+                // subsequent output (e.g. the LLM response) starts on a fresh
+                // line.
+                if result.1.last() != Some(&b'\n') && !result.1.is_empty() {
+                    let _ = self.output_printer.write(b"\n");
+                    let _ = self.output_printer.flush();
+                }
+
+                result
+            }
         };
 
         // This happens after `try_join` due to <https://github.com/tokio-rs/tokio/issues/4309>
@@ -432,10 +458,10 @@ impl CommandInfra for ForgeCommandExecutorService {
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: OutputDisplay,
         env_vars: Option<Vec<String>>,
     ) -> anyhow::Result<CommandOutput> {
-        self.execute_command_internal(command, &working_dir, silent, env_vars)
+        self.execute_command_internal(command, &working_dir, display, env_vars)
             .await
     }
 
@@ -636,7 +662,12 @@ mod tests {
         let dir = ".";
 
         let actual = fixture
-            .execute_command(cmd.to_string(), PathBuf::new().join(dir), false, None)
+            .execute_command(
+                cmd.to_string(),
+                PathBuf::new().join(dir),
+                OutputDisplay::Plain,
+                None,
+            )
             .await
             .unwrap();
 
@@ -655,6 +686,37 @@ mod tests {
         assert_eq!(actual.stderr, expected.stderr);
         assert_eq!(actual.success(), expected.success());
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_display_does_not_change_the_result() {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let command = r"printf 'a\nb\rc\r\n\033[31md'; printf 'problem' >&2; exit 3";
+        let displays = [
+            OutputDisplay::Silent,
+            OutputDisplay::Plain,
+            OutputDisplay::Indented { depth: 1 },
+        ];
+
+        let mut actual = Vec::new();
+        for display in displays {
+            let output = fixture
+                .execute_command(command.to_string(), PathBuf::from("."), display, None)
+                .await
+                .unwrap();
+            actual.push(output);
+        }
+
+        let output = CommandOutput {
+            command: command.to_string(),
+            stdout: "a\nb\rc\r\n\u{1b}[31md".to_string(),
+            stderr: "problem".to_string(),
+            exit_code: Some(3),
+        };
+        let expected = vec![output; 3];
+        assert_eq!(actual, expected);
+    }
+
     #[tokio::test]
     async fn test_command_executor_with_env_vars_success() {
         // Set up test environment variables
@@ -674,7 +736,7 @@ mod tests {
             .execute_command(
                 cmd.to_string(),
                 PathBuf::new().join("."),
-                false,
+                OutputDisplay::Plain,
                 Some(vec!["TEST_ENV_VAR".to_string()]),
             )
             .await
@@ -707,7 +769,7 @@ mod tests {
             .execute_command(
                 cmd.to_string(),
                 PathBuf::new().join("."),
-                false,
+                OutputDisplay::Plain,
                 Some(vec!["MISSING_ENV_VAR".to_string()]),
             )
             .await
@@ -726,7 +788,7 @@ mod tests {
             .execute_command(
                 cmd.to_string(),
                 PathBuf::new().join("."),
-                false,
+                OutputDisplay::Plain,
                 Some(vec![]),
             )
             .await
@@ -754,7 +816,7 @@ mod tests {
             .execute_command(
                 cmd.to_string(),
                 PathBuf::new().join("."),
-                false,
+                OutputDisplay::Plain,
                 Some(vec!["FIRST_VAR".to_string(), "SECOND_VAR".to_string()]),
             )
             .await
@@ -778,7 +840,12 @@ mod tests {
         let dir = ".";
 
         let actual = fixture
-            .execute_command(cmd.to_string(), PathBuf::new().join(dir), true, None)
+            .execute_command(
+                cmd.to_string(),
+                PathBuf::new().join(dir),
+                OutputDisplay::Silent,
+                None,
+            )
             .await
             .unwrap();
 
@@ -808,7 +875,12 @@ mod tests {
         let mut actual = Vec::new();
         for command in ["sleep 8 & echo first; echo problem >&2", "echo second"] {
             let output = fixture
-                .execute_command(command.to_string(), PathBuf::from("."), true, None)
+                .execute_command(
+                    command.to_string(),
+                    PathBuf::from("."),
+                    OutputDisplay::Silent,
+                    None,
+                )
                 .await
                 .unwrap();
             actual.push((output.stdout, output.stderr, output.exit_code));
@@ -831,7 +903,12 @@ mod tests {
         let command = "(sleep 3; echo late; echo late >&2; touch survived) & echo started";
 
         let actual = fixture
-            .execute_command(command.to_string(), dir.path().to_path_buf(), true, None)
+            .execute_command(
+                command.to_string(),
+                dir.path().to_path_buf(),
+                OutputDisplay::Silent,
+                None,
+            )
             .await
             .unwrap()
             .stdout;
@@ -1128,7 +1205,12 @@ mod tests {
         };
         assert_eq!(actual, expected);
         let normal = ForgeCommandExecutorService::new(test_env(), test_printer())
-            .execute_command(fixture.to_string(), PathBuf::from("."), true, None)
+            .execute_command(
+                fixture.to_string(),
+                PathBuf::from("."),
+                OutputDisplay::Silent,
+                None,
+            )
             .await
             .unwrap();
         assert_eq!(normal, expected);

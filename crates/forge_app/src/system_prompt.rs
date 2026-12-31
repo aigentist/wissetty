@@ -53,7 +53,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 "git ls-files".into(),
                 self.environment.cwd.clone(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 Some(sender),

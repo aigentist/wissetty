@@ -46,7 +46,7 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
         command: String,
         cwd: PathBuf,
         keep_ansi: bool,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
@@ -61,7 +61,7 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
             }
             None => {
                 self.infra
-                    .execute_command(command, cwd, silent, env_vars)
+                    .execute_command(command, cwd, display, env_vars)
                     .await?
             }
         };
@@ -97,7 +97,7 @@ mod tests {
             &self,
             command: String,
             _working_dir: PathBuf,
-            _silent: bool,
+            _display: forge_domain::OutputDisplay,
             env_vars: Option<Vec<String>>,
         ) -> anyhow::Result<CommandOutput> {
             // Verify that environment variables are passed through correctly
@@ -185,7 +185,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 Some(vec!["PATH".to_string(), "HOME".to_string()]),
                 None,
                 None,
@@ -206,7 +206,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 None,
                 None,
                 None,
@@ -229,7 +229,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 Some(vec![]),
                 None,
                 None,
@@ -250,7 +250,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 None,
                 Some("Prints hello to stdout".to_string()),
                 None,
@@ -275,7 +275,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 None,
                 None,
                 None,
@@ -300,7 +300,7 @@ mod tests {
                 "echo hello".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 Some(vec!["PATH".to_string()]),
                 None,
                 Some(sender),
@@ -329,7 +329,7 @@ mod tests {
                 " ".to_string(),
                 PathBuf::from("."),
                 false,
-                false,
+                forge_domain::OutputDisplay::Plain,
                 None,
                 None,
                 Some(sender),

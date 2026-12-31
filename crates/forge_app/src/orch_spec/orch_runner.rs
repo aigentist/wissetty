@@ -348,7 +348,7 @@ impl ShellService for Runner {
         _command: String,
         _cwd: std::path::PathBuf,
         _keep_ansi: bool,
-        _silent: bool,
+        _display: forge_domain::OutputDisplay,
         _env_vars: Option<Vec<String>>,
         _description: Option<String>,
         _sender: Option<tokio::sync::mpsc::Sender<String>>,

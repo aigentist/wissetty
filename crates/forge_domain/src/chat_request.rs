@@ -1,7 +1,7 @@
 use derive_setters::Setters;
 use serde::{Deserialize, Serialize};
 
-use crate::{ConversationId, Event, MessageQueue, ThreadId};
+use crate::{AgentThread, ConversationId, Event, MessageQueue};
 
 #[derive(Debug, Serialize, Deserialize, Clone, Setters)]
 #[setters(into, strip_option)]
@@ -13,7 +13,7 @@ pub struct ChatRequest {
     pub messages: Option<MessageQueue>,
     /// Thread of this run, if the UI shows each subagent on its own
     #[serde(skip)]
-    pub thread: Option<ThreadId>,
+    pub thread: Option<AgentThread>,
 }
 
 impl ChatRequest {

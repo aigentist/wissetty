@@ -16,8 +16,9 @@ use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
 use tokio::time::timeout;
 
-use crate::agent_executor::AgentExecutor;
+use crate::agent_executor::{AgentExecutor, agent_title};
 use crate::app::build_template_config;
+use crate::call_display::{has_layout, show_error, show_failed_agent};
 use crate::command_hooks::{ToolRun, call_with_hooks};
 use crate::dto::ToolsOverview;
 use crate::error::Error;
@@ -95,7 +96,6 @@ fn mcp_operation(name: &ToolName, cwd: PathBuf) -> PermissionOperation {
     PermissionOperation::Mcp { tool: tool.into_string(), cwd }
 }
 
-/// Returns the arguments of an MCP tool call on one line, shortened.
 fn describe_arguments(input: &ToolCallFull) -> String {
     let arguments = input.arguments.clone().normalize().into_string();
     let mut shown: String = arguments.chars().take(MAX_SHOWN_ARGUMENTS).collect();
@@ -105,12 +105,7 @@ fn describe_arguments(input: &ToolCallFull) -> String {
     shown
 }
 
-/// Returns the title of an MCP tool call.
-///
-/// # Arguments
-/// * `input` - The tool call
-/// * `has_arguments` - Whether the user sees the arguments
-fn mcp_title(input: &ToolCallFull, has_arguments: bool) -> TitleFormat {
+pub(crate) fn mcp_title(input: &ToolCallFull, has_arguments: bool) -> TitleFormat {
     let mut header = CallHeader::new(CallKind::Mcp, input.name.as_str());
     let mut title = input.name.to_string();
     if has_arguments {
@@ -246,6 +241,21 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         ))
     }
 
+    async fn show_task(
+        &self,
+        context: &ToolCallContext,
+        name: &str,
+        task: impl Future<Output = anyhow::Result<ToolOutput>>,
+    ) -> anyhow::Result<ToolOutput> {
+        let result = task.await;
+        if let Err(error) = &result
+            && has_layout(&*self.services, context)
+        {
+            show_failed_agent(context, name, error).await;
+        }
+        result
+    }
+
     /// Checks the permission rules and runs a tool call, or the one that a hook
     /// put in its place.
     async fn call_inner(
@@ -269,8 +279,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 if task_input.context == TaskContext::Fork {
                     let enabled = self.services.get_config()?.fork_subagent;
                     let source = fork_source(enabled, agent, &task_input, context)?;
+                    let name = agent_title(&agent.id, "Fork");
                     let output = run_tasks(task_input.tasks, |task| {
-                        executor.fork(agent, task, context, &source)
+                        let fork = executor.fork(agent, task, context, &source);
+                        self.show_task(context, &name, fork)
                     })
                     .await;
                     return Ok(ToolRun::Executed(output));
@@ -284,8 +296,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                     .ok()
                     .flatten();
                 // NOTE: Agents should not timeout
+                let name = agent_title(&agent_id, "Agent");
                 let output = run_tasks(task_input.tasks, |task| {
-                    executor.execute(agent_id.clone(), task, context, conversation_id)
+                    let run = executor.execute(agent_id.clone(), task, context, conversation_id);
+                    self.show_task(context, &name, run)
                 })
                 .await;
                 return Ok(ToolRun::Executed(output));
@@ -311,20 +325,30 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // Before the permission check, so that the user is not asked about
             // a call that is refused anyway
             if let Err(error) = self.tool_executor.check_worktree(&tool_input, context) {
-                context
-                    .send(TitleFormat::error("Refused").sub_title(single_line(&error.to_string())))
-                    .await?;
+                // The new layout shows the error of every failed call
+                if !has_layout(&*self.services, context) {
+                    let reason = single_line(&error.to_string());
+                    context
+                        .send(TitleFormat::error("Refused").sub_title(reason))
+                        .await?;
+                }
                 return Err(error);
             }
 
             if let Some(content) = tool_input.to_content(&env) {
                 context.send(content).await?;
             }
-            if matches!(tool_input, ToolCatalog::AskUser(_)) {
-                // The text input opens an alternate screen, where a question
-                // that is printed too late would be lost
+            // The text input of a question opens an alternate screen, where a
+            // question that is printed too late would be lost. In the new
+            // layout the output of a command must stand below its title.
+            let must_follow_title = match tool_input {
+                ToolCatalog::AskUser(_) => true,
+                ToolCatalog::Shell(_) => has_layout(&*self.services, context),
+                _ => false,
+            };
+            if must_follow_title {
                 context
-                    .announce(ToolCallFull::new(tool_name.clone()))
+                    .announce_after_title(ToolCallFull::new(tool_name.clone()))
                     .await?;
             }
 
@@ -353,8 +377,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             let executor = self.agent_executor.clone();
             let agent_id = AgentId::new(input.name.as_str());
             // NOTE: Agents should not timeout
+            let name = agent_title(&agent_id, "Agent");
             let output = run_tasks(agent_input.tasks, |task| {
-                executor.execute(agent_id.clone(), task, context, None)
+                let run = executor.execute(agent_id.clone(), task, context, None);
+                self.show_task(context, &name, run)
             })
             .await;
             Ok(ToolRun::Executed(output))
@@ -415,7 +441,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
     ) -> ToolResult {
         // A call that is not allowed fails without running a hook
         if let Err(err) = Self::validate_tool_call(agent, &call.name) {
-            return ToolResult::from(call).failure(err.into());
+            let err = err.into();
+            if has_layout(&*self.services, context) {
+                show_error(context, &call, &err).await;
+            }
+            return ToolResult::from(call).failure(err);
         }
         let run = async |changed: Option<ToolCallFull>| {
             self.call_inner(agent, call.clone(), changed, context).await

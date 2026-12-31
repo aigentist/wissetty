@@ -954,6 +954,7 @@ mod tests {
         response(ChatResponse::ToolCallStart {
             tool_call: ToolCallFull::new("shell"),
             notifier: notifier.clone(),
+            has_title: false,
         })
     }
 

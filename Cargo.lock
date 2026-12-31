@@ -2331,9 +2331,11 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "tempfile",
+ "terminal_size",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
+ "unicode-width 0.2.3",
  "url",
 ]
 

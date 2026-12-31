@@ -1213,7 +1213,22 @@ async fn test_worktree_call_together_with_other_calls_runs_none_of_them() {
         ChatCompletionMessage::assistant("Done").finish_reason(FinishReason::Stop),
     ]);
 
+    fixture.config.tool_layout = true;
+
     fixture.run("Use a worktree").await.unwrap();
+
+    let failures = fixture.output.chat_responses.iter().flatten();
+    let actual = failures
+        .filter_map(|response| match response {
+            ChatResponse::TaskMessage { content: ChatResponseContent::ToolInput(title) } => {
+                Some((title.title.as_str(), title.sub_title.as_deref()?))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let reason = "not run beside a worktree call";
+    let expected = vec![("worktree", reason), ("read", reason)];
+    assert_eq!(actual, expected);
 
     let actual = tool_results(fixture.output.requests.last().unwrap())
         .into_iter()

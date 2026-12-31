@@ -3,12 +3,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use forge_domain::{
-    ActiveWorktree, ChatResponse, Metrics, NewWorktree, SubagentEvent, ThreadId, ToolCallContext,
-    ToolCatalog, ToolOutput, WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval,
+    ActiveWorktree, CallKind, ChatResponse, Metrics, NewWorktree, OutputDisplay, SubagentEvent,
+    ThreadId, ToolCallContext, ToolCatalog, ToolOutput, WorktreeAction, WorktreeInput,
+    WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{Receiver, channel};
 
+use crate::call_display::{failure_title, has_layout, show};
 use crate::fmt::content::FormatContent;
 use crate::operation::{TempContentFiles, ToolOperation, WorktreeOutput};
 use crate::services::{Services, ShellService};
@@ -385,12 +387,19 @@ impl<
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| self.services.get_environment().cwd.display().to_string());
                 let normalized_cwd = self.normalize_path(cwd);
+                let has_layout = has_layout(&*self.services, context);
+                let display = if has_layout {
+                    let depth = context.thread().map_or(0, |thread| thread.depth);
+                    OutputDisplay::Indented { depth }
+                } else {
+                    OutputDisplay::Plain
+                };
                 let run = |sender| {
                     self.services.execute(
                         input.command,
                         PathBuf::from(normalized_cwd),
                         input.keep_ansi,
-                        false,
+                        display,
                         input.env,
                         input.description,
                         sender,
@@ -403,6 +412,15 @@ impl<
                     }
                     None => run(None).await?,
                 };
+                let exit_code = output.output.exit_code;
+                if has_layout && exit_code != Some(0) {
+                    let reason = match exit_code {
+                        Some(code) => format!("exit code {code}"),
+                        None => "ended by a signal".to_string(),
+                    };
+                    let title = failure_title(CallKind::Run, "Execute", &reason);
+                    show(context, [title.into()]).await;
+                }
                 output.into()
             }
             ToolCatalog::Fetch(input) => {

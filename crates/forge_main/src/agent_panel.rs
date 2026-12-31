@@ -182,7 +182,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// * `event` - The event, or the error that ends the turn
     pub fn defer(&mut self, event: &Result<ChatResponse>) {
         match event {
-            Ok(ChatResponse::ToolCallStart { tool_call, notifier })
+            Ok(ChatResponse::ToolCallStart { tool_call, notifier, .. })
                 if !tool_call.requires_stdout() =>
             {
                 notifier.notify_one()
@@ -296,6 +296,7 @@ mod tests {
             self.defer(&Ok(ChatResponse::ToolCallStart {
                 tool_call,
                 notifier: notifier.clone(),
+                has_title: false,
             }));
             notifier.notified().now_or_never().is_some()
         }

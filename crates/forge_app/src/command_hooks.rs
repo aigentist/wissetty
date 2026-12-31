@@ -7,6 +7,7 @@ use forge_domain::{
 };
 use serde_json::Value;
 
+use crate::call_display::{blocked_messages, has_layout, show, show_error, show_failure};
 use crate::error::Error;
 use crate::{CommandHookService, EnvironmentInfra};
 
@@ -31,16 +32,6 @@ pub(crate) fn hook_warnings(warnings: Vec<String>) -> impl Iterator<Item = ChatR
     warnings
         .into_iter()
         .map(|warning| TitleFormat::warning(warning).into())
-}
-
-/// Shows messages to the user. A closed channel must not change the result of a
-/// tool that has already run, so an error is only logged.
-async fn show(context: &ToolCallContext, messages: impl IntoIterator<Item = ChatResponse>) {
-    for message in messages {
-        if let Err(err) = context.send(message).await {
-            tracing::warn!(error = %err, "Failed to show the message of a hook");
-        }
-    }
 }
 
 /// Returns the name and the arguments of a call as the hooks get them. They do
@@ -76,7 +67,9 @@ fn hook_tool(call: &ToolCallFull) -> anyhow::Result<(ToolName, Value)> {
 /// * `context` - Context of the call
 /// * `call` - The tool call
 /// * `run` - Runs the tool, with the changed call if a hook changed it
-pub(crate) async fn call_with_hooks<S: CommandHookService + EnvironmentInfra>(
+pub(crate) async fn call_with_hooks<
+    S: CommandHookService + EnvironmentInfra<Config = forge_config::ForgeConfig>,
+>(
     services: &S,
     agent: &Agent,
     context: &ToolCallContext,
@@ -84,15 +77,23 @@ pub(crate) async fn call_with_hooks<S: CommandHookService + EnvironmentInfra>(
     run: impl AsyncFnOnce(Option<ToolCallFull>) -> anyhow::Result<ToolRun>,
 ) -> ToolResult {
     let result = ToolResult::from(call.clone());
+    let has_layout = has_layout(services, context);
+    let fail = async |err: anyhow::Error| {
+        if has_layout {
+            show_error(context, call, &err).await;
+        }
+        result.clone().failure(err)
+    };
     let (tool_name, mut tool_input) = match hook_tool(call) {
         Ok(tool) => tool,
-        Err(err) => return result.failure(err),
+        Err(err) => return fail(err).await,
     };
     let tool_use_id = call.call_id.clone();
-    let cwd = match context.working_environment(services.get_environment()) {
-        Ok(environment) => environment.cwd,
-        Err(err) => return result.failure(err),
+    let environment = match context.working_environment(services.get_environment()) {
+        Ok(environment) => environment,
+        Err(err) => return fail(err).await,
     };
+    let cwd = environment.cwd.clone();
     let input = |event| {
         CommandHookInput::new(
             context.conversation_id(),
@@ -111,8 +112,14 @@ pub(crate) async fn call_with_hooks<S: CommandHookService + EnvironmentInfra>(
         .await;
     show(context, hook_warnings(pre.warnings)).await;
     if let Some(reason) = pre.block {
-        let message = hook_message(TitleFormat::error("Blocked by hook"), &reason);
-        show(context, [message]).await;
+        if has_layout {
+            let has_arguments = services.get_config().is_ok_and(|config| config.restricted);
+            let messages = blocked_messages(call, &environment, has_arguments, &reason);
+            show(context, messages).await;
+        } else {
+            let message = hook_message(TitleFormat::error("Blocked by hook"), &reason);
+            show(context, [message]).await;
+        }
         return result.output(Ok(ToolOutput::hook_blocked(&reason)));
     }
 
@@ -124,9 +131,15 @@ pub(crate) async fn call_with_hooks<S: CommandHookService + EnvironmentInfra>(
     });
     context.wait_for_input().await;
     let (mut result, is_executed) = match run(changed).await {
-        Ok(ToolRun::Executed(output)) => (result.output(Ok(output)), true),
+        Ok(ToolRun::Executed(output)) => {
+            // Each failed task has already been shown
+            if has_layout && output.is_error && !output.is_failed_task() {
+                show_failure(context, call, output.as_str().unwrap_or_default()).await;
+            }
+            (result.output(Ok(output)), true)
+        }
         Ok(ToolRun::Denied(output)) => (result.output(Ok(output)), false),
-        Err(err) => (result.failure(err), false),
+        Err(err) => (fail(err).await, false),
     };
     if is_executed && !result.is_error() {
         let texts: Vec<_> = result
@@ -233,8 +246,8 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        ActiveWorktree, CommandHookFile, CommandHookOutcome, ConfigOperation, Environment,
-        MessageQueue, ModelId, ProviderId, Template, UserCommand,
+        ActiveWorktree, Category, ChatResponseContent, CommandHookFile, CommandHookOutcome,
+        ConfigOperation, Environment, MessageQueue, ModelId, ProviderId, Template, UserCommand,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -248,6 +261,7 @@ mod tests {
         outcomes: Mutex<VecDeque<CommandHookOutcome>>,
         events: Mutex<Vec<CommandHookEvent>>,
         directories: Mutex<Vec<PathBuf>>,
+        config: ForgeConfig,
     }
 
     impl MockHooks {
@@ -297,7 +311,7 @@ mod tests {
         }
 
         fn get_config(&self) -> anyhow::Result<ForgeConfig> {
-            Ok(ForgeConfig::default())
+            Ok(self.config.clone())
         }
 
         async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
@@ -348,6 +362,79 @@ mod tests {
             ToolResult::from(shell_call()).output(Ok(ToolOutput::hook_blocked("Not here"))),
             vec!["pre"],
         );
+        assert_eq!(actual, expected);
+    }
+
+    /// Returns the category, name and parameters of each title, and each
+    /// output.
+    async fn shown(
+        services: &MockHooks,
+        call: ToolCallFull,
+        run: impl AsyncFnOnce(Option<ToolCallFull>) -> anyhow::Result<ToolRun>,
+    ) -> Vec<(Option<Category>, String)> {
+        let agent = Agent::new("muse", ProviderId::ANTHROPIC, ModelId::new("model"));
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(10);
+        let context = ToolCallContext::new(Default::default()).sender(Some(sender));
+        call_with_hooks(services, &agent, &context, &call, run).await;
+        drop(context);
+
+        let mut messages = Vec::new();
+        while let Some(message) = receiver.recv().await {
+            let ChatResponse::TaskMessage { content } = message.unwrap() else {
+                continue;
+            };
+            messages.push(match content {
+                ChatResponseContent::ToolInput(title) => {
+                    let texts = [Some(title.title), title.sub_title];
+                    let text = texts.into_iter().flatten().collect::<Vec<_>>().join(" ");
+                    (Some(title.category), text)
+                }
+                content => (None, content.as_str().to_string()),
+            });
+        }
+        messages
+    }
+
+    #[tokio::test]
+    async fn test_layout_shows_the_blocked_call_and_the_reason() {
+        let mut fixture = MockHooks::new([CommandHookOutcome::default().block("Not here")]);
+        fixture.config.tool_layout = true;
+        let search = ToolCallFull::new("mcp_docs_tool_search").call_id("1");
+
+        let actual = shown(&fixture, search, async |_| panic!("The tool ran")).await;
+
+        let expected = vec![
+            (
+                Some(Category::Blocked),
+                "MCP mcp_docs_tool_search".to_string(),
+            ),
+            (None, "Not here".to_string()),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_only_the_layout_shows_failed_calls() {
+        let mut actual = Vec::new();
+        for tool_layout in [true, false] {
+            let mut fixture = MockHooks::default();
+            fixture.config.tool_layout = tool_layout;
+            let error = async |_| Err(anyhow::anyhow!("no such file").context("Failed to read"));
+            let output = async |_| {
+                let output = ToolOutput::text("not found\nmore").is_error(true);
+                Ok(ToolRun::Executed(output))
+            };
+            actual.push(shown(&fixture, shell_call(), error).await);
+            actual.push(shown(&fixture, shell_call(), output).await);
+        }
+
+        let failed = |reason: &str| vec![(Some(Category::Error), format!("Shell {reason}"))];
+        let expected = vec![
+            failed("Failed to read: no such file"),
+            failed("not found"),
+            vec![],
+            vec![],
+        ];
         assert_eq!(actual, expected);
     }
 

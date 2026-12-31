@@ -29,6 +29,7 @@ pub(crate) struct Parts {
     config: ForgeConfig,
     /// Output of each command
     pieces: Vec<&'static str>,
+    exit_code: Option<i32>,
     #[setters(skip)]
     replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
     #[setters(skip)]
@@ -36,6 +37,8 @@ pub(crate) struct Parts {
     /// Whether each command got a sender for its output
     #[setters(skip)]
     has_sender: Mutex<Vec<bool>>,
+    #[setters(skip)]
+    displays: Mutex<Vec<OutputDisplay>>,
 }
 
 impl Parts {
@@ -80,6 +83,10 @@ impl TestServices {
     /// Returns whether each command got a sender for its output.
     pub(crate) fn has_sender(&self) -> Vec<bool> {
         self.0.has_sender.lock().unwrap().clone()
+    }
+
+    pub(crate) fn displays(&self) -> Vec<OutputDisplay> {
+        self.0.displays.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -588,15 +595,16 @@ impl ShellService for Parts {
         command: String,
         _cwd: PathBuf,
         _keep_ansi: bool,
-        silent: bool,
+        display: OutputDisplay,
         _env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
     ) -> anyhow::Result<ShellOutput> {
-        let mut exit_code = 1;
+        let mut exit_code = Some(1);
         // The system prompt also runs commands, but silently
-        if !silent {
-            exit_code = 0;
+        if display != OutputDisplay::Silent {
+            exit_code = self.exit_code;
+            self.displays.lock().unwrap().push(display);
             self.has_sender.lock().unwrap().push(sender.is_some());
             if let Some(sender) = sender {
                 for piece in &self.pieces {
@@ -608,7 +616,7 @@ impl ShellService for Parts {
             command,
             stdout: self.pieces.concat(),
             stderr: String::new(),
-            exit_code: Some(exit_code),
+            exit_code,
         };
         Ok(ShellOutput { output, shell: "bash".to_string(), description })
     }

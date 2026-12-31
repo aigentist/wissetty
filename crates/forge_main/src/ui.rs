@@ -21,7 +21,7 @@ use forge_app::{AllProviderModels, CommitResult, ToolResolver, summarize_provide
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_display::MarkdownFormat;
 use forge_domain::{
-    ActiveWorktree, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
+    ActiveWorktree, AgentThread, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
     CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
     InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, ThreadId, TitleFormat,
     ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
@@ -4931,7 +4931,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     let is_interrupt_included =
                         self.cli.subcommands.is_some() || self.cli.event.is_some();
                     end_on_signals(is_interrupt_included, clean_up_terminal);
-                    chat = chat.thread(ThreadId::generate());
+                    let thread = AgentThread::new(ThreadId::generate()).is_detached(true);
+                    chat = chat.thread(thread);
                 }
             }
         }
@@ -5263,7 +5264,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     writer.write(&text)?;
                 }
             },
-            ChatResponse::ToolCallStart { tool_call, notifier } => {
+            ChatResponse::ToolCallStart { tool_call, notifier, .. } => {
                 // Scope guard to ensure notification happens even on error.
                 // If writer.finish() or spinner.stop() fails, the guard's drop
                 // will still notify orch, preventing the deadlock.

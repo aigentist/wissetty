@@ -65,6 +65,32 @@ impl ThreadId {
     }
 }
 
+/// The run of an agent whose subagents the UI shows on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_setters::Setters)]
+pub struct AgentThread {
+    pub id: ThreadId,
+    /// The main agent has depth 0.
+    pub depth: usize,
+    /// Whether the commands of its subagents run without the terminal.
+    pub is_detached: bool,
+}
+
+impl AgentThread {
+    /// Creates the thread of a main agent whose subagents use the terminal.
+    pub fn new(id: ThreadId) -> Self {
+        Self { id, depth: 0, is_detached: false }
+    }
+
+    /// Creates the thread of a subagent that this agent starts.
+    pub fn child(&self) -> Self {
+        Self {
+            id: ThreadId::generate(),
+            depth: self.depth.saturating_add(1),
+            is_detached: self.is_detached,
+        }
+    }
+}
+
 /// What happens in the thread of a subagent.
 #[derive(Debug, Clone)]
 pub enum SubagentEvent {
@@ -149,6 +175,9 @@ pub enum ChatResponse {
     ToolCallStart {
         tool_call: ToolCallFull,
         notifier: Arc<Notify>,
+        /// Whether the title of the call has already been sent, and this only
+        /// waits until the UI has shown it.
+        has_title: bool,
     },
     ToolCallEnd(ToolResult),
     RetryAttempt {
@@ -230,17 +259,11 @@ pub enum Category {
 /// What a call does. Decides the colour of its header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallKind {
-    /// Reads something, or asks the user
     Read,
-    /// Creates or changes a file
     Change,
-    /// Removes a file
     Remove,
-    /// Runs a command
     Run,
-    /// Starts another agent
     Agent,
-    /// Calls the tool of an MCP server
     Mcp,
 }
 
@@ -248,11 +271,8 @@ pub enum CallKind {
 #[derive(Clone, derive_setters::Setters, Debug, PartialEq)]
 #[setters(into, strip_option)]
 pub struct CallHeader {
-    /// What the call does
     pub kind: CallKind,
-    /// Name of the tool or agent
     pub name: String,
-    /// What it is called with
     pub parameters: Option<String>,
 }
 
