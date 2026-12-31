@@ -96,6 +96,17 @@ impl StatusPart {
         self
     }
 
+    /// Mutes the texts of the part that are neither a state nor a warning.
+    pub fn quiet(mut self) -> Self {
+        for (_, tone) in &mut self.texts {
+            if matches!(tone, Tone::Normal | Tone::Strong) {
+                *tone = Tone::Muted;
+            }
+        }
+        self.short = self.short.map(|part| Box::new(part.quiet()));
+        self
+    }
+
     /// Sets a shorter part that replaces this one before it is left out.
     ///
     /// # Arguments

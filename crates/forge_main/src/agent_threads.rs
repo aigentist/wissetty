@@ -466,7 +466,7 @@ impl AgentThread {
             parts.push(StatusPart::with_tone("failed", Tone::Error, 9));
         }
         parts.push(StatusPart::new(format_elapsed_time(self.elapsed(now)), 8));
-        parts.extend(self.status.parts());
+        parts.extend(self.status.parts().into_iter().map(StatusPart::quiet));
 
         let used = console::measure_text_width(&join_parts(&parts, usize::MAX));
         let separator = 3;

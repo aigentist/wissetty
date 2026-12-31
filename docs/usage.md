@@ -149,6 +149,7 @@ While the agent works, a line below the waiting animation shows what it uses, al
 ```
 
 - The parts are the agent, the provider and model, the directory, the Git branch, the tokens in the context out of the context window, the number of tokens at which the automatic compaction starts, and the generation speed.
+- The agent, the used tokens and the speed are brighter than the rest. The used tokens turn yellow from 80% of the compaction limit, or of the context window when no limit is known, as for subagents.
 - The percentage is the share of the compaction limit that is used, not of the context window. The limit comes from the [`[compact]` settings](configuration.md#compact-shorten-long-conversations). The line does not show limits for messages or turns.
 - The tokens are those that the provider counted for the last answer. `~` marks a number that contains an estimate, for the messages after this answer. Before the first answer and directly after a compaction, or when the provider reports no usage, everything is estimated from the messages, without the tool definitions, and the number is too low.
 - The numbers of the context change before each request to the model and after its answer.

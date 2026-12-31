@@ -2,10 +2,14 @@ use std::collections::HashMap;
 
 use derive_setters::Setters;
 use forge_domain::{ConversationId, GenerationSpeed, TokenCount};
-use forge_spinner::StatusPart;
+use forge_spinner::{StatusPart, Tone};
 
 use crate::ui::escape_control_characters;
 use crate::utils::humanize_number;
+
+/// Share of the compaction limit, or else of the context window, from which the
+/// use of the context is a warning.
+const WARNING_PERCENTAGE: usize = 80;
 
 /// Values of the status row below the spinner. Unknown values are left out.
 #[derive(Debug, Default, Clone, PartialEq, Setters)]
@@ -48,20 +52,22 @@ impl StatusLine {
             (provider, model) => model.clone().or_else(|| provider.clone()),
         };
 
+        let part = |text: Option<String>, tone, rank| {
+            text.map(|text| StatusPart::with_tone(escape_control_characters(&text), tone, rank))
+        };
+
         [
-            (self.agent.clone(), 5),
-            (model, 3),
-            (self.directory.clone(), 1),
-            (self.branch.clone(), 2),
-            (self.context(), 7),
-            (self.compaction(), 6),
-            (self.subagent_context(), 8),
+            part(self.agent.clone(), Tone::Normal, 5),
+            part(model, Tone::Muted, 3),
+            part(self.directory.clone(), Tone::Muted, 1),
+            part(self.branch.clone(), Tone::Muted, 2),
+            self.context(),
+            part(self.compaction(), Tone::Muted, 6),
+            self.subagent_context(),
+            self.speed_part(),
         ]
         .into_iter()
-        .filter_map(|(text, rank)| {
-            text.map(|text| StatusPart::new(escape_control_characters(&text), rank))
-        })
-        .chain(self.speed_part())
+        .flatten()
         .collect()
     }
 
@@ -117,41 +123,48 @@ impl StatusLine {
         }
     }
 
-    fn context(&self) -> Option<String> {
+    fn context(&self) -> Option<StatusPart> {
         let tokens = self.tokens.as_ref()?;
-        Some(format_context(tokens, self.context_window))
+        let part = StatusPart::new("ctx ", 7);
+        Some(with_context(
+            part,
+            tokens,
+            self.context_window,
+            self.compaction_limit,
+        ))
     }
 
     /// Number of working subagents and the largest of their contexts.
-    fn subagent_context(&self) -> Option<String> {
+    fn subagent_context(&self) -> Option<StatusPart> {
         let (tokens, window) = self.subagents.values().max_by_key(|(tokens, _)| **tokens)?;
-        let context = format_context(tokens, *window);
-        Some(match self.subagents.len() {
-            1 => format!("1 subagent · {context}"),
-            count => format!("{count} subagents · max {context}"),
-        })
+        let label = match self.subagents.len() {
+            1 => "1 subagent · ctx ".to_string(),
+            count => format!("{count} subagents · max ctx "),
+        };
+        Some(with_context(
+            StatusPart::new(label, 8),
+            tokens,
+            *window,
+            None,
+        ))
     }
 
     /// The speed; a narrow terminal loses the average before the sum.
     fn speed_part(&self) -> Option<StatusPart> {
-        let part = StatusPart::new(self.generation_speed()?, 4);
-        Some(match self.generating.len() {
-            0 | 1 => part,
-            _ => part.short(StatusPart::new(format_speed(self.speed?), 4)),
+        let speed = self.speed.filter(is_visible)?;
+        let part = StatusPart::with_tone(format_speed(speed), Tone::Normal, 4);
+        Some(match self.average_speed(&speed) {
+            Some(average) => part.clone().then(average, Tone::Muted).short(part),
+            None => part,
         })
     }
 
-    /// The last known speed, with the average while several subagents generate.
-    /// A speed that rounds to 0 is left out.
-    fn generation_speed(&self) -> Option<String> {
-        let speed = self.speed.filter(is_visible)?;
-        let text = format_speed(speed);
-        Some(match self.generating.len() {
-            0 | 1 => text,
-            count => {
-                let average = tokens_per_second(&speed) / count as f64;
-                format!("{text} (~{average:.0} per agent)")
-            }
+    /// The average while several subagents generate.
+    fn average_speed(&self, speed: &GenerationSpeed) -> Option<String> {
+        let count = self.generating.len();
+        (count > 1).then(|| {
+            let average = tokens_per_second(speed) / count as f64;
+            format!(" (~{average:.0} per agent)")
         })
     }
 
@@ -192,15 +205,29 @@ fn format_speed(speed: GenerationSpeed) -> String {
     }
 }
 
-/// Formats the use of a context; `~` marks an estimate.
-fn format_context(tokens: &TokenCount, window: Option<u64>) -> String {
+/// Appends the use of a context; `~` marks an estimate.
+fn with_context(
+    part: StatusPart,
+    tokens: &TokenCount,
+    window: Option<u64>,
+    compaction_limit: Option<usize>,
+) -> StatusPart {
+    let limit = compaction_limit.or(window.map(|window| window as usize));
+    let is_near = limit.is_some_and(|limit| {
+        limit > 0 && tokens.saturating_mul(100) >= limit.saturating_mul(WARNING_PERCENTAGE)
+    });
+    let tone = if is_near { Tone::Warning } else { Tone::Normal };
     let tokens = match tokens {
         TokenCount::Actual(count) => humanize_number(*count),
         TokenCount::Approx(count) => format!("~{}", humanize_number(*count)),
     };
+    let part = part.then(tokens, tone);
     match window {
-        Some(window) => format!("ctx {tokens}/{}", humanize_number(window as usize)),
-        None => format!("ctx {tokens}"),
+        Some(window) => part.then(
+            format!("/{}", humanize_number(window as usize)),
+            Tone::Muted,
+        ),
+        None => part,
     }
 }
 
@@ -223,6 +250,48 @@ mod tests {
             .speed(GenerationSpeed::Exact(62.0))
     }
 
+    fn context(label: &str, tokens: &str, rank: u8) -> StatusPart {
+        StatusPart::new(label, rank).then(tokens, Tone::Normal)
+    }
+
+    /// The speed as text, without its tones.
+    fn speed_text(status: &StatusLine) -> Option<String> {
+        let part = status.speed_part()?;
+        let text = forge_spinner::join_parts(&[part], usize::MAX);
+        Some(console::strip_ansi_codes(&text).into_owned())
+    }
+
+    #[test]
+    fn test_context_near_the_limit_is_a_warning() {
+        let fixture = |tokens, limit: Option<usize>| StatusLine {
+            compaction_limit: limit,
+            ..StatusLine::default()
+                .tokens(TokenCount::Actual(tokens))
+                .context_window(200_000_u64)
+        };
+
+        let actual = [
+            fixture(79_999, Some(100_000)),
+            fixture(80_000, Some(100_000)),
+            fixture(80_000, None),
+            fixture(160_000, None),
+        ]
+        .map(|status| status.context().unwrap());
+
+        let context = |tokens, tone| {
+            StatusPart::new("ctx ", 7)
+                .then(tokens, tone)
+                .then("/200.0k", Tone::Muted)
+        };
+        let expected = [
+            context("80.0k", Tone::Normal),
+            context("80.0k", Tone::Warning),
+            context("80.0k", Tone::Normal),
+            context("160.0k", Tone::Warning),
+        ];
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn test_parts_with_all_values() {
         let fixture = fixture();
@@ -230,13 +299,13 @@ mod tests {
         let actual = fixture.parts();
 
         let expected = vec![
-            StatusPart::new("WISSETTY", 5),
+            StatusPart::with_tone("WISSETTY", Tone::Normal, 5),
             StatusPart::new("anthropic/claude-opus-5-6", 3),
             StatusPart::new("~/projects/app", 1),
             StatusPart::new("main", 2),
-            StatusPart::new("ctx ~123.8k/1.0M", 7),
+            context("ctx ", "~123.8k", 7).then("/1.0M", Tone::Muted),
             StatusPart::new("compact at 185.0k (67%)", 6),
-            StatusPart::new("62 tok/s", 4),
+            StatusPart::with_tone("62 tok/s", Tone::Normal, 4),
         ];
         assert_eq!(actual, expected);
     }
@@ -249,7 +318,10 @@ mod tests {
 
         let actual = fixture.parts();
 
-        let expected = vec![StatusPart::new("SAGE", 5), StatusPart::new("ctx 900", 7)];
+        let expected = vec![
+            StatusPart::with_tone("SAGE", Tone::Normal, 5),
+            context("ctx ", "900", 7),
+        ];
         assert_eq!(actual, expected);
     }
 
@@ -262,7 +334,7 @@ mod tests {
         let actual = fixture.parts();
 
         let expected = vec![
-            StatusPart::new("ctx 900", 7),
+            context("ctx ", "900", 7),
             StatusPart::new("compact at 0", 6),
         ];
         assert_eq!(actual, expected);
@@ -281,8 +353,8 @@ mod tests {
         });
 
         let expected = [
-            vec![StatusPart::new("1 subagent · ctx 12.0k/262.1k", 8)],
-            vec![StatusPart::new("2 subagents · max ctx ~182.4k/262.1k", 8)],
+            vec![context("1 subagent · ctx ", "12.0k", 8).then("/262.1k", Tone::Muted)],
+            vec![context("2 subagents · max ctx ", "~182.4k", 8).then("/262.1k", Tone::Muted)],
         ];
         assert_eq!(actual, expected);
     }
@@ -298,8 +370,8 @@ mod tests {
         let actual = fixture.map(|speed| StatusLine::default().speed(speed).parts());
 
         let expected = [
-            vec![StatusPart::new("~62 tok/s", 4)],
-            vec![StatusPart::new("62 tok/s", 4)],
+            vec![StatusPart::with_tone("~62 tok/s", Tone::Normal, 4)],
+            vec![StatusPart::with_tone("62 tok/s", Tone::Normal, 4)],
             vec![],
         ];
         assert_eq!(actual, expected);
@@ -322,7 +394,7 @@ mod tests {
         ]
         .map(|(id, speed)| {
             fixture.set_subagent_speed(id, speed);
-            fixture.generation_speed().unwrap()
+            speed_text(&fixture).unwrap()
         });
 
         let expected = [
@@ -344,9 +416,9 @@ mod tests {
             .generating(HashMap::from([(first, 60.0), (second, 70.0)]));
 
         fixture.remove_subagent(&first);
-        let one_left = fixture.generation_speed();
+        let one_left = speed_text(&fixture);
         fixture.clear_subagents();
-        let actual = [one_left, fixture.generation_speed()];
+        let actual = [one_left, speed_text(&fixture)];
 
         let expected = ["~70 tok/s", "~70 tok/s"].map(|text| Some(text.to_string()));
         assert_eq!(actual, expected);
@@ -368,7 +440,7 @@ mod tests {
         ]
         .map(|speed| {
             fixture.set_speed(speed);
-            fixture.generation_speed()
+            speed_text(&fixture)
         });
 
         let expected = [
@@ -401,7 +473,7 @@ mod tests {
         ]
         .map(|(id, speed)| {
             fixture.set_subagent_speed(id, speed);
-            fixture.generation_speed()
+            speed_text(&fixture)
         });
 
         let expected = [
@@ -429,7 +501,7 @@ mod tests {
 
         removed.remove_subagent(&id);
         cleared.clear_subagents();
-        let actual = [removed, cleared].map(|status| status.generation_speed());
+        let actual = [removed, cleared].map(|status| speed_text(&status));
 
         let expected = ["~60 tok/s", "~120 tok/s"].map(|text| Some(text.to_string()));
         assert_eq!(actual, expected);
@@ -445,10 +517,8 @@ mod tests {
 
         let actual = fixture.parts();
 
-        let expected = vec![
-            StatusPart::new("~130 tok/s (~65 per agent)", 4)
-                .short(StatusPart::new("~130 tok/s", 4)),
-        ];
+        let sum = StatusPart::with_tone("~130 tok/s", Tone::Normal, 4);
+        let expected = vec![sum.clone().then(" (~65 per agent)", Tone::Muted).short(sum)];
         assert_eq!(actual, expected);
     }
 
