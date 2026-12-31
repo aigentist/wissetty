@@ -1,6 +1,6 @@
 //! Heading rendering with theme-based styling.
 
-use crate::inline::render_inline_content;
+use crate::inline::{render_inline_content, render_uppercase_content};
 use crate::style::{HeadingStyler, InlineStyler};
 use crate::utils::simple_wrap_preserving_spaces;
 
@@ -15,15 +15,12 @@ pub fn render_heading<S: InlineStyler + HeadingStyler>(
     // Create the heading prefix (e.g., "# ", "## ", etc.)
     let prefix = "#".repeat(level as usize);
 
-    // For h1, uppercase the content before rendering inline elements
-    let content_to_render = if level == 1 {
-        content.to_uppercase()
-    } else {
-        content.to_string()
-    };
-
     // First render inline elements (bold, italic, etc.) in the content
-    let rendered_content = render_inline_content(&content_to_render, styler);
+    let rendered_content = if level == 1 {
+        render_uppercase_content(content, styler)
+    } else {
+        render_inline_content(content, styler)
+    };
 
     // Adjust width to account for the prefix (e.g., "# " = 2 chars, "## " = 3
     // chars, etc.)

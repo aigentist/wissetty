@@ -2,11 +2,33 @@
 
 use streamdown_parser::{InlineElement, InlineParser};
 
+use crate::literal::restore_literals;
 use crate::style::InlineStyler;
 
 /// Render inline elements to a string using a styler.
 pub fn render_inline_content<S: InlineStyler>(content: &str, styler: &S) -> String {
     render_inline_elements(&InlineParser::new().parse(content), styler)
+}
+
+/// Renders inline content in capitals. Addresses keep their case, because
+/// another one can name something else.
+pub fn render_uppercase_content<S: InlineStyler>(content: &str, styler: &S) -> String {
+    let mut elements = InlineParser::new().parse(content);
+    for element in &mut elements {
+        match element {
+            InlineElement::Text(text)
+            | InlineElement::Bold(text)
+            | InlineElement::Italic(text)
+            | InlineElement::BoldItalic(text)
+            | InlineElement::Strikeout(text)
+            | InlineElement::Underline(text)
+            | InlineElement::Code(text)
+            | InlineElement::Link { text, .. }
+            | InlineElement::Image { alt: text, .. }
+            | InlineElement::Footnote(text) => *text = text.to_uppercase(),
+        }
+    }
+    render_inline_elements(&elements, styler)
 }
 
 /// Render inline elements to a string using a styler.
@@ -48,6 +70,22 @@ pub fn render_inline_elements<S: InlineStyler>(elements: &[InlineElement], style
     }
 
     result
+}
+
+/// Returns the addresses of the images in inline content.
+pub fn image_urls(content: &str) -> Vec<String> {
+    element_image_urls(&InlineParser::new().parse(content))
+}
+
+/// Returns the addresses of the images among inline elements.
+pub fn element_image_urls(elements: &[InlineElement]) -> Vec<String> {
+    elements
+        .iter()
+        .filter_map(|element| match element {
+            InlineElement::Image { url, .. } => Some(restore_literals(url).into_owned()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

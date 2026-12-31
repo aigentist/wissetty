@@ -18,6 +18,8 @@ pub enum Experiment {
     McpCommands,
     /// A git worktree of its own for the agent, on request.
     AgentWorktree,
+    /// Pictures in the terminal instead of only their names.
+    InlineImages,
 }
 
 impl Experiment {
@@ -29,6 +31,7 @@ impl Experiment {
             Experiment::MessageWhileWorking => "Messages while the agent works",
             Experiment::McpCommands => "MCP commands",
             Experiment::AgentWorktree => "Worktree for the agent",
+            Experiment::InlineImages => "Images in the terminal",
         }
     }
 
@@ -42,6 +45,7 @@ impl Experiment {
             Experiment::AgentWorktree => {
                 "The agent works in its own git worktree when you ask for it"
             }
+            Experiment::InlineImages => "Images of the conversation are shown in Kitty and Ghostty",
         }
     }
 
@@ -53,6 +57,7 @@ impl Experiment {
             Experiment::MessageWhileWorking => "message_while_working",
             Experiment::McpCommands => "mcp_commands",
             Experiment::AgentWorktree => "agent_worktree",
+            Experiment::InlineImages => "inline_images",
         }
     }
 }

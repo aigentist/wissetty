@@ -52,6 +52,7 @@ dirs.workspace = true
 open.workspace = true
 num-format.workspace = true
 url.workspace = true
+percent-encoding.workspace = true
 forge_embed.workspace = true
 include_dir.workspace = true
 indexmap.workspace = true
@@ -62,6 +63,7 @@ terminal_size = "0.4"
 rustls.workspace = true
 tempfile.workspace = true
 tiny_http.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }

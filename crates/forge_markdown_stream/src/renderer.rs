@@ -7,7 +7,9 @@ use streamdown_parser::ParseEvent;
 
 use crate::code::CodeHighlighter;
 use crate::heading::render_heading;
-use crate::inline::{render_inline_content, render_inline_elements};
+use crate::inline::{
+    element_image_urls, image_urls, render_inline_content, render_inline_elements,
+};
 use crate::list::{ListState, render_list_item};
 use crate::literal::restore_literals;
 use crate::style::InlineStyler;
@@ -33,6 +35,8 @@ pub struct Renderer<W: Write> {
     list_state: ListState,
     // Column tracking
     column: usize,
+    // Addresses of the images that were rendered, if the theme shows them
+    images: Vec<String>,
 }
 
 impl<W: Write> Renderer<W> {
@@ -53,6 +57,7 @@ impl<W: Write> Renderer<W> {
             blockquote_depth: 0,
             list_state: ListState::default(),
             column: 0,
+            images: Vec::new(),
         }
     }
 
@@ -66,6 +71,37 @@ impl<W: Write> Renderer<W> {
     #[allow(dead_code)]
     pub fn theme(&self) -> &Theme {
         &self.theme
+    }
+
+    /// Sets whether the addresses of images are shown and kept.
+    ///
+    /// # Arguments
+    ///
+    /// * `is_on` - Whether they are
+    pub fn set_image_urls(&mut self, is_on: bool) {
+        self.theme.image_urls = is_on;
+    }
+
+    /// Returns the addresses of the images rendered since the last call.
+    pub fn take_images(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.images)
+    }
+
+    /// Keeps the addresses of the images in what was just rendered
+    fn keep_images(&mut self, event: &ParseEvent) {
+        if !self.theme.image_urls {
+            return;
+        }
+        match event {
+            ParseEvent::Image { url, .. } => self.images.push(restore_literals(url).into_owned()),
+            ParseEvent::InlineElements(elements) => {
+                self.images.extend(element_image_urls(elements));
+            }
+            ParseEvent::Heading { content, .. }
+            | ParseEvent::ListItem { content, .. }
+            | ParseEvent::BlockquoteLine(content) => self.images.extend(image_urls(content)),
+            _ => {}
+        }
     }
 
     /// Calculate the left margin based on blockquote depth.
@@ -107,6 +143,10 @@ impl<W: Write> Renderer<W> {
         let lines = render_table(&rows, &margin, &self.theme, self.width);
         for line in lines {
             self.writeln(&line)?;
+        }
+        if self.theme.image_urls {
+            let cells = rows.iter().flatten();
+            self.images.extend(cells.flat_map(|cell| image_urls(cell)));
         }
         Ok(())
     }
@@ -312,6 +352,7 @@ impl<W: Write> Renderer<W> {
             }
         }
 
+        self.keep_images(event);
         self.writer.flush()
     }
 }

@@ -30,6 +30,7 @@ ask_user = false
 message_while_working = false
 mcp_commands = false
 agent_worktree = false
+inline_images = false
 currency_symbol = "$"
 currency_conversion_rate = 1.0
 subagents = true

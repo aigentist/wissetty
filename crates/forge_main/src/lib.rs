@@ -9,6 +9,7 @@ mod error;
 mod experiments;
 mod highlighter;
 mod info;
+mod inline_image;
 mod input;
 #[cfg(unix)]
 mod key_listener;

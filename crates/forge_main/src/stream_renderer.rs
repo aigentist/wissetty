@@ -1,13 +1,17 @@
 use std::borrow::Cow;
 use std::io;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use bstr::ByteSlice;
 use colored::Colorize;
 use forge_domain::ConsoleWriter;
-use forge_markdown_stream::StreamdownRenderer;
+use forge_markdown_stream::{StreamdownRenderer, is_remote_image};
 use forge_spinner::{SpinnerManager, StatusPart};
+use percent_encoding::percent_decode_str;
+
+use crate::inline_image::Canvas;
 
 /// Shared spinner wrapper that encapsulates locking for thread-safe spinner
 /// operations.
@@ -121,6 +125,35 @@ fn term_width() -> usize {
         .unwrap_or(80)
 }
 
+/// How the images of an answer are shown.
+#[derive(Clone)]
+pub struct AnswerImages {
+    /// Draws local images; without it they are only placeholders
+    pub canvas: Option<Canvas>,
+    /// Directory of relative paths
+    pub directory: PathBuf,
+    /// Largest size of a file
+    pub max_bytes: u64,
+}
+
+impl AnswerImages {
+    /// Returns the picture of a local image, or nothing if it cannot be shown
+    fn draw(&self, url: &str) -> Option<String> {
+        let canvas = self.canvas.filter(|_| !is_remote_image(url))?;
+        // An address can have escaped characters, such as %20 for a space
+        let path = Some(self.directory.join(url))
+            .filter(|path| path.exists())
+            .unwrap_or_else(|| {
+                let url = percent_decode_str(url).decode_utf8_lossy();
+                self.directory.join(url.as_ref())
+            });
+        canvas
+            .draw_file(&path, self.max_bytes)
+            .inspect_err(|error| tracing::debug!(%error, "Image of an answer is not shown"))
+            .ok()
+    }
+}
+
 /// Streaming markdown writer with automatic spinner management.
 ///
 /// Coordinates between markdown rendering and spinner visibility:
@@ -130,13 +163,19 @@ pub struct StreamingWriter<P: ConsoleWriter + 'static> {
     active: Option<ActiveRenderer<P>>,
     spinner: SharedSpinner<P>,
     printer: Arc<P>,
+    images: Option<AnswerImages>,
 }
 
 impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
-    /// Creates a new stream writer with the given shared spinner and output
-    /// printer.
-    pub fn new(spinner: SharedSpinner<P>, printer: Arc<P>) -> Self {
-        Self { active: None, spinner, printer }
+    /// Creates a new stream writer.
+    ///
+    /// # Arguments
+    ///
+    /// * `spinner` - The shared spinner
+    /// * `printer` - The output
+    /// * `images` - How images are shown; without it only as placeholders
+    pub fn new(spinner: SharedSpinner<P>, printer: Arc<P>, images: Option<AnswerImages>) -> Self {
+        Self { active: None, spinner, printer, images }
     }
 
     /// Writes markdown content with normal styling.
@@ -152,15 +191,32 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
     /// Finishes any active renderer.
     pub fn finish(&mut self) -> Result<()> {
         if let Some(active) = self.active.take() {
-            active.finish()?;
+            let urls = active.finish()?;
+            self.show_images(&urls)?;
         }
         Ok(())
     }
 
     fn write_styled(&mut self, text: &str, style: Style) -> Result<()> {
         self.ensure_renderer(style)?;
-        if let Some(ref mut active) = self.active {
-            active.push(text)?;
+        // A picture directly follows the line that has it
+        for line in text.split_inclusive('\n') {
+            let Some(active) = &mut self.active else {
+                break;
+            };
+            active.push(line)?;
+            let urls = active.renderer.take_images();
+            self.show_images(&urls)?;
+        }
+        Ok(())
+    }
+
+    fn show_images(&self, urls: &[String]) -> Result<()> {
+        let Some(images) = &self.images else {
+            return Ok(());
+        };
+        for picture in urls.iter().filter_map(|url| images.draw(url)) {
+            self.spinner.write_ln(picture)?;
         }
         Ok(())
     }
@@ -168,8 +224,8 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
     fn ensure_renderer(&mut self, new_style: Style) -> Result<()> {
         let needs_switch = self.active.as_ref().is_some_and(|a| a.style != new_style);
 
-        if needs_switch && let Some(old) = self.active.take() {
-            old.finish()?;
+        if needs_switch {
+            self.finish()?;
         }
 
         if self.active.is_none() {
@@ -178,7 +234,9 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
                 printer: self.printer.clone(),
                 style: new_style,
             };
-            let renderer = StreamdownRenderer::new(writer, term_width());
+            // Reasoning is dimmed, which would break the picture
+            let has_images = self.images.is_some() && new_style == Style::Normal;
+            let renderer = StreamdownRenderer::new(writer, term_width()).image_urls(has_images);
             self.active = Some(ActiveRenderer { renderer, style: new_style });
         }
         Ok(())
@@ -197,9 +255,9 @@ impl<P: ConsoleWriter + 'static> ActiveRenderer<P> {
         Ok(())
     }
 
-    pub fn finish(self) -> Result<()> {
-        self.renderer.finish()?;
-        Ok(())
+    /// Returns the addresses of the images that are not shown yet
+    pub fn finish(self) -> Result<Vec<String>> {
+        Ok(self.renderer.finish()?)
     }
 }
 

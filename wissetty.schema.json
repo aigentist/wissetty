@@ -102,6 +102,11 @@
         }
       ]
     },
+    "inline_images": {
+      "description": "Experimental: whether images of the conversation are shown in the\nterminal, if it is Kitty or Ghostty. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "max_commit_count": {
       "description": "Maximum number of recent commits included as context for commit message\ngeneration.",
       "type": "integer",

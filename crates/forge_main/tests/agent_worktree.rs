@@ -132,6 +132,7 @@ response_type = "OpenAI"
             .args(args)
             .current_dir(self.main())
             .env_clear()
+            .envs(coverage_file())
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.root.join("home"))
             .env("WISSETTY_CONFIG", self.root.join("home"))
@@ -230,6 +231,7 @@ response_type = "OpenAI"
             .arg(command)
             .current_dir(self.main())
             .env_clear()
+            .envs(coverage_file())
             .env("PATH", std::env::var("PATH").unwrap())
             .env("HOME", self.root.join("home"))
             .env("ZDOTDIR", self.root.join("home"))
@@ -281,6 +283,13 @@ fn text(message: &Value) -> String {
             .collect(),
         None => content.as_str().unwrap_or_default().to_string(),
     }
+}
+
+/// Where a binary built for coverage writes its data. Without it the binary
+/// leaves files in its working directory, which is a repository under test.
+fn coverage_file() -> Option<(&'static str, std::ffi::OsString)> {
+    let name = "LLVM_PROFILE_FILE";
+    std::env::var_os(name).map(|file| (name, file))
 }
 
 fn has_tmux() -> bool {

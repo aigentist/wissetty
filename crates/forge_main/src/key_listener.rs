@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::{IsTerminal, Read};
+use std::os::fd::AsFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::time::Duration;
 
@@ -139,7 +140,13 @@ impl Drop for KeyListener {
     }
 }
 
-fn is_foreground(tty: &File) -> bool {
+/// Returns whether this is the terminal of this program and this program is its
+/// foreground job.
+///
+/// # Arguments
+///
+/// * `tty` - Open terminal
+pub fn is_foreground(tty: impl AsFd) -> bool {
     tcgetpgrp(tty).is_ok_and(|group| group == getpgrp())
 }
 
