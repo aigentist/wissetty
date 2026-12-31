@@ -40,6 +40,8 @@ You see the path before you send the message. Delete it, and the image is not se
 
 If there is no image on the clipboard, or the clipboard cannot be read, a message says so and your text stays as it is. Pasting text works as before.
 
+Press Alt+V without Shift. In the vi mode of ZSH, which is also on when `EDITOR` or `VISUAL` contains `vi`, such as `nvim`, Alt+Shift+V is the same as Esc and `V` and selects the line. Likewise, Esc and then a quick `v` is the same as Alt+V there.
+
 On macOS the terminal must send Option as Meta (Esc+), otherwise Option+V types a character.
 
 ## Use another key
