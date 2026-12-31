@@ -6,227 +6,23 @@
 #![cfg(unix)]
 
 mod scripted_provider;
+mod terminal;
 
-use std::os::unix::fs::symlink;
-use std::path::PathBuf;
-use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pretty_assertions::assert_eq;
-use scripted_provider::{Provider, Reply};
+use scripted_provider::Reply;
 use serde_json::{Value, json};
-use tempfile::TempDir;
+use terminal::{Mode, Terminal};
 
-const TIME_LIMIT: Duration = Duration::from_secs(30);
-const PROMPT: &str = "READY>";
-/// Prompt of the interactive mode
-const CHEVRON: &str = "\u{f013e}";
 /// Title of the input for a message
 const INPUT: &str = "Message to the agent";
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
-    Bash,
-    Zsh,
-    Interactive,
-}
-
-/// Returns the first program with this name in the `PATH` of the test
-fn find(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
-}
 
 fn text(message: &Value) -> &str {
     message["content"].as_str().unwrap_or_default()
 }
 
-/// A shell in the first pane of its own tmux server
-struct Terminal {
-    dir: TempDir,
-    mode: Mode,
-    provider: Provider,
-}
-
-impl Drop for Terminal {
-    fn drop(&mut self) {
-        let _ = self.command().arg("kill-server").output();
-    }
-}
-
 impl Terminal {
-    /// Starts the shell, or returns nothing if a program for it is missing
-    fn new(mode: Mode, setting: bool) -> anyhow::Result<Option<Self>> {
-        let name = if mode == Mode::Zsh { "zsh" } else { "bash" };
-        let (Some(_), Some(shell)) = (find("tmux"), find(name)) else {
-            println!("Skipped {mode:?}, because tmux or {name} is not installed");
-            return Ok(None);
-        };
-        let provider = Provider::start()?;
-        let dir = tempfile::tempdir()?;
-        let home = dir.path().canonicalize()?;
-        std::fs::create_dir_all(home.join("bin"))?;
-        std::fs::create_dir_all(home.join("work"))?;
-        symlink(env!("CARGO_BIN_EXE_wissetty"), home.join("bin/wissetty"))?;
-        std::fs::write(
-            home.join(".wissetty.toml"),
-            format!(
-                r#"
-message_while_working = {setting}
-
-[session]
-provider_id = "scripted"
-model_id = "scripted"
-
-[retry]
-max_attempts = 1
-
-[updates]
-auto_update = false
-
-[[providers]]
-id = "scripted"
-url = "{}"
-models = [{{ id = "scripted", context_length = 200000, tools_supported = true }}]
-response_type = "OpenAI"
-"#,
-                provider.url
-            ),
-        )?;
-        std::fs::write(
-            home.join(".credentials.json"),
-            r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#,
-        )?;
-        let completion = if mode == Mode::Zsh {
-            "autoload -Uz compinit && compinit -u\n"
-        } else {
-            ""
-        };
-        let startup = format!("{completion}PS1='{PROMPT} '\neval \"$(wissetty {name} plugin)\"\n");
-        std::fs::write(home.join(format!(".{name}rc")), startup)?;
-        let arguments = if mode == Mode::Zsh {
-            "-d -i".to_string()
-        } else {
-            format!("--rcfile {}/.bashrc -i", home.display())
-        };
-
-        let path = std::env::var("PATH")?;
-        let terminal = Self { dir, mode, provider };
-        let output = terminal
-            .command()
-            .args(["-f", "/dev/null", "new-session", "-d"])
-            .args(["-x", "150", "-y", "40"])
-            .arg(format!("{} {arguments}", shell.display()))
-            .current_dir(home.join("work"))
-            .env_clear()
-            .env("PATH", format!("{}:{path}", home.join("bin").display()))
-            .env("HOME", &home)
-            .env("ZDOTDIR", &home)
-            .env("WISSETTY_CONFIG", &home)
-            .env("TERM", "xterm-256color")
-            .env("LANG", "C.UTF-8")
-            .output()?;
-        anyhow::ensure!(output.status.success(), "tmux failed: {output:?}");
-        terminal.wait_for_shell();
-        terminal.line("stty -g >before");
-        terminal.wait_for_file("before");
-        if mode == Mode::Interactive {
-            terminal.line("wissetty");
-            terminal.wait_for_text(CHEVRON);
-        }
-        Ok(Some(terminal))
-    }
-
-    /// The real tmux with the server of this test
-    fn command(&self) -> Command {
-        let mut command = Command::new(find("tmux").expect("tmux was found before"));
-        command.arg("-S").arg(self.dir.path().join("socket"));
-        command
-    }
-
-    fn tmux(&self, arguments: &[&str]) -> String {
-        let output = self.command().args(arguments).output().unwrap();
-        assert!(output.status.success(), "{arguments:?}: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    /// Visible text of the first pane
-    fn screen(&self) -> String {
-        self.tmux(&["capture-pane", "-p", "-J", "-t", "%0"])
-    }
-
-    fn wait_until(&self, what: &str, mut is_done: impl FnMut() -> bool) {
-        let start = Instant::now();
-        while !is_done() {
-            assert!(
-                start.elapsed() < TIME_LIMIT,
-                "{:?}: waited for {what}\n--- screen ---\n{}",
-                self.mode,
-                self.screen()
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    fn wait_for_text(&self, text: &str) {
-        self.wait_until(text, || self.screen().contains(text));
-    }
-
-    fn wait_for_shell(&self) {
-        self.wait_until("the shell", || {
-            self.screen()
-                .trim_end()
-                .lines()
-                .last()
-                .is_some_and(|line| line.trim_end() == PROMPT)
-        });
-    }
-
-    fn wait_for_file(&self, name: &str) -> String {
-        let path = self.dir.path().join("work").join(name);
-        let read = || std::fs::read_to_string(&path).unwrap_or_default();
-        self.wait_until(name, || read().ends_with('\n'));
-        read()
-    }
-
-    /// Waits for the next request and returns its messages without the system
-    /// prompt
-    fn wait_for_request(&self) -> Vec<Value> {
-        let mut requests = vec![];
-        self.wait_until("a request", || {
-            requests.extend(self.provider.take_requests());
-            !requests.is_empty()
-        });
-        assert_eq!(requests.len(), 1, "{:?}", self.mode);
-        let mut messages = requests.remove(0);
-        messages.retain(|message| message["role"] != "system");
-        messages
-    }
-
-    fn write(&self, text: &str) {
-        self.tmux(&["send-keys", "-t", "%0", "-l", text]);
-    }
-
-    fn key(&self, key: &str) {
-        self.tmux(&["send-keys", "-t", "%0", key]);
-    }
-
-    fn line(&self, text: &str) {
-        self.write(text);
-        self.wait_for_text(text);
-        self.key("Enter");
-    }
-
-    /// Starts a turn
-    fn prompt(&self, text: &str) {
-        if self.mode == Mode::Interactive {
-            self.line(text);
-        } else {
-            self.line(&format!(": {text}"));
-        }
-    }
-
     /// Opens the input with the first key and writes the text without Enter
     fn write_message(&self, text: &str) {
         let key = if self.mode == Mode::Interactive {
@@ -256,28 +52,10 @@ response_type = "OpenAI"
         self.wait_for_the_end_of_input();
         self.wait_for_text("Queued");
     }
+}
 
-    /// Checks that the program and the shell work normally after the turn and
-    /// that nothing typed was run as a command
-    fn check_the_end(&self) {
-        if self.mode == Mode::Interactive {
-            self.wait_until("the prompt of the interactive mode", || {
-                self.screen()
-                    .trim_end()
-                    .lines()
-                    .last()
-                    .is_some_and(|line| line.starts_with(CHEVRON))
-            });
-            self.line("/exit");
-        }
-        self.wait_for_shell();
-        let screen = self.screen();
-        assert!(!screen.contains("command not found"), "{screen}");
-        self.line("stty -g >after");
-        let actual = self.wait_for_file("after");
-        let expected = self.wait_for_file("before");
-        assert_eq!(actual, expected, "{:?}", self.mode);
-    }
+fn terminal(mode: Mode, setting: bool) -> anyhow::Result<Option<Terminal>> {
+    Terminal::new(mode, &format!("message_while_working = {setting}"))
 }
 
 /// The role and the text of the last messages of a request
@@ -290,7 +68,7 @@ fn last(messages: &[Value], count: usize) -> Vec<(&str, &str)> {
 }
 
 fn check_delivery(mode: Mode) {
-    let Some(fixture) = Terminal::new(mode, true).unwrap() else {
+    let Some(fixture) = terminal(mode, true).unwrap() else {
         return;
     };
     let provider = &fixture.provider;
@@ -363,7 +141,7 @@ fn test_messages_are_delivered_in_the_interactive_mode() {
 }
 
 fn check_error(mode: Mode) {
-    let Some(fixture) = Terminal::new(mode, true).unwrap() else {
+    let Some(fixture) = terminal(mode, true).unwrap() else {
         return;
     };
 
@@ -400,7 +178,7 @@ fn test_text_typed_during_an_error_is_shown_in_the_interactive_mode() {
 }
 
 fn check_ctrl_c(mode: Mode) {
-    let Some(fixture) = Terminal::new(mode, true).unwrap() else {
+    let Some(fixture) = terminal(mode, true).unwrap() else {
         return;
     };
 
@@ -441,7 +219,7 @@ fn test_ctrl_c_in_the_interactive_mode() {
 
 #[test]
 fn test_the_colon_only_opens_the_input() {
-    let Some(fixture) = Terminal::new(Mode::Bash, true).unwrap() else {
+    let Some(fixture) = terminal(Mode::Bash, true).unwrap() else {
         return;
     };
 
@@ -467,7 +245,7 @@ fn test_the_colon_only_opens_the_input() {
 
 #[test]
 fn test_a_command_opens_the_input_again() {
-    let Some(fixture) = Terminal::new(Mode::Bash, true).unwrap() else {
+    let Some(fixture) = terminal(Mode::Bash, true).unwrap() else {
         return;
     };
 
@@ -492,7 +270,7 @@ fn test_a_command_opens_the_input_again() {
 
 #[test]
 fn test_no_input_opens_without_the_setting() {
-    let Some(fixture) = Terminal::new(Mode::Bash, false).unwrap() else {
+    let Some(fixture) = terminal(Mode::Bash, false).unwrap() else {
         return;
     };
 
@@ -513,7 +291,7 @@ fn test_no_input_opens_without_the_setting() {
 }
 
 fn check_switch(mode: Mode) {
-    let Some(fixture) = Terminal::new(mode, false).unwrap() else {
+    let Some(fixture) = terminal(mode, false).unwrap() else {
         return;
     };
 

@@ -1,0 +1,15 @@
+---
+source: crates/forge_main/src/agent_threads.rs
+expression: "actual.join(\"\\n\\n\")"
+---
+  ✓ SAGE · Find the callers · 04s · ctx 12.3k/200.0k · 62 tok/s
+❯ ● SAGE · Write the tests · 09s
+
+  ✓ SAGE · Find the calle… · 04s · ctx 12.3k/200.0k · 62 tok/s
+❯ ● SAGE · Write the tests · 09s
+
+  ✓ SAGE · 04s
+❯ ● SAGE · Write the tests · 09s
+
+  ✓ SAGE
+❯ ● SAGE

@@ -20,6 +20,8 @@ pub enum Experiment {
     AgentWorktree,
     /// Pictures in the terminal instead of only their names.
     InlineImages,
+    /// Rows and a live view for the threads of subagents.
+    AgentView,
 }
 
 impl Experiment {
@@ -32,6 +34,7 @@ impl Experiment {
             Experiment::McpCommands => "MCP commands",
             Experiment::AgentWorktree => "Worktree for the agent",
             Experiment::InlineImages => "Images in the terminal",
+            Experiment::AgentView => "Agent view",
         }
     }
 
@@ -46,6 +49,7 @@ impl Experiment {
                 "The agent works in its own git worktree when you ask for it"
             }
             Experiment::InlineImages => "Images of the conversation are shown in Kitty and Ghostty",
+            Experiment::AgentView => "You see each subagent in a row and can watch it work",
         }
     }
 
@@ -58,6 +62,7 @@ impl Experiment {
             Experiment::McpCommands => "mcp_commands",
             Experiment::AgentWorktree => "agent_worktree",
             Experiment::InlineImages => "inline_images",
+            Experiment::AgentView => "agent_view",
         }
     }
 }

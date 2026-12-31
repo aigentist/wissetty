@@ -340,6 +340,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub inline_images: bool,
 
+    /// Experimental: whether each subagent has a row below the status line and
+    /// a live view, instead of writing to the main output. Commands of
+    /// subagents then run without a terminal. Defaults to `false`.
+    #[serde(default)]
+    pub agent_view: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -382,6 +388,7 @@ impl ForgeConfig {
             Experiment::McpCommands => self.mcp_commands,
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
+            Experiment::AgentView => self.agent_view,
         }
     }
 
@@ -398,6 +405,7 @@ impl ForgeConfig {
             Experiment::McpCommands => self.mcp_commands = on,
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
+            Experiment::AgentView => self.agent_view = on,
         }
     }
 

@@ -5,10 +5,10 @@ use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use forge_api::ForgeAPI;
+use forge_api::{ForgeAPI, stop_detached_commands};
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_domain::TitleFormat;
-use forge_main::{Cli, Sandbox, TitleDisplayExt, UI, migrate_config};
+use forge_main::{Cli, Sandbox, TitleDisplayExt, UI, clean_up_terminal, migrate_config};
 
 /// Enables ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console handle.
 ///
@@ -53,7 +53,9 @@ fn main() -> ExitCode {
 
 #[tokio::main]
 async fn start() -> ExitCode {
-    match run().await {
+    let result = run().await;
+    stop_detached_commands();
+    match result {
         Ok(code) => code,
         Err(err) => {
             eprintln!("{}", TitleFormat::error(format!("{err}")).display());
@@ -87,6 +89,8 @@ async fn run() -> Result<ExitCode> {
 
     // Set up panic hook for better error display
     panic::set_hook(Box::new(|panic_info| {
+        clean_up_terminal();
+        stop_detached_commands();
         let message = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
             s.to_string()
         } else if let Some(s) = panic_info.payload().downcast_ref::<String>() {

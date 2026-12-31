@@ -1,0 +1,28 @@
+---
+source: crates/forge_main/src/agent_view.rs
+expression: "actual.join(\"\\n=====\\n\")"
+---
+1/1 ● SAGE · 00s
+───────────────────
+A task with several
+words
+
+漢字漢字漢字漢字漢
+字漢字
+last
+esc main
+=====
+字漢字漢字
+漢字
+last
+esc main
+=====
+字漢字
+last
+=====
+s
+t
+e
+=====
+t
+=====

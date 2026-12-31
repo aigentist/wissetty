@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use chrono::Utc;
 use colored::Colorize;
 use console::style;
 use convert_case::{Case, Casing};
@@ -13,6 +14,7 @@ use forge_api::{
     API, AgentId, AnyProvider, ApiKeyRequest, AuthContextRequest, AuthContextResponse, ChatRequest,
     ChatResponse, CodeRequest, ConfigOperation, Conversation, ConversationId, DeviceCodeRequest,
     Event, InterruptionReason, ModelId, Provider, ProviderId, TextMessage, UserPrompt,
+    end_on_signals,
 };
 use forge_app::utils::{format_display_path, truncate_key};
 use forge_app::{AllProviderModels, CommitResult, ToolResolver, summarize_provider_failure};
@@ -21,8 +23,8 @@ use forge_display::MarkdownFormat;
 use forge_domain::{
     ActiveWorktree, Attachment, AuthMethod, ChatResponseContent, CommandHookFile,
     CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS, EventValue, Experiment,
-    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, TitleFormat, ToolValue,
-    UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
+    InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role, ThreadId, TitleFormat,
+    ToolValue, UserCommand, WorktreeLosses, WorktreeRemoval, env_var,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -30,9 +32,12 @@ use forge_spinner::SpinnerManager;
 use forge_walker::Walker;
 use futures::future;
 use strum::IntoEnumIterator;
+use tokio::time::{MissedTickBehavior, interval};
 use tokio_stream::{Stream, StreamExt};
 use url::Url;
 
+use crate::agent_panel::AgentPanel;
+use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
     Cli, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
     SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
@@ -58,7 +63,7 @@ use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter};
 use crate::title_display::TitleDisplayExt;
 use crate::tools_display::format_tools;
 use crate::utils::format_duration;
-use crate::{banner, clipboard, terminal_output};
+use crate::{banner, clean_up_terminal, clipboard, terminal_output};
 
 // File-specific constants
 const MISSING_AGENT_TITLE: &str = "<missing agent.title>";
@@ -466,6 +471,9 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     image_support: ImageSupport,
     /// Draws the pictures of the running turn, if the terminal can show them
     canvas: Option<Canvas>,
+    /// Events that the main screen cannot show yet. They are kept here, because
+    /// Ctrl+C drops the turn.
+    deferred: VecDeque<Result<ChatResponse>>,
     #[allow(dead_code)] // The guard is kept alive by being held in the struct
     _guard: forge_tracker::Guard,
 }
@@ -746,6 +754,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             messages: None,
             image_support: ImageSupport::default(),
             canvas: None,
+            deferred: VecDeque::new(),
             _guard: forge_tracker::init_tracing(env.log_path())?,
         })
     }
@@ -843,6 +852,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!("User interrupted operation with Ctrl+C");
                     self.spinner.reset();
+                    self.show_deferred().await?;
                     self.show_undelivered()?;
                     return Ok(());
                 }
@@ -867,6 +877,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         _ = tokio::signal::ctrl_c() => {
                             self.spinner.reset();
                             tracing::info!("User interrupted operation with Ctrl+C");
+                            self.show_deferred().await?;
                             self.show_undelivered()?;
                         }
                         result = self.on_command(command) => {
@@ -4895,25 +4906,69 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut status = self.status_line().await;
         self.spinner.set_status(status.parts());
         let mut listener = None;
-        if self.config.message_while_working {
-            let messages = MessageQueue::new();
-            listener = KeyListener::new(messages.clone(), !self.cli.is_one_shot());
+        let mut hint = None;
+        if self.config.message_while_working || self.config.agent_view {
+            let messages = self.config.message_while_working.then(MessageQueue::new);
+            listener = KeyListener::new(
+                messages.clone(),
+                !self.cli.is_one_shot(),
+                leave_alternate_screen,
+            );
             if listener.is_some() {
-                chat = chat.messages(messages.clone());
-                self.messages = Some(messages);
-                let hint = if self.cli.is_one_shot() {
-                    "\":\" to write a message"
-                } else {
-                    "Type to write a message"
-                };
-                self.spinner.set_hint(Some(hint.to_string()));
+                if let Some(messages) = messages {
+                    chat = chat.messages(messages.clone());
+                    self.messages = Some(messages);
+                    let text = if self.cli.is_one_shot() {
+                        "\":\" to write a message"
+                    } else {
+                        "Type to write a message"
+                    };
+                    hint = Some(text.to_string());
+                    self.spinner.set_hint(hint.clone());
+                }
+                if self.config.agent_view {
+                    // The other modes react to Ctrl+C themselves
+                    let is_interrupt_included =
+                        self.cli.subcommands.is_some() || self.cli.event.is_some();
+                    end_on_signals(is_interrupt_included, clean_up_terminal);
+                    chat = chat.thread(ThreadId::generate());
+                }
             }
         }
-        let result = self.stream_chat(chat, listener, &mut status).await;
+        let panel = AgentPanel::new(self.spinner.clone(), self.api.clone(), hint);
+        let result = self.stream_chat(chat, listener, panel, &mut status).await;
         let result = result.and(self.show_undelivered());
         // Also after an error, so that a later spinner does not show it.
         self.spinner.set_status(Vec::new());
         result
+    }
+
+    /// Returns how the images in an answer are shown, if the setting is on.
+    fn answer_images(&self) -> Option<AnswerImages> {
+        self.config.inline_images.then(|| AnswerImages {
+            // The agent chooses these paths without asking for permission
+            canvas: self.canvas.filter(|_| !self.config.restricted),
+            directory: self.state.cwd.clone(),
+            max_bytes: self.config.max_file_size_bytes,
+        })
+    }
+
+    /// Shows the output that arrived before Ctrl+C, while the main screen was
+    /// covered.
+    async fn show_deferred(&mut self) -> Result<()> {
+        let mut writer =
+            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
+        let mut status = StatusLine::default();
+        for message in std::mem::take(&mut self.deferred).into_iter().flatten() {
+            if matches!(
+                message,
+                ChatResponse::TaskMessage { .. } | ChatResponse::TaskReasoning { .. }
+            ) {
+                self.handle_chat_response(message, &mut writer, &mut status)
+                    .await?;
+            }
+        }
+        writer.finish()
     }
 
     /// Closes the queue of the turn and shows the messages that the agent did
@@ -4929,16 +4984,16 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         Ok(())
     }
 
-    /// Lets the user write a message. Meanwhile the answer is read into the
-    /// buffer, because the agent waits until each part is read. Returns whether
-    /// the stream has ended.
+    /// Lets the user write a message. Meanwhile the answer is read and
+    /// deferred, because the agent waits until each part is read. Events of
+    /// subagents go to the panel. Returns whether the stream has ended.
     async fn write_message(
         &mut self,
         key: char,
         listener: &KeyListener,
         writer: &mut StreamingWriter<A>,
         stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
-        buffer: &mut VecDeque<Result<ChatResponse>>,
+        panel: &mut AgentPanel<A>,
     ) -> Result<bool> {
         let was_paused = self.spinner.is_paused();
         self.spinner.pause();
@@ -4951,7 +5006,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             tokio::select! {
                 text = &mut input => break text,
                 message = stream.next(), if !is_ended => match message {
-                    Some(message) => buffer.push_back(message),
+                    Some(Ok(ChatResponse::Subagent { thread, event })) => {
+                        self.deferred.extend(panel.apply(thread, event, Utc::now()).map(Ok))
+                    }
+                    Some(message) => self.deferred.push_back(message),
                     None => is_ended = true,
                 }
             }
@@ -4981,6 +5039,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         &mut self,
         chat: ChatRequest,
         mut listener: Option<KeyListener>,
+        mut panel: AgentPanel<A>,
         status: &mut StatusLine,
     ) -> Result<()> {
         // Tools of slow MCP servers are normally there for the next message.
@@ -4991,39 +5050,73 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut stream = self.api.chat(chat).await?;
 
         // Always use streaming content writer
-        let images = self.config.inline_images.then(|| AnswerImages {
-            // The agent chooses these paths without asking for permission
-            canvas: self.canvas.filter(|_| !self.config.restricted),
-            directory: self.state.cwd.clone(),
-            max_bytes: self.config.max_file_size_bytes,
-        });
-        let mut writer = StreamingWriter::new(self.spinner.clone(), self.api.clone(), images);
+        let mut writer =
+            StreamingWriter::new(self.spinner.clone(), self.api.clone(), self.answer_images());
 
-        let mut buffer = VecDeque::new();
+        let mut frames = interval(FRAME_INTERVAL);
+        frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        self.deferred.clear();
         let mut is_ended = false;
         loop {
-            let message = match (buffer.pop_front(), &mut listener) {
-                (Some(message), _) => message,
-                (None, _) if is_ended => break,
-                (None, None) => match stream.next().await {
-                    Some(message) => message,
-                    None => break,
-                },
-                (None, Some(listener)) => tokio::select! {
+            if is_ended {
+                panel.close();
+            } else if let Some(listener) = &mut listener {
+                panel.follow(listener);
+            }
+
+            let next = if panel.is_covered() {
+                None
+            } else {
+                self.deferred.pop_front()
+            };
+            let message = if let Some(message) = next {
+                message
+            } else if is_ended {
+                break;
+            } else {
+                tokio::select! {
                     message = stream.next() => match message {
+                        Some(Ok(ChatResponse::Subagent { thread, event })) => {
+                            let title = panel.apply(thread, event, Utc::now());
+                            self.deferred.extend(title.map(Ok));
+                            continue;
+                        }
+                        Some(message) if panel.is_covered() => {
+                            panel.defer(&message);
+                            self.deferred.push_back(message);
+                            continue;
+                        }
                         Some(message) => message,
-                        None => break,
+                        None => {
+                            is_ended = true;
+                            continue;
+                        }
                     },
-                    key = listener.next_key() => {
-                        is_ended = self
-                            .write_message(key, listener, &mut writer, &mut stream, &mut buffer)
-                            .await?;
+                    Some(key) = async { Some(listener.as_mut()?.next_key().await) } => {
+                        if let Some(listener) = &mut listener
+                            && let Some(key) = panel.press(key, listener)?
+                        {
+                            is_ended = self
+                                .write_message(
+                                    key,
+                                    listener,
+                                    &mut writer,
+                                    &mut stream,
+                                    &mut panel,
+                                )
+                                .await?;
+                        }
                         continue;
                     }
-                },
+                    _ = frames.tick(), if panel.is_active() => {
+                        panel.refresh(Utc::now())?;
+                        continue;
+                    }
+                }
             };
             if matches!(message, Ok(ChatResponse::Interrupt { .. })) {
                 // The question that follows uses the terminal
+                panel.clear();
                 listener = None;
                 writer.finish()?;
                 self.show_undelivered()?;
@@ -5268,7 +5361,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 status.remove_subagent(&conversation_id);
                 self.spinner.set_status(status.parts());
             }
-            // Only sent when the request has a thread
+            // The caller gives these to the panel
             ChatResponse::Subagent { .. } => {}
             ChatResponse::GenerationSpeed { speed } => {
                 status.set_speed(speed);

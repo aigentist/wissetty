@@ -18,17 +18,52 @@ const STATUS_SEPARATOR: &str = " · ";
 /// Moves to the start of the row and erases from there to the end of the
 /// screen, so that the status row and rows wrapped by the terminal go too.
 const CLEAR_ROWS: &str = "\r\x1b[J";
+const WRAP_OFF: &str = "\x1b[?7l";
+const WRAP_ON: &str = "\x1b[?7h";
+const RESET_STYLE: &str = "\x1b[0m";
+
+/// How much a text of the status row stands out. Only states and warnings have
+/// a color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Descriptions and values that rarely change.
+    Muted,
+    /// Values that change and names of keys.
+    Normal,
+    /// The selected row.
+    Strong,
+    /// Something that works.
+    Active,
+    /// A value that needs attention soon.
+    Warning,
+    /// Something that has failed.
+    Error,
+}
+
+impl Tone {
+    fn paint(self, text: &str) -> String {
+        match self {
+            Self::Muted => text.dimmed(),
+            Self::Normal => text.normal(),
+            Self::Strong => text.bold(),
+            Self::Active => text.green(),
+            Self::Warning => text.yellow(),
+            Self::Error => text.red(),
+        }
+        .to_string()
+    }
+}
 
 /// One part of the status row below the spinner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusPart {
-    text: String,
+    texts: Vec<(String, Tone)>,
     rank: u8,
-    short: Option<String>,
+    short: Option<Box<StatusPart>>,
 }
 
 impl StatusPart {
-    /// Creates a part of the status row.
+    /// Creates a muted part of the status row.
     ///
     /// # Arguments
     ///
@@ -36,16 +71,49 @@ impl StatusPart {
     /// * `rank` - The importance; parts with the lowest rank are left out first
     ///   when the terminal is too narrow
     pub fn new(text: impl Into<String>, rank: u8) -> Self {
-        Self { text: text.into(), rank, short: None }
+        Self::with_tone(text, Tone::Muted, rank)
     }
 
-    /// Sets a shorter text that replaces the text before the part is left out.
+    /// Creates a part of the status row that starts with the given tone.
     ///
     /// # Arguments
     ///
-    /// * `text` - The shorter text, without control characters
-    pub fn short(mut self, text: impl Into<String>) -> Self {
-        self.short = Some(text.into());
+    /// * `text` - The text to show, without control characters
+    /// * `tone` - How much the text stands out
+    /// * `rank` - The importance, as in `new`
+    pub fn with_tone(text: impl Into<String>, tone: Tone, rank: u8) -> Self {
+        Self { texts: vec![(text.into(), tone)], rank, short: None }
+    }
+
+    /// Appends a text to the part, without a separator.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text to show, without control characters
+    /// * `tone` - How much the text stands out
+    pub fn then(mut self, text: impl Into<String>, tone: Tone) -> Self {
+        self.texts.push((text.into(), tone));
+        self
+    }
+
+    /// Mutes the texts of the part that are neither a state nor a warning.
+    pub fn quiet(mut self) -> Self {
+        for (_, tone) in &mut self.texts {
+            if matches!(tone, Tone::Normal | Tone::Strong) {
+                *tone = Tone::Muted;
+            }
+        }
+        self.short = self.short.map(|part| Box::new(part.quiet()));
+        self
+    }
+
+    /// Sets a shorter part that replaces this one before it is left out.
+    ///
+    /// # Arguments
+    ///
+    /// * `part` - The shorter part
+    pub fn short(mut self, part: StatusPart) -> Self {
+        self.short = Some(Box::new(part));
         self
     }
 }
@@ -54,10 +122,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-fn terminal_width() -> usize {
+/// Returns the columns and lines of the terminal.
+fn terminal_size() -> (usize, usize) {
     terminal_size::terminal_size()
-        .map(|(width, _)| width.0 as usize)
-        .unwrap_or(80)
+        .map(|(width, height)| (width.0 as usize, height.0 as usize))
+        .unwrap_or((80, 24))
 }
 
 fn visible_width(value: &str) -> usize {
@@ -82,31 +151,77 @@ fn max_line_width(terminal_width: usize) -> usize {
         .max(MIN_TERMINAL_WIDTH)
 }
 
+/// Returns the columns that a row below the spinner can use. Some stay free, so
+/// that a terminal that becomes a little narrower does not wrap it.
+///
+/// # Arguments
+///
+/// * `terminal_width` - The columns of the terminal
+pub fn max_row_width(terminal_width: usize) -> usize {
+    max_line_width(terminal_width).min(terminal_width.saturating_sub(1))
+}
+
 /// Joins the parts that fit into the terminal, or returns `None` when there is
 /// nothing to show.
 fn status_text(parts: &[StatusPart], terminal_width: usize) -> Option<String> {
-    let max_width = max_line_width(terminal_width)
-        .min(terminal_width.saturating_sub(1))
-        .saturating_sub(visible_width(STATUS_INDENT));
+    let max_width = max_row_width(terminal_width).saturating_sub(visible_width(STATUS_INDENT));
+    let text = join_parts(parts, max_width);
+    (!text.is_empty()).then_some(text)
+}
+
+/// Joins and styles parts in the form of the status row. Parts with the lowest
+/// rank are shortened or left out until the text fits, and the last one is cut.
+///
+/// # Arguments
+///
+/// * `parts` - The parts in display order
+/// * `max_width` - The columns that the text can use
+pub fn join_parts(parts: &[StatusPart], max_width: usize) -> String {
+    fit_parts(parts, max_width)
+        .iter()
+        .map(|(text, tone)| tone.paint(text))
+        .collect()
+}
+
+fn fit_parts(parts: &[StatusPart], max_width: usize) -> Vec<(String, Tone)> {
     let mut parts = parts.to_vec();
 
     loop {
-        let texts: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
-        let text = texts.join(STATUS_SEPARATOR);
-        if parts.len() <= 1 || visible_width(&text) <= max_width {
-            let text = truncate_to_visible_width(&text, max_width);
-            return (!text.is_empty()).then_some(text);
+        let separator = [(STATUS_SEPARATOR.to_string(), Tone::Muted)];
+        let texts: Vec<_> = parts.iter().map(|part| part.texts.as_slice()).collect();
+        let texts = texts.join(separator.as_slice());
+        let width: usize = texts.iter().map(|(text, _)| visible_width(text)).sum();
+        if parts.len() <= 1 || width <= max_width {
+            return truncate_texts(texts, max_width);
         }
         let lowest = parts
             .iter()
             .enumerate()
             .min_by_key(|(_, part)| part.rank)
-            .map(|(index, _)| index)?;
+            .map(|(index, _)| index)
+            .unwrap_or_default();
         let part = parts.remove(lowest);
         if let Some(short) = part.short {
-            parts.insert(lowest, StatusPart::new(short, part.rank));
+            parts.insert(lowest, *short);
         }
     }
+}
+
+fn truncate_texts(texts: Vec<(String, Tone)>, max_width: usize) -> Vec<(String, Tone)> {
+    let mut free = max_width;
+    let mut output = Vec::new();
+    for (text, tone) in texts {
+        let cut = truncate_to_visible_width(&text, free);
+        free -= visible_width(&cut);
+        let is_cut = cut.len() < text.len();
+        if !cut.is_empty() {
+            output.push((cut, tone));
+        }
+        if is_cut {
+            break;
+        }
+    }
+    output
 }
 
 /// Builds the output of one tick. With a status the cursor returns to the
@@ -114,11 +229,44 @@ fn status_text(parts: &[StatusPart], terminal_width: usize) -> Option<String> {
 fn frame(line: &str, status: Option<&str>) -> String {
     match status {
         Some(status) => {
-            let status = status.dimmed();
             format!("{CLEAR_ROWS}{line}\r\n{STATUS_INDENT}{status}\x1b[1A\r")
         }
         None => format!("{CLEAR_ROWS}{line}"),
     }
+}
+
+/// Builds the output of one tick with rows below the status row. The cursor
+/// returns to the first row, so that the next tick and clearing, which erase
+/// everything below it, need not know how many rows there were.
+fn frame_with_rows(
+    line: &str,
+    status: Option<&str>,
+    rows: &[String],
+    (width, height): (usize, usize),
+) -> String {
+    // A row that does not fit would scroll the first one out of reach
+    let above = 1 + usize::from(status.is_some());
+    let count = rows.len().min(height.saturating_sub(above));
+    if count == 0 {
+        return frame(line, status);
+    }
+
+    let mut output = format!("{CLEAR_ROWS}{line}");
+    if let Some(status) = status {
+        output.push_str(&format!("\r\n{STATUS_INDENT}{status}"));
+    }
+    // Some terminals draw a character wider than it is measured
+    output.push_str(WRAP_OFF);
+    for row in rows.iter().take(count) {
+        let row = console::truncate_str(row, max_row_width(width), "");
+        output.push_str(&format!("\r\n{row}"));
+        if row.contains('\x1b') {
+            output.push_str(RESET_STYLE);
+        }
+    }
+    let up = count + above - 1;
+    output.push_str(&format!("{WRAP_ON}\x1b[{up}A\r"));
+    output
 }
 
 /// Builds the row with the animation. A hint is more important than the way to
@@ -179,6 +327,7 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
         message: String,
         hint: Arc<Mutex<Option<String>>>,
         status: Arc<Mutex<Vec<StatusPart>>>,
+        rows: Arc<Mutex<Vec<String>>>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
@@ -204,17 +353,17 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
                 let tick_index = ((elapsed.as_millis() / TICK_DURATION_MS as u128)
                     % TICKS.len() as u128) as usize;
                 let tick = TICKS.get(tick_index).unwrap_or(&"⠋");
-                let width = terminal_width();
+                let size = terminal_size();
                 let hint = lock(&hint).clone();
-                let line = styled_loader_line(tick, &message, hint.as_deref(), elapsed, width);
+                let line = styled_loader_line(tick, &message, hint.as_deref(), elapsed, size.0);
 
                 {
                     let _draw = lock(&thread_draw);
                     if !stop_signal.load(Ordering::Acquire)
                         && !paused_signal.load(Ordering::Acquire)
                     {
-                        let status = status_text(&lock(&status), width);
-                        let frame = frame(&line, status.as_deref());
+                        let status = status_text(&lock(&status), size.0);
+                        let frame = frame_with_rows(&line, status.as_deref(), &lock(&rows), size);
                         let _ = thread_printer.write_err(frame.as_bytes());
                         let _ = thread_printer.flush_err();
                     }
@@ -305,7 +454,7 @@ impl<P: ConsoleWriter> Drop for ActiveSpinner<P> {
 /// - Less than 1 minute: "01s", "02s", etc.
 /// - Less than 1 hour: "1:01m", "1:59m", etc.
 /// - 1 hour or more: "1:01h", "2:30h", etc.
-fn format_elapsed_time(duration: Duration) -> String {
+pub fn format_elapsed_time(duration: Duration) -> String {
     let total_seconds = duration.as_secs();
     if total_seconds < 60 {
         format!("{:02}s", total_seconds)
@@ -324,7 +473,7 @@ fn format_elapsed_time(duration: Duration) -> String {
 ///
 /// Renders the loader through a resize-safe manual terminal writer that clears
 /// and redraws a truncated line on each tick, and below it the status row if
-/// there is one. Accumulated time is
+/// there is one, followed by any other rows. Accumulated time is
 /// preserved across start/stop cycles so paused output can resume without
 /// resetting the elapsed timer.
 pub struct SpinnerManager<P: ConsoleWriter> {
@@ -336,6 +485,8 @@ pub struct SpinnerManager<P: ConsoleWriter> {
     hint: Arc<Mutex<Option<String>>>,
     /// Parts of the status row, read by the render thread on every tick.
     status: Arc<Mutex<Vec<StatusPart>>>,
+    /// Rows below the status row, read by the render thread on every tick.
+    rows: Arc<Mutex<Vec<String>>>,
     printer: Arc<P>,
     /// Whether stderr is a terminal. When false, the spinner thread is never
     /// started and no ANSI escape codes are emitted, keeping piped output
@@ -354,6 +505,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             message: None,
             hint: Default::default(),
             status: Default::default(),
+            rows: Default::default(),
             printer,
             is_terminal: std::io::stderr().is_terminal(),
         }
@@ -398,6 +550,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             word,
             self.hint.clone(),
             self.status.clone(),
+            self.rows.clone(),
         );
         self.spinner = Some(spinner);
 
@@ -462,6 +615,19 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         *lock(&self.status) = parts;
     }
 
+    /// Sets the rows below the status row. They appear with the next tick and
+    /// stay when the spinner is stopped and started again. Rows that are wider
+    /// than the terminal are cut, and rows that do not fit into its height are
+    /// left out.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - One line of text each, without control characters except
+    ///   styles; an empty list removes the rows
+    pub fn set_rows(&mut self, rows: Vec<String>) {
+        *lock(&self.rows) = rows;
+    }
+
     /// Sets a hint that is shown in bold next to the animation. It appears with
     /// the next tick and stays when the spinner is stopped and started again.
     ///
@@ -472,7 +638,8 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         *lock(&self.hint) = hint;
     }
 
-    /// Resets the elapsed time to zero and removes the hint and the status row.
+    /// Resets the elapsed time to zero and removes the hint, the status row and
+    /// the rows below it.
     /// Call this when starting a completely new task/conversation.
     pub fn reset(&mut self) {
         self.accumulated_elapsed = Duration::ZERO;
@@ -480,6 +647,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         self.message = None;
         self.set_hint(None);
         self.set_status(Vec::new());
+        self.set_rows(Vec::new());
     }
 
     /// Writes a line to stdout, suspending the spinner if active.
@@ -555,7 +723,8 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::{
-        SpinnerManager, StatusPart, format_elapsed_time, frame, status_text, styled_loader_line,
+        SpinnerManager, StatusPart, Tone, fit_parts, format_elapsed_time, frame, frame_with_rows,
+        status_text, styled_loader_line,
     };
 
     /// A simple printer that writes directly to stdout/stderr.
@@ -753,7 +922,7 @@ mod tests {
     fn test_status_text_shortens_a_part_before_leaving_it_out() {
         let fixture = vec![
             StatusPart::new("directory", 1),
-            StatusPart::new("speed (average)", 2).short("speed"),
+            StatusPart::new("speed (average)", 2).short(StatusPart::new("speed", 2)),
             StatusPart::new("context", 3),
         ];
 
@@ -775,6 +944,36 @@ mod tests {
         let actual = status_text(&fixture, 20);
 
         let expected = Some("a long dir".to_string());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_parts_keep_their_tones_when_they_are_cut() {
+        let fixture = [
+            StatusPart::new("directory", 1),
+            StatusPart::new("ctx ", 2)
+                .then("12.3k", Tone::Normal)
+                .then("/200.0k", Tone::Muted),
+        ];
+
+        let actual = [80, 16, 7].map(|width| fit_parts(&fixture, width));
+
+        let text = |text: &str, tone| (text.to_string(), tone);
+        let expected = [
+            vec![
+                text("directory", Tone::Muted),
+                text(" · ", Tone::Muted),
+                text("ctx ", Tone::Muted),
+                text("12.3k", Tone::Normal),
+                text("/200.0k", Tone::Muted),
+            ],
+            vec![
+                text("ctx ", Tone::Muted),
+                text("12.3k", Tone::Normal),
+                text("/200.0k", Tone::Muted),
+            ],
+            vec![text("ctx ", Tone::Muted), text("12.", Tone::Normal)],
+        ];
         assert_eq!(actual, expected);
     }
 
@@ -809,6 +1008,117 @@ mod tests {
             "\r\x1b[Jline".to_string(),
         );
         assert_eq!(actual, expected);
+    }
+
+    fn fixture_rows() -> Vec<String> {
+        ["one", "two", "three"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn test_frame_returns_to_first_row_with_any_number_of_rows() {
+        colored::control::set_override(false);
+        let fixture = fixture_rows();
+        let draw = |status, count: usize| {
+            frame_with_rows("line", status, &fixture[..count], (80, 24)).replace('\x1b', "^")
+        };
+
+        let actual = [
+            draw(Some("status"), 3),
+            draw(Some("status"), 1),
+            draw(None, 2),
+        ];
+
+        let expected = [
+            "\r^[Jline\r\n  status^[?7l\r\none\r\ntwo\r\nthree^[?7h^[4A\r",
+            "\r^[Jline\r\n  status^[?7l\r\none^[?7h^[2A\r",
+            "\r^[Jline^[?7l\r\none\r\ntwo^[?7h^[2A\r",
+        ]
+        .map(String::from);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_frame_without_rows_is_the_frame_of_the_status() {
+        let actual =
+            [Some("status"), None].map(|status| frame_with_rows("line", status, &[], (80, 24)));
+
+        let expected = [Some("status"), None].map(|status| frame("line", status));
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_frame_leaves_out_rows_that_do_not_fit_into_the_height() {
+        let fixture = fixture_rows();
+
+        let actual = [5, 4, 3, 2, 1, 0]
+            .map(|height| frame_with_rows("line", Some("status"), &fixture, (80, height)))
+            .map(|frame| frame.matches("\r\n").count());
+
+        let expected = [4, 3, 2, 1, 1, 1];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_frame_cuts_wide_rows_and_ends_their_style() {
+        let fixture = [
+            "\x1b[2m漢字漢字漢字漢字漢字\x1b[0m".to_string(),
+            "x".repeat(200),
+        ];
+
+        let actual = frame_with_rows("line", None, &fixture, (20, 24)).replace('\x1b', "^");
+
+        let expected =
+            "\r^[Jline^[?7l\r\n^[2m漢字漢字漢字^[0m^[0m\r\nxxxxxxxxxxxx^[?7h^[2A\r".to_string();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_spinner_draws_changed_rows_and_removes_them() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        fixture_spinner.set_terminal_for_testing(true);
+        fixture_spinner.set_rows(fixture_rows());
+
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.set_rows(vec!["two".to_string()]);
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.set_rows(Vec::new());
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.stop(None).unwrap();
+
+        let output = fixture_printer.output().1;
+        // One count of line breaks for each frame, without repeated ones
+        let mut actual: Vec<_> = output
+            .split("\r\x1b[J")
+            .filter(|frame| !frame.is_empty())
+            .map(|frame| frame.matches("\r\n").count())
+            .collect();
+        actual.dedup();
+        let expected = vec![3, 1, 0];
+        assert_eq!(actual, expected);
+        assert!(output.ends_with("\r\x1b[J"));
+    }
+
+    #[test]
+    fn test_spinner_writes_no_rows_while_paused_or_after_reset() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        fixture_spinner.set_terminal_for_testing(true);
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        fixture_spinner.pause();
+        let before = fixture_printer.output().1;
+
+        fixture_spinner.set_rows(fixture_rows());
+        std::thread::sleep(Duration::from_millis(200));
+        let paused = fixture_printer.output().1;
+        fixture_spinner.reset();
+        fixture_spinner.resume();
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.stop(None).unwrap();
+
+        assert_eq!(paused, before);
+        assert!(!fixture_printer.output().1.contains("two"));
     }
 
     #[test]

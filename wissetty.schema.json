@@ -4,6 +4,11 @@
   "description": "Top-level Wissetty configuration merged from all sources (defaults, file,\nenvironment).",
   "type": "object",
   "properties": {
+    "agent_view": {
+      "description": "Experimental: whether each subagent has a row below the status line and\na live view, instead of writing to the main output. Commands of\nsubagents then run without a terminal. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "agent_worktree": {
       "description": "Experimental: whether the main agent can create a git worktree next to\nthe repository and work there when it is asked to. Defaults to `false`.",
       "type": "boolean",

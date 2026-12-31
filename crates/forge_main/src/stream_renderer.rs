@@ -79,7 +79,16 @@ impl<P: ConsoleWriter + 'static> SharedSpinner<P> {
             .set_hint(hint)
     }
 
-    /// Resets the stopwatch to zero and removes the hint and the status row.
+    /// Sets the rows below the status row; an empty list removes them.
+    pub fn set_rows(&self, rows: Vec<String>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_rows(rows)
+    }
+
+    /// Resets the stopwatch to zero and removes the hint, the status row and
+    /// the rows below it.
     pub fn reset(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).reset()
     }
