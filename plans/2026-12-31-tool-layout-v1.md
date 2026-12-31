@@ -12,7 +12,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Status
 
-- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header
+- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too
 - **Next:** fourth trial by the user with a real model, then the pull request and the removal of this plan
 - **Open questions:** none
 

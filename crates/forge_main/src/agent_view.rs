@@ -1125,7 +1125,8 @@ mod tests {
             event: SubagentEvent::Started {
                 parent: fixture.ids[0],
                 agent: AgentId::new("sage"),
-                task: "Compare the parsers".to_string(),
+                task: "Compare the parsers\n\nRead both\nList the differences\nBe short\nAnswer"
+                    .to_string(),
                 is_fork: false,
             },
         })));

@@ -27,13 +27,13 @@ Fix the tests
 
 ✗ SAGE  no answer                                  TIME
 
-● SAGE [Agent]  Compare the parsers                TIME
+● SAGE [Agent]                                     TIME
+  │ Compare the parsers
+  │ Read both
+  │ List the differences
+  │ … +2 lines
 
 Done
-
-
-
-
 
 
 

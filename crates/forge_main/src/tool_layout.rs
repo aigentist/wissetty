@@ -36,7 +36,16 @@ fn hidden_lines(count: usize) -> String {
 /// * `width` - Columns that the rows can use
 pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
     // The layout leaves the last column free, which `width` does not contain
-    let text = ToolLayout::default().show_title(None, title, width + 1);
+    let columns = width + 1;
+    let mut layout = ToolLayout::default();
+    let is_failure = matches!(title.category, Category::Error | Category::Blocked);
+    let text = match title.header.clone() {
+        Some(mut header) if header.kind == CallKind::Agent && !is_failure => {
+            let task = header.parameters.take().unwrap_or_default();
+            layout.start_agent(0, header, &task, columns, title.timestamp)
+        }
+        _ => layout.show_title(None, title, columns),
+    };
     wrap_all(&text, width, WrapMode::Words)
 }
 

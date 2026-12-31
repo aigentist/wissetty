@@ -46,7 +46,7 @@ tool_layout = true
 - Output stands behind `│`. The agent gets it without this sign.
 - The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
 - Reasoning is always shown whole, below its own header.
-- The task of a subagent is shortened to three lines. Start Wissetty with `--verbose` to see everything.
+- The task of a subagent stands below its header, shortened to three lines. Start Wissetty with `--verbose` to see everything.
 
 | Sign | Meaning |
 | --- | --- |
@@ -60,7 +60,7 @@ tool_layout = true
 
 The header is printed before the call runs, so a failure appears below the output and does not change the header. If something else was printed in between, the failure gets its own header.
 
-With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task. Without the agent view, commands of subagents can ask you for input as before.
+With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task of the agent at the top. The task of an agent that this agent starts is always shortened there; its own view shows it whole. Without the agent view, commands of subagents can ask you for input as before.
 
 The variable `NO_COLOR` turns the colours off; the signs stay.
 
