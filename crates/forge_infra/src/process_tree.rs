@@ -96,13 +96,12 @@ fn process_ids() -> Vec<nix::unistd::Pid> {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
-            .map(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .split_whitespace()
-                    .map(String::from)
-                    .collect()
-            })
+            .ok()
+            .and_then(|output| String::from_utf8(output.stdout).ok())
             .unwrap_or_default()
+            .split_whitespace()
+            .map(String::from)
+            .collect()
     };
     names
         .iter()
