@@ -13,6 +13,7 @@ Ways to limit the risk:
 - Keep your work in Git and review the changes before you commit.
 - Use `sage` for questions. It has no tools that change files or run commands.
 - Use `--sandbox <name>` to keep changes in a separate Git worktree. This separates files and branches; it does not limit access.
+- With the experimental [agent for editors](experimental/acp.md), your editor starts Wissetty, chooses its directory, can add MCP servers and answers the permission questions. Some editors accept these questions without asking you.
 - With the experimental [worktree for the agent](experimental/agent-worktree.md), the file tools cannot change your working copy while the agent works in a worktree. Shell commands and MCP tools still can.
 - Turn on [restricted mode](#restricted-mode-and-permission-rules), so that Wissetty asks before it changes files or runs commands.
 - For real isolation, run Wissetty in a container, a virtual machine or a separate user account.

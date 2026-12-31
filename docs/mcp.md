@@ -29,6 +29,8 @@ Below the question you see the settings of every server in the file, such as its
 
 Wissetty remembers both answers in `.mcp_trust.json` in the data directory and asks again when the file changes. If you close the question without an answer, or there is no terminal, for example in a script, the file is not used this time, and Wissetty asks at the next start. To use a project server in a script, accept the file once in a terminal. To change an answer, delete the entry from `.mcp_trust.json`. Your user configuration is always trusted.
 
+With the experimental [agent for editors](experimental/acp.md), your editor can also give Wissetty its own MCP servers. They are used only in that chat and need no trust question, because you set them up in the editor.
+
 ## Connect local and remote servers
 
 ```json

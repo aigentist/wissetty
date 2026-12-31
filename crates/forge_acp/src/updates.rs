@@ -16,6 +16,7 @@ struct OpenCall {
     id: ToolCallId,
     call: ToolCallFull,
     title: String,
+    has_own_title: bool,
     output: String,
     is_refused: bool,
 }
@@ -179,7 +180,14 @@ impl Updates {
         let id = self.next_id();
         let started = convert::tool_call(id.to_string(), &call);
         let title = started.title.clone();
-        self.call = Some(OpenCall { id, call, title, output: String::new(), is_refused: false });
+        self.call = Some(OpenCall {
+            id,
+            call,
+            title,
+            has_own_title: false,
+            output: String::new(),
+            is_refused: false,
+        });
         vec![SessionUpdate::ToolCall(started)]
     }
 
@@ -212,7 +220,9 @@ impl Updates {
                 open.is_refused = true;
                 Vec::new()
             }
-            (Some(open), _) => {
+            // The first title names the call, a later one tells what happened
+            (Some(open), _) if !open.has_own_title => {
+                open.has_own_title = true;
                 open.title = text.clone();
                 let fields = ToolCallUpdateFields::new().title(text);
                 vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
@@ -221,7 +231,7 @@ impl Updates {
                 ))]
             }
             (None, Category::Debug) => Vec::new(),
-            (None, _) => paragraph(&text),
+            _ => paragraph(&text),
         }
     }
 
@@ -443,6 +453,35 @@ mod tests {
                 "t-1",
                 ToolCallUpdateFields::new().title("Execute ls".to_string()),
             ),
+            update(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .title("Execute ls".to_string())
+                    .status(ToolCallStatus::Completed)
+                    .content(vec![ToolCallContent::from("```\na.txt\n```")]),
+            ),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_later_title_does_not_rename_the_call() {
+        let mut fixture = fixture();
+        run(
+            &mut fixture,
+            vec![start(shell()), TitleFormat::debug("Execute ls").into()],
+        );
+        let actual = run(
+            &mut fixture,
+            vec![
+                TitleFormat::debug("Permissions Update")
+                    .sub_title("rules.yaml")
+                    .into(),
+                end("a.txt"),
+            ],
+        );
+        let expected = vec![
+            chunk("\n\nPermissions Update rules.yaml\n\n"),
             update(
                 "t-1",
                 ToolCallUpdateFields::new()
