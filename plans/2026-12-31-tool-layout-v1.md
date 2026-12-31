@@ -2,59 +2,55 @@
 
 ## Objective
 
-Implement issue #423 as the experiment `tool_layout`, off by default. In the terminal every tool call, MCP call and agent call gets the same one-line header (coloured sign, bold name, short parameters, time). Its details stand below behind `│`. Calls of a subagent are indented below it, failed and blocked calls are visible, and reasoning has a header and is shortened. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
+Implement issue #423 as the experiment `tool_layout`, off by default. Every tool, MCP and agent call gets the same one-line header with its details below behind `│`, subagent calls are indented, failures are visible and reasoning is shortened. Only the display changes: the model gets the same text, and nothing changes while the setting is off.
 
 ## Out of Scope
 
 - Syntax highlighting of commands, MCP results as JSON or Markdown, clickable paths (#389)
-- Rows and live view of the agent view (#236); its line about a started subagent on the main screen does get the new header
+- Rows and live view of the agent view (#236)
 - Output of `:` commands and of commands that the user runs
 
 ## Status
 
 - **Done:** research, plan
-- **Next:** review of the plan, then task 1
+- **Next:** second review of the plan, then task 1
 - **Open questions:** none
 
 ## Implementation Plan
 
-- [ ] 1. Add the experiment `ToolLayout` with the setting `tool_layout` in `crates/forge_domain/src/experiment.rs`, `crates/forge_config/src/config.rs:347`, `crates/forge_config/.wissetty.toml:34` and `wissetty.schema.json`. Test: extend the test of the experiments in `crates/forge_config/src/reader.rs:563`.
-- [ ] 2. Give `TitleFormat` in `crates/forge_domain/src/chat_response.rs:230` an optional kind (read, change, remove, run, agent, MCP) and `Category` the value `Blocked`, which the old display shows like `Error`. Set the kind in `crates/forge_app/src/fmt/fmt_input.rs`, for MCP in `crates/forge_app/src/tool_registry.rs:354` and for agents in `crates/forge_app/src/agent_executor.rs:86` and `crates/forge_main/src/agent_threads.rs:190`. Tests: kinds in the tests of `fmt_input.rs`; the old display in `crates/forge_main/src/title_display.rs` ignores the kind.
-- [ ] 3. Replace the plain thread id of a chat request, the orchestrator and the tool context by a thread with id, depth and whether its commands run detached. The agent view asks for a detached thread as today; the new layout without the agent view asks for an attached one. `detached_thread` in `crates/forge_domain/src/tools/call/context.rs:74` returns only detached ones. In `crates/forge_app/src/agent_executor.rs` an attached subagent forwards the same selection of events as without a thread, wrapped with its thread, and also reports its end for the status line. Tests: next to the thread tests at `crates/forge_app/src/agent_executor.rs:659`, for selection, depth of a nested subagent, and a command that is not detached.
-- [ ] 4. Replace the flag `silent` of `CommandInfra::execute_command` and `ShellService::execute` by an enum: silent, plain, or behind `│` at a depth. `crates/forge_app/src/tool_executor.rs:382` chooses the last one while the setting is on. In `crates/forge_infra/src/executor.rs:219` a writer puts the plain, uncoloured prefix before the first character of a line, also after a carriage return, with one state for both output streams. The captured output stays unchanged. Tests: lines split over several writes, `\r`, `\r\n`, both streams, missing last newline, and equal captured output with and without prefix.
-- [ ] 5. While the setting is on, report the end of a command with an exit code other than 0 as an error title from `crates/forge_app/src/tool_executor.rs:399`, and a call blocked by a hook in `crates/forge_app/src/command_hooks.rs:112` as the title of the call with the category `Blocked` and the reason as its output. Tests: messages with the setting on and off in both files; the result for the model is equal.
-- [ ] 6. Add `crates/forge_main/src/tool_layout.rs`, which turns titles, output and results into text for a given width and remembers the last header and the running subagents. It draws the header, moves the rest of a long or multi-line parameter below it, limits an agent prompt to three lines and `… +N lines` unless `--verbose` is set, indents by depth, names the agent in each header while several subagents run at the same depth, and shows a failure as described in Decisions. Tests: one snapshot-like test for each case of the issue, one of them without colours.
-- [ ] 7. Use it in `crates/forge_main/src/ui.rs`: request the thread in `on_chat`, route attached subagent events through `handle_chat_response` instead of the panel, also in `write_message` and `show_deferred`, and acknowledge every `ToolCallStart` inside them. Keep the old path untouched while the setting is off. Tests: `crates/forge_main/tests/tool_layout.rs` in the way of `crates/forge_main/tests/agent_view.rs`, with a shell call that fails, a subagent that runs a command, a command that reads an answer from the terminal, and the same scripted turn with the setting off.
-- [ ] 8. Give `StreamingWriter` in `crates/forge_main/src/stream_renderer.rs:140` a layout for reasoning: header `✻ Thinking`, indent of two spaces with a renderer that is narrower by the same amount, the first three lines and `… +N lines`, everything with `--verbose`. Tests: short, long and verbose reasoning, reasoning followed by an answer, and unchanged output while off.
-- [ ] 9. Document it: `docs/experimental/tool-layout.md`, a row and the example list in `docs/experimental/README.md`, `docs/configuration.md:90`, and a record in `docs/decisions/` with the decisions below. Remove this plan before the merge.
-- [ ] 10. Try it with `scripts/dev.sh --data` and a temporary directory, then run all quality checks.
+- [ ] 1. Add the experiment `ToolLayout` with the setting `tool_layout` in `crates/forge_domain/src/experiment.rs`, `crates/forge_config/src/config.rs:347`, `crates/forge_config/.wissetty.toml:34` and `wissetty.schema.json`. Test: extend `crates/forge_config/src/reader.rs:563`.
+- [ ] 2. Give `TitleFormat` in `crates/forge_domain/src/chat_response.rs:230` an optional kind (read, change, remove, run, agent, MCP) and `Category` the value `Blocked`, which the old display shows like `Error`. Set the kind in `crates/forge_app/src/fmt/fmt_input.rs`, for `Create` of a plan in `fmt_output.rs`, for agents in `crates/forge_app/src/agent_executor.rs:86` and for MCP in `crates/forge_app/src/tool_registry.rs:354`. While the setting is on, an MCP title has the tool as its name; its arguments are still shown only in restricted mode. Tests: kinds in `fmt_input.rs`; the old display in `crates/forge_main/src/title_display.rs` ignores the kind.
+- [ ] 3. Replace the plain thread id of a chat request, the orchestrator and the tool context by a thread with id, depth and whether the commands of its subagents run detached. The main agent is never detached. `on_chat` asks for detached subagents only when the agent view really starts, otherwise the new layout asks for attached ones. `detached_thread` in `crates/forge_domain/src/tools/call/context.rs:74` follows this. In `crates/forge_app/src/agent_executor.rs` an attached subagent forwards the events that are forwarded without a thread and also `ToolOutput`, wrapped with its thread, and reports its end. Tests: next to the thread tests at `crates/forge_app/src/agent_executor.rs:659`, for selection, nested depth, and commands that are not detached.
+- [ ] 4. Replace the flag `silent` of `CommandInfra::execute_command` and `ShellService::execute` by an enum: silent, plain, or behind `│` at a depth. `crates/forge_app/src/tool_executor.rs:382` chooses the last one while the setting is on. In `crates/forge_infra/src/executor.rs:219` a writer puts the plain, uncoloured prefix before the first character of a line, also after a carriage return. Both output streams share its state, which also closes an unfinished last line of either stream. The captured output stays unchanged. Tests: lines split over several writes, `\r`, `\r\n`, both streams, only stderr without a last newline, and equal captured output with and without prefix.
+- [ ] 5. While the setting is on, send three more events for the display. `tool_executor.rs:399`: an error title for an exit code other than 0. `crates/forge_app/src/command_hooks.rs:112`: a blocked call as its title with `Blocked` and the reason as output. `AgentExecutor::execute`: an error title with the name of the agent and the first line of the error, for every failure that the agent view does not show, also before the start. In `tool_registry.rs`, announce a shell call again after its title, as for a question, so that it waits until the title is shown. Tests: events with the setting on and off; the result for the model is equal.
+- [ ] 6. Add `crates/forge_main/src/tool_layout.rs`, which turns titles, output and results into text for a given width and remembers the last header and the running subagents. It draws the header, moves the rest of a long or multi-line parameter below it, limits an agent prompt to three lines and `… +N lines` unless `--verbose` is set, indents by depth, names the agent in each header while more than one subagent runs, and shows a failure as described in Decisions. Prompts and titles go through the cleaner of `agent_threads.rs:161`. Tests: one for each case of the issue, one of them without colours.
+- [ ] 7. Use it in `crates/forge_main/src/ui.rs`: route the events of attached subagents through `handle_chat_response` instead of the panel, and defer them in `write_message` and `show_deferred` like those of the main agent. Acknowledge a `ToolCallStart` inside them when it is shown, not when it is deferred. With the agent view, draw the start of a subagent from its original task instead of `started_title`. Keep the old path untouched while the setting is off. Tests: in `ui.rs` for routing and acknowledgement; terminal input is part of task 10.
+- [ ] 8. Give `StreamingWriter` in `crates/forge_main/src/stream_renderer.rs:140` a layout for reasoning: header `✻ Thinking`, indent of two spaces, narrower renderer, the first three lines and `… +N lines`, everything with `--verbose`. Tests: short, long and verbose reasoning, and unchanged output while off.
+- [ ] 9. Document it: `docs/experimental/tool-layout.md`, a row and the example list in `docs/experimental/README.md`, `docs/configuration.md:90`, and a record in `docs/decisions/` with the decisions below.
+- [ ] 10. Try it with `scripts/dev.sh --data` and a temporary directory: a failing command, one that reads an answer, a progress bar, parallel subagents that run commands, all with and without the agent view, `NO_COLOR` and the setting. Then run all quality checks.
 
 ## Verification Criteria
 
-- With the setting off, the output of a scripted turn is the same as before.
+- With the setting off, the output is the same as before.
 - With it on, each case of the issue looks as described, also with `NO_COLOR`.
-- A command that asks for input still gets the answer, and a progress bar with `\r` stays on one line.
-- The text that the model gets is equal with the setting on and off.
+- A command that asks for input or draws a progress bar still works.
 - `:experiments` lists the experiment.
 
 ## Decisions
 
-- **The header is not changed afterwards.** It is printed before the call runs, because the output of a command follows live. A failure is therefore a red line `✗` directly below the output of the call, with the exit code or the first line of the error. If another header was printed in between, or the call failed before it had one, the failure gets its own header with `✗` and the name. This differs from the sketch in the issue, where `✗` replaces the sign.
-- **An error title sent during a call counts as its failure,** so that the same error is not shown twice, for example after `Permission Denied`.
-- **Subagents use the existing threads,** which already carry start, end, name and nesting.
-- **The prefix has no colour,** because resetting it would end a colour that the command has set for several lines.
+- **The header is not changed afterwards.** It is printed before the call runs, because the output of a command follows live. A failure is therefore a red line `✗` directly below the output of the call, with the exit code or the first line of the error. If another header was printed in between, or the call failed before it had one, the failure gets its own header with `✗` and the name. This differs from the sketch in the issue.
+- **An error title sent during a call counts as its failure,** so that no error is shown twice.
+- **Subagents use the existing threads,** which already carry start, end, name and nesting. Their commands stay attached without the agent view, because they could not ask for input otherwise.
+- **The prefix has no colour,** because resetting it would end a colour of the command.
 
 ## Potential Risks and Mitigations
 
 1. **A `ToolCallStart` inside a subagent event is not acknowledged and the turn hangs**
-   Mitigation: attached events take the same path as today after unwrapping; the end-to-end test runs a command in a subagent.
-2. **Commands of subagents lose the terminal**
-   Mitigation: only a detached thread runs them without it; task 3 tests this.
-3. **Known limits**
+   Mitigation: attached events take the same path as today after unwrapping; tasks 7 and 10 test this.
+2. **Known limits**
    Mitigation: described on the page of the experiment. A line that the terminal wraps has no `│` on its next rows, a program that moves the cursor can overwrite it, and output of commands from parallel subagents can stand below the header of another one, as today.
 
 ## Alternative Approaches
 
-1. Print the header only when the call has ended: `✗` could replace the sign, but a running command would have no header and its output could not be shown live.
-2. Move the cursor back to change the sign: breaks when the output has scrolled, or is written to a file.
-3. Run commands of subagents detached: they could no longer ask for input.
+1. Print the header only when the call has ended: `✗` could replace the sign, but live output would have no header.
+2. Move the cursor back to change the sign: breaks when the output has scrolled.
