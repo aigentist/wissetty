@@ -58,7 +58,7 @@ impl Terminal {
         self.wait_until("the selection", || {
             self.key("Down");
             std::thread::sleep(Duration::from_millis(300));
-            self.screen().contains(&format!("❯ {ROW}"))
+            self.screen().contains(&format!("❯ ● {ROW}"))
         });
         self.key("Enter");
         self.wait_for_text(FOOTER);
@@ -315,7 +315,7 @@ fn test_many_subagents_run_together() {
     fixture.wait_until("a selection", || {
         fixture.key("Down");
         std::thread::sleep(Duration::from_millis(300));
-        fixture.screen().contains("❯ WISSETTY · Part")
+        fixture.screen().contains("❯ ● WISSETTY · Part")
     });
     fixture.key("Enter");
     fixture.wait_for_text(FOOTER);

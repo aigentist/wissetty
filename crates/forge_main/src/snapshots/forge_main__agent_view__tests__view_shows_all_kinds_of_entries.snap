@@ -2,7 +2,7 @@
 source: crates/forge_main/src/agent_view.rs
 expression: actual
 ---
-1/2 SAGE · Find the **c… · running · 00s · ctx 12.3k/200.0k
+1/2 ● SAGE · Find the **callers**… · 00s · ctx 12.3k/200.0k
 ───────────────────────────────────────────────────────────
 Prompt
 Find the callers of foo

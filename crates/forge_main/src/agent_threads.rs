@@ -7,7 +7,7 @@ use forge_domain::{
     AgentId, ChatResponse, ChatResponseContent, InterruptionReason, SubagentEvent, ThreadId,
     TitleFormat, ToolResult,
 };
-use forge_spinner::{StatusPart, format_elapsed_time, join_parts, max_row_width};
+use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts, max_row_width};
 
 use crate::status_line::StatusLine;
 
@@ -381,11 +381,12 @@ pub enum ThreadState {
 }
 
 impl ThreadState {
-    fn as_str(self) -> &'static str {
+    /// The shapes differ, so that the state is visible without colors.
+    fn symbol(self) -> (&'static str, Tone) {
         match self {
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
+            Self::Running => ("● ", Tone::Active),
+            Self::Done => ("✓ ", Tone::Muted),
+            Self::Failed => ("✗ ", Tone::Error),
         }
     }
 }
@@ -438,26 +439,33 @@ impl AgentThread {
         self.is_open
     }
 
-    /// Describes the thread on one line in the form of the status row: name,
-    /// task, state, duration, context and speed. The task gets the columns that
+    /// Describes the thread on one line in the form of the status row: state,
+    /// name, task, duration, context and speed. The task gets the columns that
     /// the others leave.
     ///
     /// # Arguments
     ///
     /// * `width` - The columns that the text can use
     /// * `now` - The current time
-    pub fn summary(&self, width: usize, now: DateTime<Utc>) -> String {
+    /// * `is_selected` - Whether the name and the task stand out
+    pub fn summary(&self, width: usize, now: DateTime<Utc>, is_selected: bool) -> String {
         let name = console::truncate_str(&self.agent, MAX_NAME_WIDTH, "…");
         let name = if self.is_fork {
             format!("{name} [Fork]")
         } else {
             name.into_owned()
         };
-        let mut parts = vec![
-            StatusPart::new(name, 10),
-            StatusPart::new(self.state.as_str(), 9),
-            StatusPart::new(format_elapsed_time(self.elapsed(now)), 8),
-        ];
+        let (name_tone, task_tone) = match (is_selected, self.state) {
+            (true, _) => (Tone::Strong, Tone::Strong),
+            (false, ThreadState::Running) => (Tone::Normal, Tone::Muted),
+            (false, _) => (Tone::Muted, Tone::Muted),
+        };
+        let (symbol, symbol_tone) = self.state.symbol();
+        let mut parts = vec![StatusPart::with_tone(symbol, symbol_tone, 10).then(name, name_tone)];
+        if self.state == ThreadState::Failed {
+            parts.push(StatusPart::with_tone("failed", Tone::Error, 9));
+        }
+        parts.push(StatusPart::new(format_elapsed_time(self.elapsed(now)), 8));
         parts.extend(self.status.parts());
 
         let used = console::measure_text_width(&join_parts(&parts, usize::MAX));
@@ -465,7 +473,7 @@ impl AgentThread {
         let free = width.saturating_sub(used + separator);
         if free >= MIN_TASK_WIDTH && !self.task.is_empty() {
             let task = console::truncate_str(&self.task, free, "…");
-            parts.insert(1, StatusPart::new(task, 1));
+            parts.insert(1, StatusPart::with_tone(task, task_tone, 1));
         }
         join_parts(&parts, width)
     }
@@ -816,17 +824,18 @@ impl AgentThreads {
             .skip(first)
             .take(visible)
             .map(|thread| {
-                let summary = thread.summary(width, now);
-                if self.selected == Some(thread.id) {
-                    format!("{}{}", SELECTED_MARKER.green(), summary.bold())
+                let is_selected = self.selected == Some(thread.id);
+                let summary = thread.summary(width, now, is_selected);
+                if is_selected {
+                    format!("{}{summary}", SELECTED_MARKER.green())
                 } else {
-                    format!("{MARKER}{}", summary.dimmed())
+                    format!("{MARKER}{summary}")
                 }
             })
             .collect();
         if hidden > 0 {
             let more = join_parts(&[StatusPart::new(format!("+{hidden} more"), 1)], width);
-            rows.push(format!("{MARKER}{}", more.dimmed()));
+            rows.push(format!("{MARKER}{more}"));
         }
         rows
     }

@@ -22,16 +22,48 @@ const WRAP_OFF: &str = "\x1b[?7l";
 const WRAP_ON: &str = "\x1b[?7h";
 const RESET_STYLE: &str = "\x1b[0m";
 
+/// How much a text of the status row stands out. Only states and warnings have
+/// a color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tone {
+    /// Descriptions and values that rarely change.
+    Muted,
+    /// Values that change and names of keys.
+    Normal,
+    /// The selected row.
+    Strong,
+    /// Something that works.
+    Active,
+    /// A value that needs attention soon.
+    Warning,
+    /// Something that has failed.
+    Error,
+}
+
+impl Tone {
+    fn paint(self, text: &str) -> String {
+        match self {
+            Self::Muted => text.dimmed(),
+            Self::Normal => text.normal(),
+            Self::Strong => text.bold(),
+            Self::Active => text.green(),
+            Self::Warning => text.yellow(),
+            Self::Error => text.red(),
+        }
+        .to_string()
+    }
+}
+
 /// One part of the status row below the spinner.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StatusPart {
-    text: String,
+    texts: Vec<(String, Tone)>,
     rank: u8,
-    short: Option<String>,
+    short: Option<Box<StatusPart>>,
 }
 
 impl StatusPart {
-    /// Creates a part of the status row.
+    /// Creates a muted part of the status row.
     ///
     /// # Arguments
     ///
@@ -39,16 +71,38 @@ impl StatusPart {
     /// * `rank` - The importance; parts with the lowest rank are left out first
     ///   when the terminal is too narrow
     pub fn new(text: impl Into<String>, rank: u8) -> Self {
-        Self { text: text.into(), rank, short: None }
+        Self::with_tone(text, Tone::Muted, rank)
     }
 
-    /// Sets a shorter text that replaces the text before the part is left out.
+    /// Creates a part of the status row that starts with the given tone.
     ///
     /// # Arguments
     ///
-    /// * `text` - The shorter text, without control characters
-    pub fn short(mut self, text: impl Into<String>) -> Self {
-        self.short = Some(text.into());
+    /// * `text` - The text to show, without control characters
+    /// * `tone` - How much the text stands out
+    /// * `rank` - The importance, as in `new`
+    pub fn with_tone(text: impl Into<String>, tone: Tone, rank: u8) -> Self {
+        Self { texts: vec![(text.into(), tone)], rank, short: None }
+    }
+
+    /// Appends a text to the part, without a separator.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The text to show, without control characters
+    /// * `tone` - How much the text stands out
+    pub fn then(mut self, text: impl Into<String>, tone: Tone) -> Self {
+        self.texts.push((text.into(), tone));
+        self
+    }
+
+    /// Sets a shorter part that replaces this one before it is left out.
+    ///
+    /// # Arguments
+    ///
+    /// * `part` - The shorter part
+    pub fn short(mut self, part: StatusPart) -> Self {
+        self.short = Some(Box::new(part));
         self
     }
 }
@@ -104,21 +158,30 @@ fn status_text(parts: &[StatusPart], terminal_width: usize) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
-/// Joins parts in the form of the status row. Parts with the lowest rank are
-/// shortened or left out until the text fits, and the last one is cut.
+/// Joins and styles parts in the form of the status row. Parts with the lowest
+/// rank are shortened or left out until the text fits, and the last one is cut.
 ///
 /// # Arguments
 ///
 /// * `parts` - The parts in display order
 /// * `max_width` - The columns that the text can use
 pub fn join_parts(parts: &[StatusPart], max_width: usize) -> String {
+    fit_parts(parts, max_width)
+        .iter()
+        .map(|(text, tone)| tone.paint(text))
+        .collect()
+}
+
+fn fit_parts(parts: &[StatusPart], max_width: usize) -> Vec<(String, Tone)> {
     let mut parts = parts.to_vec();
 
     loop {
-        let texts: Vec<_> = parts.iter().map(|part| part.text.as_str()).collect();
-        let text = texts.join(STATUS_SEPARATOR);
-        if parts.len() <= 1 || visible_width(&text) <= max_width {
-            return truncate_to_visible_width(&text, max_width);
+        let separator = [(STATUS_SEPARATOR.to_string(), Tone::Muted)];
+        let texts: Vec<_> = parts.iter().map(|part| part.texts.as_slice()).collect();
+        let texts = texts.join(separator.as_slice());
+        let width: usize = texts.iter().map(|(text, _)| visible_width(text)).sum();
+        if parts.len() <= 1 || width <= max_width {
+            return truncate_texts(texts, max_width);
         }
         let lowest = parts
             .iter()
@@ -128,9 +191,26 @@ pub fn join_parts(parts: &[StatusPart], max_width: usize) -> String {
             .unwrap_or_default();
         let part = parts.remove(lowest);
         if let Some(short) = part.short {
-            parts.insert(lowest, StatusPart::new(short, part.rank));
+            parts.insert(lowest, *short);
         }
     }
+}
+
+fn truncate_texts(texts: Vec<(String, Tone)>, max_width: usize) -> Vec<(String, Tone)> {
+    let mut free = max_width;
+    let mut output = Vec::new();
+    for (text, tone) in texts {
+        let cut = truncate_to_visible_width(&text, free);
+        free -= visible_width(&cut);
+        let is_cut = cut.len() < text.len();
+        if !cut.is_empty() {
+            output.push((cut, tone));
+        }
+        if is_cut {
+            break;
+        }
+    }
+    output
 }
 
 /// Builds the output of one tick. With a status the cursor returns to the
@@ -138,7 +218,6 @@ pub fn join_parts(parts: &[StatusPart], max_width: usize) -> String {
 fn frame(line: &str, status: Option<&str>) -> String {
     match status {
         Some(status) => {
-            let status = status.dimmed();
             format!("{CLEAR_ROWS}{line}\r\n{STATUS_INDENT}{status}\x1b[1A\r")
         }
         None => format!("{CLEAR_ROWS}{line}"),
@@ -163,7 +242,7 @@ fn frame_with_rows(
 
     let mut output = format!("{CLEAR_ROWS}{line}");
     if let Some(status) = status {
-        output.push_str(&format!("\r\n{STATUS_INDENT}{}", status.dimmed()));
+        output.push_str(&format!("\r\n{STATUS_INDENT}{status}"));
     }
     // Some terminals draw a character wider than it is measured
     output.push_str(WRAP_OFF);
@@ -633,8 +712,8 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::{
-        SpinnerManager, StatusPart, format_elapsed_time, frame, frame_with_rows, status_text,
-        styled_loader_line,
+        SpinnerManager, StatusPart, Tone, fit_parts, format_elapsed_time, frame, frame_with_rows,
+        status_text, styled_loader_line,
     };
 
     /// A simple printer that writes directly to stdout/stderr.
@@ -832,7 +911,7 @@ mod tests {
     fn test_status_text_shortens_a_part_before_leaving_it_out() {
         let fixture = vec![
             StatusPart::new("directory", 1),
-            StatusPart::new("speed (average)", 2).short("speed"),
+            StatusPart::new("speed (average)", 2).short(StatusPart::new("speed", 2)),
             StatusPart::new("context", 3),
         ];
 
@@ -854,6 +933,36 @@ mod tests {
         let actual = status_text(&fixture, 20);
 
         let expected = Some("a long dir".to_string());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_parts_keep_their_tones_when_they_are_cut() {
+        let fixture = [
+            StatusPart::new("directory", 1),
+            StatusPart::new("ctx ", 2)
+                .then("12.3k", Tone::Normal)
+                .then("/200.0k", Tone::Muted),
+        ];
+
+        let actual = [80, 16, 7].map(|width| fit_parts(&fixture, width));
+
+        let text = |text: &str, tone| (text.to_string(), tone);
+        let expected = [
+            vec![
+                text("directory", Tone::Muted),
+                text(" · ", Tone::Muted),
+                text("ctx ", Tone::Muted),
+                text("12.3k", Tone::Normal),
+                text("/200.0k", Tone::Muted),
+            ],
+            vec![
+                text("ctx ", Tone::Muted),
+                text("12.3k", Tone::Normal),
+                text("/200.0k", Tone::Muted),
+            ],
+            vec![text("ctx ", Tone::Muted), text("12.", Tone::Normal)],
+        ];
         assert_eq!(actual, expected);
     }
 

@@ -26,7 +26,7 @@ agent_view = true
 
 Without the agent view, everything that subagents do is printed between the output of the main agent. With it, the main output shows one line when a subagent starts, and otherwise only what the main agent does: its reasoning, its tool calls and its answers.
 
-Each subagent, also a [fork](forks.md), has a row below the status line with its name, its task, its time and the size of its context. The row stays until the main agent has finished, so you can also open a subagent that is already done.
+Each subagent, also a [fork](forks.md), has a row below the status line with its name, its task, its time and the size of its context. The sign at the start of the row shows the state: `●` works, `✓` is done and `✗` has failed. The row stays until the main agent has finished, so you can also open a subagent that is already done.
 
 | Key | In the rows | In an open view |
 | --- | --- | --- |

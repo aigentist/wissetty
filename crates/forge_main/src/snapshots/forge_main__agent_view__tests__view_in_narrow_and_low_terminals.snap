@@ -2,7 +2,7 @@
 source: crates/forge_main/src/agent_view.rs
 expression: "actual.join(\"\\n=====\\n\")"
 ---
-1/1 SAGE · running
+1/1 ● SAGE · 00s
 ───────────────────
 A task with several
 words

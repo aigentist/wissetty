@@ -137,7 +137,7 @@ impl StatusLine {
         let part = StatusPart::new(self.generation_speed()?, 4);
         Some(match self.generating.len() {
             0 | 1 => part,
-            _ => part.short(format_speed(self.speed?)),
+            _ => part.short(StatusPart::new(format_speed(self.speed?), 4)),
         })
     }
 
@@ -445,7 +445,10 @@ mod tests {
 
         let actual = fixture.parts();
 
-        let expected = vec![StatusPart::new("~130 tok/s (~65 per agent)", 4).short("~130 tok/s")];
+        let expected = vec![
+            StatusPart::new("~130 tok/s (~65 per agent)", 4)
+                .short(StatusPart::new("~130 tok/s", 4)),
+        ];
         assert_eq!(actual, expected);
     }
 

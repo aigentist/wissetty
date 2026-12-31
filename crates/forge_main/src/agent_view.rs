@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use forge_domain::{ConsoleWriter, ThreadId};
 use forge_markdown_stream::StreamdownRenderer;
-use forge_spinner::{StatusPart, join_parts};
+use forge_spinner::{StatusPart, Tone, join_parts};
 
 use crate::agent_threads::{
     AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction,
@@ -751,24 +751,27 @@ impl<P: ConsoleWriter> View<P> {
     ) -> String {
         let (index, count) = threads.place(thread.id);
         let place = format!("{index}/{count} ");
-        let summary = thread.summary(width.saturating_sub(place.len()), now);
+        let summary = thread.summary(width.saturating_sub(place.len()), now, true);
         if place.len() >= width {
             return String::new();
         }
-        format!("{}{}", place.dimmed(), summary.bold())
+        format!("{}{summary}", place.dimmed())
     }
 
     fn footer(&self, width: usize) -> String {
+        let key = |keys: &str, action: &str, rank| {
+            StatusPart::with_tone(keys, Tone::Normal, rank).then(format!(" {action}"), Tone::Muted)
+        };
         let mut parts = vec![
-            StatusPart::new("esc main", 5),
-            StatusPart::new("←/→ threads", 4),
-            StatusPart::new("↑/↓ pgup/pgdn scroll", 3).short("↑/↓ scroll"),
+            key("esc", "main", 5),
+            key("←/→", "threads", 4),
+            key("↑/↓ pgup/pgdn", "scroll", 3).short(key("↑/↓", "scroll", 3)),
         ];
         parts.extend(self.hint.iter().map(|hint| StatusPart::new(hint, 2)));
         if self.top.is_some() {
-            parts.push(StatusPart::new("more below", 6));
+            parts.push(StatusPart::with_tone("more below", Tone::Normal, 6));
         }
-        join_parts(&parts, width).dimmed().to_string()
+        join_parts(&parts, width)
     }
 }
 
