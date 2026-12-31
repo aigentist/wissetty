@@ -1,11 +1,11 @@
 use std::path::PathBuf;
-use std::pin::pin;
 use std::sync::Arc;
 
 use anyhow::anyhow;
 use forge_domain::{
     ChatResponse, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
 };
+use tokio::sync::Notify;
 use tokio::sync::mpsc::{Receiver, channel};
 
 use crate::fmt::content::FormatContent;
@@ -47,18 +47,26 @@ async fn forward_output<T>(
         let event = SubagentEvent::CommandOutput(piece);
         context.send(ChatResponse::Subagent { thread, event })
     };
-    let mut command = pin!(command);
-    let result = loop {
-        tokio::select! {
-            Some(piece) = pieces.recv() => send(piece).await?,
-            result = &mut command => break result,
+    let ended = Notify::new();
+    let run = async {
+        let result = command.await;
+        ended.notify_one();
+        Ok(result)
+    };
+    // Beside the command, which also has to go on while the UI is slow
+    let forward = async {
+        loop {
+            tokio::select! {
+                piece = pieces.recv() => match piece {
+                    Some(piece) => send(piece).await?,
+                    None => return anyhow::Ok(()),
+                },
+                // A background process can keep the sender and write forever
+                () = ended.notified() => pieces.close(),
+            }
         }
     };
-    // A background process can keep the sender and write forever
-    pieces.close();
-    while let Ok(piece) = pieces.try_recv() {
-        send(piece).await?;
-    }
+    let (result, ()) = tokio::try_join!(run, forward)?;
     result
 }
 
@@ -486,6 +494,35 @@ mod tests {
         let actual = timeout(LIMIT, run).await.unwrap();
 
         assert!(actual.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_command_goes_on_while_the_ui_reads_nothing() {
+        let (ui, mut shown) = channel(1);
+        let context = context(ui);
+        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+        let has_ended = Notify::new();
+        let fixture = async {
+            for _ in 0..3 {
+                sender.send("one".to_string()).await?;
+                tokio::task::yield_now().await;
+            }
+            has_ended.notify_one();
+            Ok("done")
+        };
+        let ui = async {
+            has_ended.notified().await;
+            [shown.recv().await, shown.recv().await, shown.recv().await]
+        };
+
+        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let (result, events) = timeout(LIMIT, async { tokio::join!(run, ui) })
+            .await
+            .unwrap();
+        let actual = (result.unwrap(), events.iter().flatten().count());
+
+        let expected = ("done", 3);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
