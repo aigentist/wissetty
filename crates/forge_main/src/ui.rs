@@ -4964,7 +4964,12 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         if self.layout.is_some() && !has_agent_view {
             chat = chat.thread(AgentThread::new(ThreadId::generate()));
         }
-        let panel = AgentPanel::new(self.spinner.clone(), self.api.clone(), hint);
+        let panel = AgentPanel::new(
+            self.spinner.clone(),
+            self.api.clone(),
+            hint,
+            self.config.tool_layout,
+        );
         let result = self.stream_chat(chat, listener, panel, &mut status).await;
         let result = result.and(self.show_undelivered());
         // Also after an error, so that a later spinner does not show it.

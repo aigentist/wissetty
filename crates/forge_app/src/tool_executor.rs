@@ -387,8 +387,8 @@ impl<
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| self.services.get_environment().cwd.display().to_string());
                 let normalized_cwd = self.normalize_path(cwd);
-                let has_layout = has_layout(&*self.services, context);
-                let display = if has_layout {
+                let has_layout = has_layout(&*self.services);
+                let display = if has_layout && context.detached_thread().is_none() {
                     let depth = context.thread().map_or(0, |thread| thread.depth);
                     OutputDisplay::Indented { depth }
                 } else {

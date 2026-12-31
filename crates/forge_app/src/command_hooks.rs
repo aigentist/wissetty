@@ -77,7 +77,7 @@ pub(crate) async fn call_with_hooks<
     run: impl AsyncFnOnce(Option<ToolCallFull>) -> anyhow::Result<ToolRun>,
 ) -> ToolResult {
     let result = ToolResult::from(call.clone());
-    let has_layout = has_layout(services, context);
+    let has_layout = has_layout(services);
     let fail = async |err: anyhow::Error| {
         if has_layout {
             show_error(context, call, &err).await;

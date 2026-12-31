@@ -58,7 +58,7 @@ tool_layout = true
 
 The header is printed before the call runs, so a failure appears below the output and does not change the header. If something else was printed in between, the failure gets its own header.
 
-With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view itself keeps its own look. Without the agent view, commands of subagents can ask you for input as before.
+With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task and all of the reasoning. Without the agent view, commands of subagents can ask you for input as before.
 
 The variable `NO_COLOR` turns the colours off; the signs stay.
 

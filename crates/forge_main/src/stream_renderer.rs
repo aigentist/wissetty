@@ -14,7 +14,11 @@ use percent_encoding::percent_decode_str;
 use crate::inline_image::Canvas;
 use crate::tool_layout::hidden_lines;
 
-const REASONING_INDENT: &str = "  ";
+pub(crate) const REASONING_INDENT: &str = "  ";
+
+pub(crate) fn reasoning_header() -> String {
+    format!("{} {}", "✻".dimmed(), "Thinking".bold())
+}
 
 /// Shared spinner wrapper that encapsulates locking for thread-safe spinner
 /// operations.
@@ -338,7 +342,7 @@ impl ReasoningBlock {
             self.has_gap = self.shown > 0 && self.limit == usize::MAX;
         } else if self.shown < self.limit {
             if self.shown == 0 {
-                output.push_str(&format!("\n{} {}\n", "✻".dimmed(), "Thinking".bold()));
+                output.push_str(&format!("\n{}\n", reasoning_header()));
             }
             if std::mem::take(&mut self.has_gap) {
                 output.push('\n');

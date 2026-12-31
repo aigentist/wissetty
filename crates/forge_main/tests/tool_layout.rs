@@ -8,6 +8,8 @@ mod scripted_provider;
 #[allow(dead_code)] // Other tests use the rest
 mod terminal;
 
+use std::time::Duration;
+
 use pretty_assertions::assert_eq;
 use scripted_provider::Reply;
 use serde_json::json;
@@ -100,14 +102,29 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
     *fixture.provider.script.lock().unwrap() = vec![
         shell("echo one"),
         task(&["Look around"]),
-        shell("echo hidden"),
+        shell("echo hidden; exit 3"),
+        shell("while [ ! -e go ]; do sleep 0.1; done"),
         Reply::Text("Answer of the subagent"),
         Reply::Text("Answer of main"),
     ];
 
     fixture.prompt("start");
+    fixture.wait_until("the selected subagent", || {
+        fixture.key("Down");
+        std::thread::sleep(Duration::from_millis(300));
+        fixture.screen().contains("❯ ● WISSETTY · Look around")
+    });
+    fixture.key("Enter");
+    fixture.wait_for_text("while [ ! -e go ]");
+    let view = fixture.screen();
+    std::fs::write(fixture.dir.path().join("work/go"), "").unwrap();
     let actual = turn(&fixture, &[]);
 
+    assert!(view.contains("● Execute  echo hidden; exit 3"), "{view}");
+    assert!(
+        view.contains("\n  │ hidden\n  ✗ exit code 3\n\n●"),
+        "{view}"
+    );
     let expected = "● Execute  echo one TIME
   │ one
 

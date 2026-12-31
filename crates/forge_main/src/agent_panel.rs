@@ -38,12 +38,18 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// * `spinner` - The spinner that shows the rows
     /// * `printer` - Where the view is drawn
     /// * `hint` - Text about the keys for messages, if there are any
-    pub fn new(spinner: SharedSpinner<P>, printer: Arc<P>, hint: Option<String>) -> Self {
+    /// * `has_layout` - Whether the experiment `tool_layout` is on
+    pub fn new(
+        spinner: SharedSpinner<P>,
+        printer: Arc<P>,
+        hint: Option<String>,
+        has_layout: bool,
+    ) -> Self {
         Self {
             spinner,
             printer,
             hint,
-            threads: AgentThreads::default(),
+            threads: AgentThreads::new(has_layout),
             view: None,
             is_suspended: false,
             is_navigating: false,
@@ -272,7 +278,7 @@ mod tests {
         fn test(tasks: &[&str]) -> Self {
             let printer = Arc::new(NoPrinter);
             let spinner = SharedSpinner::new(SpinnerManager::new(printer.clone()));
-            let mut panel = Self::new(spinner, printer, None);
+            let mut panel = Self::new(spinner, printer, None, false);
             for task in tasks {
                 panel.start(task);
             }

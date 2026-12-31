@@ -26,13 +26,8 @@ pub(crate) async fn show(
     }
 }
 
-/// The agent view shows the calls of its subagents itself.
-pub(crate) fn has_layout<S: EnvironmentInfra<Config = ForgeConfig>>(
-    services: &S,
-    context: &ToolCallContext,
-) -> bool {
-    context.detached_thread().is_none()
-        && services.get_config().is_ok_and(|config| config.tool_layout)
+pub(crate) fn has_layout<S: EnvironmentInfra<Config = ForgeConfig>>(services: &S) -> bool {
+    services.get_config().is_ok_and(|config| config.tool_layout)
 }
 
 fn describe_error(error: &anyhow::Error) -> String {

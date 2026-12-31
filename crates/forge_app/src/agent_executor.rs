@@ -1137,7 +1137,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_layout_adds_nothing_inside_the_agent_view() {
+    async fn test_layout_shows_failures_of_nested_agents() {
         let mut actual = Vec::new();
         for thread in [attached(), detached()] {
             let services = TestServices::new(
@@ -1151,7 +1151,7 @@ mod tests {
             actual.push(events.iter().any(|event| event == failure));
         }
 
-        let expected = vec![true, false];
+        let expected = vec![true, true];
         assert_eq!(actual, expected);
     }
 

@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use convert_case::{Case, Casing};
 use forge_domain::{
-    AgentId, ChatResponse, ChatResponseContent, InterruptionReason, SubagentEvent, ThreadId,
-    TitleFormat, ToolResult,
+    AgentId, CallHeader, CallKind, Category, ChatResponse, ChatResponseContent, InterruptionReason,
+    SubagentEvent, ThreadId, TitleFormat, ToolResult,
 };
 use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts, max_row_width};
 
@@ -359,6 +359,9 @@ pub enum EntryContent {
     /// A line about a tool call, a failure, a new attempt, an interruption or
     /// the start of a nested subagent.
     Title(TitleFormat),
+    /// Why the call directly above failed, on one line. Only in the layout
+    /// `tool_layout`.
+    Failure(String),
     /// Output that a tool has formatted, with styles.
     ToolOutput(String),
     /// Output of a command.
@@ -424,6 +427,8 @@ pub struct AgentThread {
     /// after it is the current answer.
     answer_start: usize,
     cleaner: Cleaner,
+    /// The running call, if its title has a header.
+    call: Option<CallHeader>,
 }
 
 impl AgentThread {
@@ -436,6 +441,18 @@ impl AgentThread {
         (self.ended_at.unwrap_or(now) - self.started_at)
             .to_std()
             .unwrap_or_default()
+    }
+
+    fn ends_with_call(&self, call: &CallHeader) -> bool {
+        let is_output = |content: &EntryContent| {
+            matches!(
+                content,
+                EntryContent::ToolOutput(_) | EntryContent::CommandOutput(_)
+            )
+        };
+        let mut contents = self.entries.iter().rev().map(|entry| &entry.content);
+        let last = contents.find(|content| !is_output(content));
+        matches!(last, Some(EntryContent::Title(title)) if title.header.as_ref() == Some(call))
     }
 
     /// Returns whether the last entry can still grow.
@@ -492,9 +509,24 @@ pub struct AgentThreads {
     selected: Option<ThreadId>,
     next_entry: u64,
     revision: u64,
+    has_layout: bool,
 }
 
 impl AgentThreads {
+    /// Creates an empty list.
+    ///
+    /// # Arguments
+    ///
+    /// * `has_layout` - Whether the experiment `tool_layout` is on
+    pub fn new(has_layout: bool) -> Self {
+        Self { has_layout, ..Default::default() }
+    }
+
+    /// Returns whether the experiment `tool_layout` is on.
+    pub fn has_layout(&self) -> bool {
+        self.has_layout
+    }
+
     /// Takes over an event of a subagent. The start of a tool call is
     /// acknowledged at once, also for an unknown thread, because the subagent
     /// waits for it. Returns the line for the main screen if a subagent has
@@ -518,7 +550,13 @@ impl AgentThreads {
                     return None;
                 }
                 let title = started_title(&agent, &task, is_fork, now);
-                self.push(parent, EntryContent::Title(title.clone()));
+                let mut nested = title.clone();
+                if self.has_layout {
+                    let name = started_title(&agent, "", is_fork, now).title;
+                    let header = CallHeader::new(CallKind::Agent, name);
+                    nested.header = Some(header.parameters(clean(&task, false)));
+                }
+                self.push(parent, EntryContent::Title(nested));
                 let (index, depth) = self.place_below(parent);
                 let thread = AgentThread {
                     id,
@@ -535,6 +573,7 @@ impl AgentThreads {
                     is_open: false,
                     answer_start: 0,
                     cleaner: Cleaner::default(),
+                    call: None,
                 };
                 self.threads.insert(index, thread);
                 self.push(id, EntryContent::Prompt(clean(&task, false)));
@@ -574,7 +613,7 @@ impl AgentThreads {
         }
         match response {
             ChatResponse::TaskMessage { content } => match content {
-                ChatResponseContent::ToolInput(title) => self.push_title(id, title),
+                ChatResponseContent::ToolInput(title) => self.push_call(id, title),
                 ChatResponseContent::ToolOutput(text) => {
                     self.push(id, EntryContent::ToolOutput(clean(&text, true)));
                 }
@@ -586,9 +625,16 @@ impl AgentThreads {
                 }
             },
             ChatResponse::TaskReasoning { content } => self.append_text(id, &content, true),
-            ChatResponse::ToolCallStart { .. } => self.end_answer(id),
+            ChatResponse::ToolCallStart { has_title, .. } => {
+                if !has_title {
+                    self.end_call(id);
+                }
+                self.end_answer(id);
+            }
             ChatResponse::ToolCallEnd(result) => {
-                if result.is_error() {
+                self.end_call(id);
+                // In the new layout the failure has already got its own title
+                if result.is_error() && !self.has_layout {
                     self.push_title(id, failure_title(&result).timestamp(now));
                 }
                 self.end_answer(id);
@@ -631,6 +677,33 @@ impl AgentThreads {
 
     fn push_title(&mut self, id: ThreadId, title: TitleFormat) {
         self.push(id, EntryContent::Title(clean_title(title)));
+    }
+
+    /// Adds the title of a call, or its failure if that is what the title says.
+    fn push_call(&mut self, id: ThreadId, mut title: TitleFormat) {
+        if self.has_layout
+            && let Some(header) = title.header.as_mut()
+            && let Some(thread) = self.get_mut(id)
+        {
+            if title.category != Category::Error {
+                thread.call = Some(header.clone());
+            } else if header.kind != CallKind::Agent
+                && let Some(call) = &thread.call
+            {
+                if thread.ends_with_call(call) {
+                    let reason = one_line(header.parameters.as_deref().unwrap_or_default());
+                    return self.push(id, EntryContent::Failure(reason));
+                }
+                header.name = call.name.clone();
+            }
+        }
+        self.push_title(id, title);
+    }
+
+    fn end_call(&mut self, id: ThreadId) {
+        if let Some(thread) = self.get_mut(id) {
+            thread.call = None;
+        }
     }
 
     /// Adds a piece of text or reasoning to the last entry if it is of the same

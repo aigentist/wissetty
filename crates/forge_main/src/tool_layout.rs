@@ -32,6 +32,48 @@ pub fn hidden_lines(count: usize) -> String {
     format!("… +{count} {unit}")
 }
 
+/// Returns the rows of a title in the agent view, where each agent has its own
+/// screen and nothing is indented.
+///
+/// # Arguments
+///
+/// * `title` - The title of a call or another message
+/// * `width` - Columns that the rows can use
+pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
+    // The layout leaves the last column free, which `width` does not contain
+    let text = ToolLayout::default().show_title(None, title, width + 1);
+    wrap_all(&text, width, WrapMode::Words)
+}
+
+/// Returns the rows of a failure below its call in the agent view.
+///
+/// # Arguments
+///
+/// * `reason` - Why the call failed, on one line
+/// * `width` - Columns that the rows can use
+pub(crate) fn failure_rows(reason: &str, width: usize) -> Vec<String> {
+    let text = ToolLayout::default().failure_line(0, reason);
+    wrap_all(&text, width, WrapMode::Words)
+}
+
+/// Returns the rows of output below its call in the agent view.
+///
+/// # Arguments
+///
+/// * `output` - The output, which can have styles
+/// * `width` - Columns that the rows can use
+pub(crate) fn output_rows(output: &str, width: usize) -> Vec<String> {
+    let prefix = detail_prefix(0);
+    let used = console::measure_text_width(&prefix);
+    if width < used + MIN_PARAMETER_WIDTH {
+        return wrap_all(output, width, WrapMode::Characters);
+    }
+    wrap_all(output, width - used, WrapMode::Characters)
+        .iter()
+        .map(|row| format!("{prefix}{row}").trim_end().to_string())
+        .collect()
+}
+
 struct Subagent {
     depth: usize,
     name: String,
@@ -206,11 +248,7 @@ impl ToolLayout {
             if self.last_header == Some(source) {
                 let reason = one_line(header.parameters.as_deref().unwrap_or_default());
                 self.needs_gap = true;
-                return format!(
-                    "{}{}",
-                    "  ".repeat(depth + 1),
-                    self.paint(&format!("✗ {reason}"), Color::Red.normal())
-                );
+                return self.failure_line(depth, &reason);
             }
             header.name = call.name.clone();
         }
@@ -237,6 +275,12 @@ impl ToolLayout {
             self.calls.insert(source, header);
         }
         text
+    }
+
+    fn failure_line(&self, depth: usize, reason: &str) -> String {
+        let indent = "  ".repeat(depth + 1);
+        let reason = self.paint(&format!("✗ {reason}"), Color::Red.normal());
+        format!("{indent}{reason}")
     }
 
     fn show_output(

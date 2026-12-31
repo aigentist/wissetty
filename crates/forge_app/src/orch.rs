@@ -79,7 +79,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         {
             let text = "No call of this message was run. A worktree call changes where the other \
                         calls work, so it must be the only tool call of a message.";
-            if self.config.tool_layout && tool_context.detached_thread().is_none() {
+            if self.config.tool_layout {
                 for call in tool_calls {
                     show_failure(tool_context, call, "not run beside a worktree call").await;
                 }

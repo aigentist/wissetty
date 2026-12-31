@@ -249,7 +249,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
     ) -> anyhow::Result<ToolOutput> {
         let result = task.await;
         if let Err(error) = &result
-            && has_layout(&*self.services, context)
+            && has_layout(&*self.services)
         {
             show_failed_agent(context, name, error).await;
         }
@@ -326,7 +326,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // a call that is refused anyway
             if let Err(error) = self.tool_executor.check_worktree(&tool_input, context) {
                 // The new layout shows the error of every failed call
-                if !has_layout(&*self.services, context) {
+                if !has_layout(&*self.services) {
                     let reason = single_line(&error.to_string());
                     context
                         .send(TitleFormat::error("Refused").sub_title(reason))
@@ -343,7 +343,9 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // layout the output of a command must stand below its title.
             let must_follow_title = match tool_input {
                 ToolCatalog::AskUser(_) => true,
-                ToolCatalog::Shell(_) => has_layout(&*self.services, context),
+                ToolCatalog::Shell(_) => {
+                    has_layout(&*self.services) && context.detached_thread().is_none()
+                }
                 _ => false,
             };
             if must_follow_title {
@@ -442,7 +444,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         // A call that is not allowed fails without running a hook
         if let Err(err) = Self::validate_tool_call(agent, &call.name) {
             let err = err.into();
-            if has_layout(&*self.services, context) {
+            if has_layout(&*self.services) {
                 show_error(context, &call, &err).await;
             }
             return ToolResult::from(call).failure(err);
