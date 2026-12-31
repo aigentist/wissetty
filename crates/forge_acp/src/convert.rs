@@ -173,16 +173,27 @@ pub fn question_title(message: &str) -> String {
 pub fn operation_content(operation: &PermissionOperation) -> Vec<ToolCallContent> {
     let (subject, cwd) = match operation {
         PermissionOperation::Write { path, cwd, .. }
-        | PermissionOperation::Read { path, cwd, .. } => (path.display().to_string(), cwd),
-        PermissionOperation::Execute { command, cwd } => (command.clone(), cwd),
-        PermissionOperation::Fetch { url, cwd, .. } => (url.clone(), cwd),
-        PermissionOperation::Mcp { tool, cwd } => (tool.clone(), cwd),
+        | PermissionOperation::Read { path, cwd, .. } => (path_text(path), cwd),
+        // Only a command can have several lines
+        PermissionOperation::Execute { command, cwd } => (escape_invisible(command), cwd),
+        PermissionOperation::Fetch { url, cwd, .. } => (question_title(url), cwd),
+        PermissionOperation::Mcp { tool, cwd } => (question_title(tool), cwd),
     };
-    let directory = format!("Directory: {}", question_title(&cwd.display().to_string()));
-    vec![
-        code_block(&escape_invisible(&subject)),
-        code_block(&directory),
-    ]
+    let directory = format!("Directory: {}", path_text(cwd));
+    vec![code_block(&subject), code_block(&directory)]
+}
+
+/// Shows a path on one line, different for every path.
+fn path_text(path: &Path) -> String {
+    let path = path.display().to_string();
+    // On Windows a backslash separates directories, and names have no control
+    // characters
+    let path = if cfg!(windows) {
+        path
+    } else {
+        path.replace('\\', r"\\")
+    };
+    question_title(&path)
 }
 
 /// Returns the answers that the user can choose for a permission question.
@@ -388,6 +399,15 @@ mod tests {
             ToolCallContent::from("```\necho \\u{1b}[2K\\u{202e}\nrm a\n```"),
             ToolCallContent::from("```\nDirectory: /work\n```"),
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_different_paths_look_different() {
+        let fixture = ["/a\nb", r"/a\nb", "/a\n"];
+        let actual = fixture.map(|path| path_text(Path::new(path)));
+        let expected = [r"/a\nb", r"/a\\nb", r"/a\n"];
         assert_eq!(actual, expected);
     }
 

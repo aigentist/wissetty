@@ -14,7 +14,6 @@ use crate::convert;
 /// The tool call that runs now. The agent runs them one after the other.
 struct OpenCall {
     id: ToolCallId,
-    call: ToolCallFull,
     title: String,
     has_own_title: bool,
     output: String,
@@ -86,7 +85,7 @@ impl Updates {
                 ))]
             }
             ChatResponse::ToolCallStart { tool_call, notifier } => {
-                let updates = self.start_call(tool_call);
+                let updates = self.start_call(&tool_call);
                 notifier.notify_one();
                 updates
             }
@@ -172,17 +171,17 @@ impl Updates {
         ToolCallId::from(format!("{}-{}", self.prefix, self.count))
     }
 
-    fn start_call(&mut self, call: ToolCallFull) -> Vec<SessionUpdate> {
-        // `ask_user` announces its call again to wait for the interface
-        if self.call.as_ref().is_some_and(|open| open.call == call) {
+    fn start_call(&mut self, call: &ToolCallFull) -> Vec<SessionUpdate> {
+        // Calls run one after the other, so this is `ask_user`: it announces
+        // its open call again, only with the name, to wait for the interface
+        if self.call.is_some() {
             return Vec::new();
         }
         let id = self.next_id();
-        let started = convert::tool_call(id.to_string(), &call);
+        let started = convert::tool_call(id.to_string(), call);
         let title = started.title.clone();
         self.call = Some(OpenCall {
             id,
-            call,
             title,
             has_own_title: false,
             output: String::new(),
@@ -514,13 +513,14 @@ mod tests {
         let mut fixture = fixture();
         let notifier = Arc::new(Notify::new());
         let mut actual = Vec::new();
-        for _ in 0..2 {
-            let response =
-                ChatResponse::ToolCallStart { tool_call: shell(), notifier: notifier.clone() };
+        for tool_call in [shell(), ToolCallFull::new("shell")] {
+            let response = ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone() };
             actual.push(fixture.response(response).len());
             notifier.notified().await;
         }
-        let expected = vec![1, 0];
+        actual.push(fixture.response(end("done")).len());
+        actual.push(fixture.finish().len());
+        let expected = vec![1, 0, 1, 0];
         assert_eq!(actual, expected);
     }
 

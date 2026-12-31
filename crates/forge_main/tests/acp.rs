@@ -25,11 +25,11 @@ use tiny_http::{Header, Response, Server};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_wissetty");
 
-/// Waits a few seconds
+/// Waits long enough to cancel the command also on a slow computer
 #[cfg(windows)]
-const WAIT: &str = "ping -n 4 127.0.0.1";
+const WAIT: &str = "ping -n 9 127.0.0.1";
 #[cfg(not(windows))]
-const WAIT: &str = "sleep 3";
+const WAIT: &str = "sleep 8";
 
 /// How the user answers permission questions
 #[derive(Clone, Copy)]
@@ -528,7 +528,7 @@ async fn test_cancel_stops_the_command_and_keeps_the_conversation() {
             fixture.script(vec![Reply::Text("Continued")]);
             let continued = prompt(&connection, &session, "The second prompt").await?;
             // Longer than the command would have needed
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            tokio::time::sleep(Duration::from_secs(9)).await;
             Ok((refused, reason, continued))
         })
         .await;

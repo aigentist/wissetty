@@ -76,7 +76,7 @@ require("avante").setup({
 })
 ```
 
-**avante.nvim accepts every permission question for you by default.** Restricted mode then protects nothing. Keep `auto_approve_tool_permissions = false` if you use it.
+**avante.nvim accepts every permission question for you by default.** In restricted mode only your rules that deny something then still protect you. Keep `auto_approve_tool_permissions = false` if you use it.
 
 ### JetBrains IDEs
 
@@ -95,7 +95,7 @@ We have not tried this yet, see [Tested editors](#tested-editors).
 ## How it works
 
 - Each chat is its own session in the directory that the editor names, usually the project. Several chats can work at the same time. Wissetty reads your configuration when a chat starts, so a change applies to a new chat.
-- The chat uses your current agent and model. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
+- The chat uses the default agent `wissetty` with your configured model. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
 - In [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules) the editor shows each question with the complete command or path and the directory. If you close the question, the tool does not run. An editor can have a setting that answers such questions for you.
 - Stopping the answer in the editor also ends the command that is running. The conversation is saved, and you can continue it in the same chat, or in a terminal with [`wissetty conversation`](../cli.md#conversations).
 - MCP servers that you set up in the editor are connected with the first message and used only in that chat. Wissetty does not save or log their configuration. The [permission rules](../security-and-privacy.md#restricted-mode-and-permission-rules) apply to their tools too.

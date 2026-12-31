@@ -106,6 +106,9 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
                 let Some(session) = closed.remove(&request.session_id) else {
                     return responder.respond_with_error(unknown_session(&request.session_id));
                 };
+                // Before the next message, which can be the answer to a
+                // question
+                session.cancel();
                 tokio::spawn(async move {
                     session.close().await;
                     drop(session);
@@ -237,7 +240,8 @@ impl Client for ConnectedClient {
                 _ => None,
             },
             Err(error) => {
-                tracing::warn!(%error, "The editor did not answer a permission question");
+                // Only the code, because the text comes from the editor
+                tracing::warn!(code = ?error.code, "The editor did not answer a permission question");
                 None
             }
         }

@@ -68,6 +68,10 @@ pub async fn run(
                 biased;
                 () = cancelled(cancel) => break Ok(StopReason::Cancelled),
                 Some((question, choice, answer)) = questions.next() => {
+                    // The cancel can arrive while the answer is taken
+                    if *cancel.borrow() {
+                        break Ok(StopReason::Cancelled);
+                    }
                     let choice: Option<PermissionOptionId> = choice;
                     let permission = convert::permission_answer(choice.as_ref());
                     send(updates.answered(&question, &permission));
