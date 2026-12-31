@@ -173,3 +173,21 @@ function _wissetty_action_conversation_delete([string]$Text) {
     if ($ConversationId -eq $id) { $script:ConversationId = '' }
     if ($PreviousConversationId -eq $id) { $script:PreviousConversationId = '' }
 }
+
+# Shows, leaves or removes the worktree in which the agent works
+function _wissetty_action_worktree([string]$Text) {
+    # The setting may have changed since the list was loaded
+    $script:Commands = ''
+    _wissetty_load_commands
+    if ($Commands -cmatch '(?m)^worktree +CUSTOM' -and $Commands -cnotmatch '(?m)^worktree +COMMAND') {
+        # The experiment is off and the user has a command with this name
+        _wissetty_action_default worktree $Text
+        return
+    }
+    if (-not $ConversationId) {
+        _wissetty_log error 'No active conversation. Start a conversation first or use :conversation to see existing ones'
+        return
+    }
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    _wissetty_exec (@('conversation', 'worktree', $ConversationId) + $words)
+}

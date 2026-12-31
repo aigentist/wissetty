@@ -68,6 +68,7 @@ Third pull request.
    Mitigation: spawn and registration happen under one lock, and every way to end the process calls the same clean-up. Known limit: SIGKILL.
 2. **The screen or the terminal settings stay broken after an error**
    Mitigation: guards restore them on drop, and the panic hook and the signal task use the same clean-up.
+   Known limit: after Ctrl+C with an open view the first part of a line that the main agent had begun before is lost. Without the setting Ctrl+C also loses a begun line.
 3. **A question appears on the alternate screen**
    Mitigation: the view closes before the terminal right is released, checked at every tick.
 4. **Forks lose their prompt cache**

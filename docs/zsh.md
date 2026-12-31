@@ -113,6 +113,7 @@ Conversation:
 | `:c -` | Return to the previous conversation |
 | `:conversation-tree`, `:ct` | Switch to a conversation started by a sub-agent of the current one |
 | `:conversation-clone [id]`, `:clone` | Copy a conversation and switch to the copy |
+| `:worktree [leave\|remove]` | Show, leave or remove the [worktree of the agent](experimental/agent-worktree.md) (experimental) |
 | `:conversation-rename <name>`, `:rename`, `:rn` | Name the current conversation |
 | `:conversation-rename <id> <name>` | Name the given conversation. Without text after the command, choose one and edit its name. |
 | `:conversation-delete [id]`, `:delete` | Delete a conversation after a question. This cannot be undone. Run it in the directory the conversation belongs to. |

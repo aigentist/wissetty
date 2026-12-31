@@ -18,6 +18,7 @@ mod template;
 mod tool_services;
 mod trust;
 mod utils;
+mod worktree;
 
 pub use app_config::*;
 pub use command::*;

@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Weak};
 
 use forge_domain::{
-    Attachment, ChatCompletionMessage, ChatResponse, CommandHookEvent, CommandHookInput,
-    CommandHookOutcome, Context, Conversation, ConversationId, Environment, Event, EventHandleExt,
-    Hook, MessageQueue, ProviderId, ToolCallFull, ToolErrorTracker, ToolResult,
+    ActiveWorktree, Attachment, ChatCompletionMessage, ChatResponse, CommandHookEvent,
+    CommandHookInput, CommandHookOutcome, Context, Conversation, ConversationId, Environment,
+    Event, EventHandleExt, Hook, MessageQueue, ProviderId, ToolCallFull, ToolErrorTracker,
+    ToolResult,
 };
 use handlebars::{Handlebars, no_escape};
 use include_dir::{Dir, include_dir};
@@ -41,6 +42,9 @@ pub struct Runner {
     // stream)
     test_completions: Mutex<VecDeque<ChatCompletionMessage>>,
 
+    // Worktree that every tool call stores in the metrics
+    test_worktree: Option<ActiveWorktree>,
+
     // Mock shell command outputs
     test_shell_outputs: Mutex<VecDeque<ShellOutput>>,
 
@@ -50,6 +54,7 @@ pub struct Runner {
 
     // Whether each tool call was allowed to ask the user
     allowed_questions: Mutex<Vec<bool>>,
+    allowed_worktrees: Mutex<Vec<bool>>,
 
     // Messages of the user during the turn and the results of their hooks
     messages: MessageQueue,
@@ -85,10 +90,12 @@ impl Runner {
             requests: Mutex::new(Vec::new()),
             test_tool_calls: Mutex::new(VecDeque::from(setup.mock_tool_call_responses.clone())),
             test_completions: Mutex::new(VecDeque::from(setup.mock_assistant_responses.clone())),
+            test_worktree: setup.mock_worktree.clone(),
             test_shell_outputs: Mutex::new(VecDeque::from(setup.mock_shell_outputs.clone())),
             test_stop_hooks: Mutex::new(VecDeque::from(setup.mock_stop_hooks.clone())),
             stop_hook_events: Mutex::new(Vec::new()),
             allowed_questions: Mutex::new(Vec::new()),
+            allowed_worktrees: Mutex::new(Vec::new()),
             messages: MessageQueue::new(),
             test_messages: Mutex::new(setup.mock_messages.clone()),
             test_prompt_hooks: Mutex::new(VecDeque::from(setup.mock_prompt_hooks.clone())),
@@ -203,6 +210,10 @@ impl Runner {
             .output
             .allowed_questions
             .extend(runner.allowed_questions.lock().await.clone());
+        setup
+            .output
+            .allowed_worktrees
+            .extend(runner.allowed_worktrees.lock().await.clone());
         setup.output.undelivered_messages = runner.messages.take_all();
 
         result
@@ -242,6 +253,15 @@ impl AgentService for Runner {
             .lock()
             .await
             .push(context.allows_questions());
+        self.allowed_worktrees
+            .lock()
+            .await
+            .push(context.allows_worktree());
+        if let Some(worktree) = &self.test_worktree {
+            context
+                .with_metrics(|metrics| metrics.worktree = Some(worktree.clone()))
+                .unwrap();
+        }
         let name = test_call.name.clone();
         let mut guard = self.test_tool_calls.lock().await;
         if guard.len() == 1 {
@@ -301,7 +321,11 @@ impl TemplateService for Runner {
 
 #[async_trait::async_trait]
 impl AttachmentService for Runner {
-    async fn attachments(&self, _url: &str) -> anyhow::Result<Vec<forge_domain::Attachment>> {
+    async fn attachments(
+        &self,
+        _url: &str,
+        _directory: &std::path::Path,
+    ) -> anyhow::Result<Vec<forge_domain::Attachment>> {
         Ok(self.attachments.clone())
     }
 }

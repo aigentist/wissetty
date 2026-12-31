@@ -30,7 +30,7 @@ impl ForgeWidget {
 
     /// Convenience method for confirm (yes/no).
     pub fn confirm(message: impl Into<String>) -> ConfirmBuilder {
-        ConfirmBuilder { message: message.into(), default: None }
+        ConfirmBuilder { message: message.into(), default: None, description: None }
     }
 
     /// Prompt a question and get text input.

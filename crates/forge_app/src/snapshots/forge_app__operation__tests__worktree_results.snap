@@ -1,0 +1,53 @@
+---
+source: crates/forge_app/src/operation.rs
+expression: actual
+---
+<worktree_created
+  path="/work/app-feat"
+  cwd="/work/app-feat"
+  branch="feat"
+  main_directory="/work/app"
+>
+<uncommitted_changes_not_in_the_worktree><![CDATA[ M 0.txt
+ M 1.txt
+ M 2.txt
+ M 3.txt
+ M 4.txt
+ M 5.txt
+ M 6.txt
+ M 7.txt
+ M 8.txt
+ M 9.txt
+ M 10.txt
+ M 11.txt
+ M 12.txt
+ M 13.txt
+ M 14.txt
+ M 15.txt
+ M 16.txt
+ M 17.txt
+ M 18.txt
+ M 19.txt
+... and 2 more]]></uncommitted_changes_not_in_the_worktree>
+</worktree_created>
+
+<worktree_created
+  path="/work/app-feat"
+  cwd="/work/app-feat"
+  branch="feat"
+  main_directory="/work/app"
+>
+</worktree_created>
+
+<worktree_removed
+  path="/work/app-feat"
+  kept_branch="feat"
+  main_directory="/work/app"
+>
+</worktree_removed>
+
+<worktree_not_removed
+  path="/work/app-feat"
+  reason="Removing it would lose this. Only the user can remove it anyway, with /worktree remove."
+><![CDATA[?? new.txt]]>
+</worktree_not_removed>

@@ -330,6 +330,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub mcp_commands: bool,
 
+    /// Experimental: whether the main agent can create a git worktree next to
+    /// the repository and work there when it is asked to. Defaults to `false`.
+    #[serde(default)]
+    pub agent_worktree: bool,
+
     /// Experimental: whether each subagent has a row below the status line and
     /// a live view, instead of writing to the main output. Commands of
     /// subagents then run without a terminal. Defaults to `false`.
@@ -376,6 +381,7 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user,
             Experiment::MessageWhileWorking => self.message_while_working,
             Experiment::McpCommands => self.mcp_commands,
+            Experiment::AgentWorktree => self.agent_worktree,
             Experiment::AgentView => self.agent_view,
         }
     }
@@ -391,6 +397,7 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user = on,
             Experiment::MessageWhileWorking => self.message_while_working = on,
             Experiment::McpCommands => self.mcp_commands = on,
+            Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::AgentView => self.agent_view = on,
         }
     }

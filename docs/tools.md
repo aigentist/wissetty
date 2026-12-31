@@ -22,6 +22,7 @@ To see which tools an agent has, run `/tools` in the session (see [Usage](usage.
 | `fetch` | Reads a web page | `url` |
 | `followup` | Asks you a question with options | — |
 | `ask_user` | [Experimental](experimental/questions.md): asks you a question and continues with the answer | — |
+| `worktree` | [Experimental](experimental/agent-worktree.md): creates a git worktree for the agent, or removes it | `command`, as `git worktree …` |
 | `skill` | Loads the instructions of a [skill](customization.md#create-a-skill) | — |
 | `plan` | Writes a plan into `plans/` | — |
 | `todo_write`, `todo_read` | Keeps the task list of the session | — |
@@ -41,7 +42,7 @@ The tools work within limits that you can change in the [configuration](configur
 | Lines of `shell` output, first and last | `max_stdout_prefix_lines`, `max_stdout_suffix_lines` | 100 |
 | Characters per `shell` output line | `max_stdout_line_chars` | 500 |
 | Characters of a page from `fetch` | `max_fetch_chars` | 50000 |
-| Seconds one tool call may take, except `task` and `ask_user` | `tool_timeout_secs` | 300 |
+| Seconds one tool call may take, except `task`, `ask_user` and `worktree` | `tool_timeout_secs` | 300 |
 
 ## Files
 
@@ -129,6 +130,10 @@ Pauses the work and asks you a question. Parameters: `question`, up to five opti
 ### ask_user
 
 Asks you a question and continues with the answer in the same turn. This tool is [experimental](experimental/questions.md) and exists only with `ask_user = true`. Parameters: `question`, `options`, a list of `{label, description}`, `first_is_recommended` to mark the first option, and `multiple` to allow more than one choice. You can always type your own answer.
+
+### worktree
+
+Creates a git worktree with a new branch next to the repository and lets the agent work there, or removes it. This tool is [experimental](experimental/agent-worktree.md) and exists only with `agent_worktree = true`. Parameters: `action`, `create` or `remove`; `branch`, the name of the new branch; and `base`, the commit to start from, the current one by default. In restricted mode it is checked as the command `git worktree add -b <branch> <base>` or `git worktree remove`.
 
 ### skill
 

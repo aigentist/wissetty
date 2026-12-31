@@ -263,6 +263,9 @@ function forge-accept-line() {
         mcp-toggle)
             _forge_action_mcp_toggle
         ;;
+        worktree)
+            _forge_action_worktree "$input_text"
+        ;;
         experiments)
             _forge_action_experiments
         ;;

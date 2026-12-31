@@ -115,6 +115,11 @@ impl FormatContent for ToolCatalog {
                     .sub_title(single_line(&input.question))
                     .into(),
             ),
+            ToolCatalog::Worktree(input) => Some(
+                TitleFormat::debug("Worktree")
+                    .sub_title(single_line(&input.command()))
+                    .into(),
+            ),
             ToolCatalog::Plan(_) => None,
             ToolCatalog::Skill(input) => Some(
                 TitleFormat::debug("Skill")

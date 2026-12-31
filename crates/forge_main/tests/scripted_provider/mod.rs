@@ -20,6 +20,8 @@ pub enum Reply {
 pub struct Provider {
     pub url: String,
     pub script: Arc<Mutex<Vec<Reply>>>,
+    /// Names of the tools in the last request
+    pub tools: Arc<Mutex<Vec<String>>>,
     requests: Arc<Mutex<Vec<Vec<Value>>>>,
 }
 
@@ -30,18 +32,24 @@ impl Provider {
         let provider = Self {
             url: format!("http://{address}/v1/chat/completions"),
             script: Arc::default(),
+            tools: Arc::default(),
             requests: Arc::default(),
         };
 
         let (script, requests) = (provider.script.clone(), provider.requests.clone());
+        let tools = provider.tools.clone();
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
                 let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
                 // Only the request for a title has no tools
-                if body.get("tools").is_none() {
+                let Some(definitions) = body.get("tools").and_then(Value::as_array) else {
                     respond(request, &Reply::Text("Title"), 0);
                     continue;
-                }
+                };
+                *tools.lock().unwrap() = definitions
+                    .iter()
+                    .filter_map(|tool| Some(tool["function"]["name"].as_str()?.to_string()))
+                    .collect();
                 let messages = body["messages"].as_array().unwrap().clone();
                 let is_complete = has_complete_tool_calls(&messages);
                 let number = {

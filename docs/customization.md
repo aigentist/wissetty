@@ -89,7 +89,7 @@ Use it with `wissetty --agent reviewer`, `/agent` or `:reviewer`.
 
 A model, reasoning or limit setting in the agent file has priority over the same key in the [configuration](configuration.md). The configuration fills in the settings that the file leaves out. For example, an agent with `reasoning.enabled: true` reasons even when the configuration has `reasoning.enabled = false`.
 
-Tool names: `fs_search`, `read`, `write`, `patch`, `multi_patch`, `undo`, `remove`, `shell`, `fetch`, `followup`, `ask_user` ([experimental](experimental/questions.md)), `skill`, `plan`, `todo_write`, `todo_read`, `task`, `mcp_*` for all MCP tools, and the ID of another agent to call that agent. `*` stands for any text in a name. The old names `search` (for `fs_search`) and capitalized `Read`, `Write`, `Task` are still accepted. What every tool does is described in [Tools](tools.md).
+Tool names: `fs_search`, `read`, `write`, `patch`, `multi_patch`, `undo`, `remove`, `shell`, `fetch`, `followup`, `ask_user` ([experimental](experimental/questions.md)), `worktree` ([experimental](experimental/agent-worktree.md)), `skill`, `plan`, `todo_write`, `todo_read`, `task`, `mcp_*` for all MCP tools, and the ID of another agent to call that agent. `*` stands for any text in a name. The old names `search` (for `fs_search`) and capitalized `Read`, `Write`, `Task` are still accepted. What every tool does is described in [Tools](tools.md).
 
 The prompts are [Handlebars](https://handlebarsjs.com/) templates. The built-in agents are good examples: `wissetty agent show sage` prints one.
 
@@ -279,6 +279,8 @@ The command gets a JSON object on standard input:
 | `prompt`: your prompt, or the name and parameters of a command, with piped text | `UserPromptSubmit` |
 | `last_assistant_message` | `Stop` |
 | `stop_hook_active`: `true` if a hook has already made the agent continue | `Stop` |
+
+While the agent works in [its own worktree](experimental/agent-worktree.md), `cwd` is the worktree for all events. The command of the hook still runs in the directory of the session.
 
 ### What a hook can answer
 

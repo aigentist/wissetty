@@ -188,8 +188,9 @@ mod tests {
     use chrono::NaiveDateTime;
     use diesel_migrations::MigrationHarness;
     use forge_domain::{
-        Context, ContextMessage, Effort, FileOperation, Metrics, Role, ToolCallFull, ToolCallId,
-        ToolChoice, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult, ToolValue, Usage,
+        ActiveWorktree, Context, ContextMessage, CopiedFile, Effort, FileOperation, Metrics, Role,
+        ToolCallFull, ToolCallId, ToolChoice, ToolDefinition, ToolKind, ToolName, ToolOutput,
+        ToolResult, ToolValue, Usage,
     };
     use pretty_assertions::assert_eq;
 
@@ -562,13 +563,20 @@ mod tests {
     fn test_metrics_record_conversion_preserves_all_fields() {
         // This test ensures compile-time safety: if Metrics schema changes,
         // this test will fail to compile, alerting us to update MetricsRecord
-        let fixture = Metrics::default().started_at(Utc::now()).insert(
-            "test.rs".to_string(),
-            FileOperation::new(ToolKind::Write)
-                .lines_added(5u64)
-                .lines_removed(3u64)
-                .content_hash(Some("test_hash_123".to_string())),
-        );
+        let fixture = Metrics::default()
+            .started_at(Utc::now())
+            .insert(
+                "test.rs".to_string(),
+                FileOperation::new(ToolKind::Write)
+                    .lines_added(5u64)
+                    .lines_removed(3u64)
+                    .content_hash(Some("test_hash_123".to_string())),
+            )
+            .worktree(
+                ActiveWorktree::new("/work/app-feat", "feat", "/work/app")
+                    .cwd("/work/app-feat/sub")
+                    .copied(vec![CopiedFile::new(".env", "abc")]),
+            );
 
         // Convert to record and back
         let record = MetricsRecord::from(&fixture);
@@ -583,6 +591,7 @@ mod tests {
         assert_eq!(actual_file.lines_added, expected_file.lines_added);
         assert_eq!(actual_file.lines_removed, expected_file.lines_removed);
         assert_eq!(actual_file.content_hash, expected_file.content_hash);
+        assert_eq!(actual.worktree, fixture.worktree);
     }
 
     #[test]

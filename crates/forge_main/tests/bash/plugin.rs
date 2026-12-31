@@ -618,6 +618,51 @@ fn test_mcp_commands_do_not_exist_while_the_experiment_is_off() {
     assert_eq!(actual, expected);
 }
 
+#[test]
+fn test_worktree_command_passes_the_conversation() {
+    if !is_supported() {
+        return;
+    }
+    let mut fixture = session().start().unwrap();
+    fixture.run(":worktree");
+    fixture.run("_WISSETTY_CONVERSATION_ID=c1");
+    fixture.run(":worktree");
+    fixture.run(":worktree  leave ");
+    let actual: Vec<_> = fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call.args.iter().any(|arg| arg == "worktree"))
+        .map(|call| call.args[2..].join("|"))
+        .collect();
+    let expected = ["conversation|worktree|c1", "conversation|worktree|c1|leave"];
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_custom_worktree_command_keeps_its_name() {
+    if !is_supported() {
+        return;
+    }
+    let mut fixture = session()
+        .file(
+            "out-list",
+            "COMMAND TYPE DESCRIPTION\nworktree CUSTOM Mine\n",
+        )
+        .start()
+        .unwrap();
+    fixture.run(":worktree");
+    let actual = fixture
+        .calls()
+        .iter()
+        .filter(|call| {
+            call.args
+                .ends_with(&["--".to_string(), "worktree".to_string()])
+        })
+        .count();
+    let expected = 1;
+    assert_eq!(actual, expected);
+}
+
 /// Returns the calls about MCP servers without the agent, their arguments
 /// separated by `|`
 fn mcp_calls(fixture: &Terminal) -> Vec<String> {

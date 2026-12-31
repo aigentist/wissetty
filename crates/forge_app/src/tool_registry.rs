@@ -24,7 +24,7 @@ use crate::error::Error;
 use crate::fmt::content::FormatContent;
 use crate::mcp_executor::McpExecutor;
 use crate::tool_executor::ToolExecutor;
-use crate::utils::format_display_path;
+use crate::utils::{format_display_path, single_line};
 use crate::{
     AgentRegistry, EnvironmentInfra, McpConfigManager, McpService, McpWait, PolicyService,
     ProviderService, Services, ToolResolver,
@@ -113,14 +113,18 @@ fn mcp_call_limit(config: &McpConfig, server: &ServerName, default: Duration) ->
 }
 
 /// Returns the time limit for a call of a built-in tool: `default`, or none
-/// for a question, because the user may need any time to answer.
+/// for a question, because the user may need any time to answer, and for a
+/// worktree, because stopping git would leave a half-made directory.
 fn tool_call_limit(tool: &ToolCatalog, default: Duration) -> Option<Duration> {
-    (!matches!(tool, ToolCatalog::AskUser(_))).then_some(default)
+    (!matches!(tool, ToolCatalog::AskUser(_) | ToolCatalog::Worktree(_))).then_some(default)
 }
 
 /// Removes the definitions of the experimental tools that are turned off.
 fn retain_enabled_tools(tools: &mut Vec<ToolDefinition>, config: &forge_config::ForgeConfig) {
-    tools.retain(|tool| config.ask_user || tool.name != ToolKind::AskUser.name());
+    tools.retain(|tool| {
+        (config.ask_user || tool.name != ToolKind::AskUser.name())
+            && (config.agent_worktree || tool.name != ToolKind::Worktree.name())
+    });
 }
 
 /// Runs a tool call and stops it when its time limit is over, if it has one.
@@ -258,13 +262,31 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 return Ok(ToolRun::Executed(ToolOutput::from(outputs.into_iter())));
             }
 
-            let env = self.services.get_environment();
-            let operation = tool_input.to_policy_operation(env.cwd.clone());
             let changed = changed.map(ToolCatalog::try_from).transpose()?;
+            let session_env = self.services.get_environment();
+            let in_worktree = context.active_worktree()?.is_some()
+                && !matches!(tool_input, ToolCatalog::Worktree(_));
+            let (env, tool_input, changed) = if in_worktree {
+                let env = context.working_environment(session_env)?;
+                let tool_input = tool_input.resolve_paths(&env.cwd);
+                let changed = changed.map(|changed| changed.resolve_paths(&env.cwd));
+                (env, tool_input, changed)
+            } else {
+                (session_env, tool_input, changed)
+            };
+            let operation = tool_input.to_policy_operation(env.cwd.clone());
             let changed_operation = changed
                 .as_ref()
                 .and_then(|changed| changed.to_policy_operation(env.cwd.clone()));
             let tool_input = changed.unwrap_or(tool_input);
+            // Before the permission check, so that the user is not asked about
+            // a call that is refused anyway
+            if let Err(error) = self.tool_executor.check_worktree(&tool_input, context) {
+                context
+                    .send(TitleFormat::error("Refused").sub_title(single_line(&error.to_string())))
+                    .await?;
+                return Err(error);
+            }
 
             if let Some(content) = tool_input.to_content(&env) {
                 context.send(content).await?;
@@ -1046,16 +1068,32 @@ mod tests {
     }
 
     #[test]
-    fn test_only_a_question_has_no_time_limit() {
+    fn test_worktree_is_offered_only_when_it_is_turned_on() {
+        let fixture = [false, true];
+
+        let actual = fixture.map(|agent_worktree| {
+            let mut tools = vec![ToolCatalog::Worktree(Default::default()).definition()];
+            let config = ForgeConfig { agent_worktree, ..Default::default() };
+            retain_enabled_tools(&mut tools, &config);
+            tools.len()
+        });
+
+        let expected = [0, 1];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_only_a_question_and_a_worktree_have_no_time_limit() {
         let default = Duration::from_secs(5);
         let fixture = [
             ToolCatalog::AskUser(Default::default()),
+            ToolCatalog::Worktree(Default::default()),
             ToolCatalog::Shell(Default::default()),
         ];
 
         let actual = fixture.map(|tool| tool_call_limit(&tool, default));
 
-        let expected = [None, Some(default)];
+        let expected = [None, None, Some(default)];
         assert_eq!(actual, expected);
     }
 

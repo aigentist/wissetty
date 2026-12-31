@@ -505,6 +505,9 @@ fn extract_tool_info(call: &ToolCallFull, current_todos: &[Todo]) -> Option<Summ
             ToolCatalog::AskUser(input) => {
                 Some(SummaryTool::Followup { question: input.question, answer: None })
             }
+            ToolCatalog::Worktree(input) => {
+                Some(SummaryTool::Shell { command: input.command(), exit_code: None })
+            }
             ToolCatalog::Plan(input) => Some(SummaryTool::Plan { plan_name: input.plan_name }),
             ToolCatalog::Skill(input) => Some(SummaryTool::Skill { name: input.name }),
             ToolCatalog::TodoWrite(input) => {

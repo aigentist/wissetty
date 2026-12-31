@@ -110,19 +110,19 @@ pub fn format_match(matched: &Match, base_dir: &Path) -> String {
 
 /// Computes SHA-256 hash of the given content
 ///
-/// General-purpose utility function that computes a SHA-256 hash of string
-/// content. Returns a consistent hexadecimal representation that can be used
+/// General-purpose utility function that computes a SHA-256 hash of a text or
+/// bytes. Returns a consistent hexadecimal representation that can be used
 /// for content comparison, caching, or change detection.
 ///
 /// # Arguments
-/// * `content` - The content string to hash
+/// * `content` - The content to hash
 ///
 /// # Returns
 /// * A hexadecimal string representation of the SHA-256 hash
-pub fn compute_hash(content: &str) -> String {
+pub fn compute_hash(content: impl AsRef<[u8]>) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
-    hasher.update(content.as_bytes());
+    hasher.update(content.as_ref());
     hex::encode(hasher.finalize())
 }
 

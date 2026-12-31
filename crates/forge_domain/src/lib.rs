@@ -54,6 +54,7 @@ mod top_p;
 mod transformer;
 mod update;
 mod validation;
+mod worktree;
 mod xml;
 
 pub use agent::*;
@@ -113,6 +114,7 @@ pub use xml::*;
 pub mod line_numbers;
 pub use auth::*;
 pub use line_numbers::*;
+pub use worktree::*;
 
 /// Type alias for tokio mpsc Sender that sends ChatResponse results
 pub type ArcSender = tokio::sync::mpsc::Sender<anyhow::Result<ChatResponse>>;

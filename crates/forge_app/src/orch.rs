@@ -71,6 +71,23 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         tool_calls: &[ToolCallFull],
         tool_context: &ToolCallContext,
     ) -> anyhow::Result<Vec<(ToolCallFull, ToolResult)>> {
+        if tool_calls.len() > 1
+            && tool_calls
+                .iter()
+                .any(|call| ToolCatalog::is_worktree(&call.name))
+        {
+            let text = "No call of this message was run. A worktree call changes where the other \
+                        calls work, so it must be the only tool call of a message.";
+            return Ok(tool_calls
+                .iter()
+                .map(|call| {
+                    let output = ToolOutput::text(Element::new("not_run").text(text));
+                    let result = ToolResult::from(call.clone()).output(Ok(output));
+                    (call.clone(), result)
+                })
+                .collect());
+        }
+
         let task_tool_name = ToolKind::Task.name();
 
         // Use a case-insensitive comparison since the model may send "Task" or
@@ -310,6 +327,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         let tool_context = ToolCallContext::new(self.conversation.metrics.clone())
             .sender(self.sender.clone())
             .can_ask(self.config.ask_user && !self.is_subagent)
+            .can_use_worktree(self.config.agent_worktree && !self.is_subagent)
             .for_conversation(self.conversation.id)
             .messages(self.messages.clone())
             .for_thread(self.thread)
@@ -410,6 +428,12 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                 .execute_tool_calls(&message.tool_calls, &tool_context)
                 .await?;
 
+            // Before the next save, so that a saved conversation knows the
+            // worktree that a tool created or removed
+            tool_context.with_metrics(|metrics| {
+                self.conversation.metrics = metrics.clone();
+            })?;
+
             let is_cancelled = tool_call_records
                 .iter()
                 .any(|(_, result)| ToolCatalog::is_cancelled_question(result));
@@ -491,11 +515,6 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                     should_yield = true;
                 }
             }
-
-            // Update metrics in conversation
-            tool_context.with_metrics(|metrics| {
-                self.conversation.metrics = metrics.clone();
-            })?;
 
             let can_continue = is_complete
                 && interruption.is_none()
@@ -682,7 +701,9 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             .services
             .run_stop_hooks(CommandHookInput::new(
                 self.conversation.id,
-                self.services.get_environment().cwd,
+                self.conversation
+                    .metrics
+                    .working_directory(self.services.get_environment().cwd),
                 self.agent.id.clone(),
                 CommandHookEvent::Stop {
                     stop_hook_active: continuations > 0,

@@ -1,7 +1,7 @@
 //! Calls of the command hooks around tools and prompts.
 
 use forge_domain::{
-    Agent, AgentId, ChatResponse, CommandHookEvent, CommandHookInput, ConversationId, Event,
+    Agent, AgentId, ChatResponse, CommandHookEvent, CommandHookInput, Conversation, Event,
     EventValue, TitleFormat, ToolCallContext, ToolCallFull, ToolCatalog, ToolName, ToolOutput,
     ToolResult, ToolValue,
 };
@@ -89,7 +89,10 @@ pub(crate) async fn call_with_hooks<S: CommandHookService + EnvironmentInfra>(
         Err(err) => return result.failure(err),
     };
     let tool_use_id = call.call_id.clone();
-    let cwd = services.get_environment().cwd;
+    let cwd = match context.working_environment(services.get_environment()) {
+        Ok(environment) => environment.cwd,
+        Err(err) => return result.failure(err),
+    };
     let input = |event| {
         CommandHookInput::new(
             context.conversation_id(),
@@ -181,7 +184,7 @@ fn prompt_text(event: &Event) -> Option<String> {
 /// # Arguments
 ///
 /// * `services` - Runs the hooks
-/// * `conversation_id` - Conversation of the prompt
+/// * `conversation` - Conversation of the prompt
 /// * `agent_id` - Agent that gets the prompt
 /// * `event` - The prompt
 ///
@@ -190,7 +193,7 @@ fn prompt_text(event: &Event) -> Option<String> {
 /// Fails with the reason when a hook blocks the prompt.
 pub(crate) async fn submit_prompt<S: CommandHookService + EnvironmentInfra>(
     services: &S,
-    conversation_id: ConversationId,
+    conversation: &Conversation,
     agent_id: AgentId,
     event: &mut Event,
 ) -> Result<Vec<String>, Error> {
@@ -199,8 +202,10 @@ pub(crate) async fn submit_prompt<S: CommandHookService + EnvironmentInfra>(
     };
     let outcome = services
         .run_command_hooks(CommandHookInput::new(
-            conversation_id,
-            services.get_environment().cwd,
+            conversation.id,
+            conversation
+                .metrics
+                .working_directory(services.get_environment().cwd),
             agent_id,
             CommandHookEvent::UserPromptSubmit { prompt },
         ))
@@ -228,8 +233,8 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        CommandHookFile, CommandHookOutcome, ConfigOperation, Environment, MessageQueue, ModelId,
-        ProviderId, Template, UserCommand,
+        ActiveWorktree, CommandHookFile, CommandHookOutcome, ConfigOperation, Environment,
+        MessageQueue, ModelId, ProviderId, Template, UserCommand,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -242,6 +247,7 @@ mod tests {
     struct MockHooks {
         outcomes: Mutex<VecDeque<CommandHookOutcome>>,
         events: Mutex<Vec<CommandHookEvent>>,
+        directories: Mutex<Vec<PathBuf>>,
     }
 
     impl MockHooks {
@@ -261,6 +267,7 @@ mod tests {
     impl CommandHookService for MockHooks {
         async fn run_command_hooks(&self, input: CommandHookInput) -> CommandHookOutcome {
             self.events.lock().unwrap().push(input.event);
+            self.directories.lock().unwrap().push(input.cwd);
             self.outcomes
                 .lock()
                 .unwrap()
@@ -341,6 +348,30 @@ mod tests {
             ToolResult::from(shell_call()).output(Ok(ToolOutput::hook_blocked("Not here"))),
             vec!["pre"],
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_hooks_get_the_directory_of_the_worktree() {
+        let fixture = MockHooks::default();
+        let agent = Agent::new("muse", ProviderId::ANTHROPIC, ModelId::new("model"));
+        let mut conversation = Conversation::generate();
+        conversation.metrics.worktree =
+            Some(ActiveWorktree::new("/project-feat", "feat", "/project"));
+        let context = ToolCallContext::new(conversation.metrics.clone());
+
+        call_with_hooks(&fixture, &agent, &context, &shell_call(), executed).await;
+        submit_prompt(
+            &fixture,
+            &conversation,
+            agent.id.clone(),
+            &mut Event::new("Hello"),
+        )
+        .await
+        .unwrap();
+
+        let actual = fixture.directories.into_inner().unwrap();
+        let expected = vec![PathBuf::from("/project-feat"); 3];
         assert_eq!(actual, expected);
     }
 
@@ -520,7 +551,7 @@ mod tests {
         let services = MockHooks::new([outcome]);
         let actual = submit_prompt(
             &services,
-            ConversationId::generate(),
+            &Conversation::generate(),
             AgentId::new("muse"),
             &mut event,
         )

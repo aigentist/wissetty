@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use crate::file_operation::FileOperation;
-use crate::{Todo, TodoItem, TodoStatus};
+use crate::{ActiveWorktree, Todo, TodoItem, TodoStatus};
 
 #[derive(Debug, Clone, Default, Setters, Serialize, Deserialize)]
 #[setters(into, strip_option)]
@@ -27,6 +27,10 @@ pub struct Metrics {
     /// todos that were removed from active updates.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<Todo>,
+
+    /// The worktree in which the agent works, if it created one
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<ActiveWorktree>,
 }
 
 impl Metrics {
@@ -39,6 +43,44 @@ impl Metrics {
         }
         self.file_operations.insert(path, metrics);
         self
+    }
+
+    /// Returns the directory in which the agent works: the one in the active
+    /// worktree, or else that of the session.
+    ///
+    /// # Arguments
+    /// * `session` - The current directory of the session
+    pub fn working_directory(&self, session: std::path::PathBuf) -> std::path::PathBuf {
+        match &self.worktree {
+            Some(worktree) => worktree.cwd.clone(),
+            None => session,
+        }
+    }
+
+    /// Makes `worktree` the active one and forgets another one.
+    ///
+    /// # Arguments
+    /// * `worktree` - The worktree in which the agent works from now on
+    pub fn change_worktree(&mut self, worktree: Option<crate::ActiveWorktree>) {
+        if self.worktree != worktree {
+            self.forget_worktree();
+            self.worktree = worktree;
+        }
+    }
+
+    /// Forgets the active worktree after its directory was removed, and what is
+    /// known about the files in it, so that they are not reported as changed.
+    pub fn forget_worktree(&mut self) {
+        let Some(worktree) = self.worktree.take() else {
+            return;
+        };
+        let is_removed = |path: &str| std::path::Path::new(path).starts_with(&worktree.path);
+        self.files_accessed.retain(|path| !is_removed(path));
+        for (path, operation) in &mut self.file_operations {
+            if is_removed(path) {
+                operation.content_hash = None;
+            }
+        }
     }
 
     /// Gets the session duration if tracking has started
@@ -377,5 +419,22 @@ mod tests {
         // But Task A is still in the full list
         let all = fixture.get_todos().to_vec();
         assert_eq!(all.len(), 2);
+    }
+
+    #[test]
+    fn test_working_directory_is_in_the_active_worktree() {
+        let fixture = crate::ActiveWorktree::new("/app-feat", "feat", "/app");
+        let session = std::path::PathBuf::from("/app");
+        let mut metrics = Metrics::default();
+
+        let before = metrics.working_directory(session.clone());
+        metrics.change_worktree(Some(fixture));
+        let during = metrics.working_directory(session.clone());
+        metrics.change_worktree(None);
+        let after = metrics.working_directory(session.clone());
+
+        let actual = vec![before, during, after];
+        let expected = vec![session.clone(), "/app-feat".into(), session];
+        assert_eq!(actual, expected);
     }
 }

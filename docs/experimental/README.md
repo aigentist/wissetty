@@ -16,6 +16,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Questions during the work](questions.md) | The agent asks you a question and continues with your answer | `ask_user` |
 | [Messages while the agent works](messages.md) | You write to the agent without stopping it | `message_while_working` |
 | [MCP commands](mcp-commands.md) | Commands such as `:mcp` and `:mcp-login` for your MCP servers | `mcp_commands` |
+| [Worktree for the agent](agent-worktree.md) | The agent works in its own git worktree when you ask for it | `agent_worktree` |
 | [Agent view](agent-view.md) | You see each subagent in a row and can watch it work | `agent_view` |
 
 ## Turn an experiment on or off
@@ -28,6 +29,7 @@ Experiments ❯
 ▌ [off]  Questions during the work       The agent asks you a question and continues with your answer
 ▌ [off]  Messages while the agent works  You write to the agent without stopping it
 ▌ [off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers
+▌ [off]  Worktree for the agent          The agent works in its own git worktree when you ask for it
 ▌ [off]  Agent view                      You see each subagent in a row and can watch it work
 ```
 

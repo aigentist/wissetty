@@ -464,6 +464,28 @@ fn test_every_action_calls_wissetty() {
 }
 
 #[test]
+fn test_worktree_command_passes_the_conversation() {
+    let Some(mut fixture) = session().answers(vec![("conversation new", "c1")]).start() else {
+        return;
+    };
+    fixture.run(":worktree");
+    fixture.run(": hello");
+    fixture.run(":worktree");
+    fixture.run(":worktree  leave ");
+    let actual: Vec<String> = fixture
+        .calls()
+        .into_iter()
+        .map(|(arguments, _)| arguments.join("|"))
+        .filter(|call| call.contains("worktree"))
+        .collect();
+    let expected = [
+        "--agent|wissetty|conversation|worktree|c1",
+        "--agent|wissetty|conversation|worktree|c1|leave",
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_mcp_commands_use_the_chosen_server() {
     let Some(mut fixture) = session()
         .answers(vec![

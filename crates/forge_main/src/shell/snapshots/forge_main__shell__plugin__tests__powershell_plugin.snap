@@ -258,6 +258,20 @@ function _wissetty_action_conversation_delete([string]$Text) {
     if ($ConversationId -eq $id) { $script:ConversationId = '' }
     if ($PreviousConversationId -eq $id) { $script:PreviousConversationId = '' }
 }
+function _wissetty_action_worktree([string]$Text) {
+    $script:Commands = ''
+    _wissetty_load_commands
+    if ($Commands -cmatch '(?m)^worktree +CUSTOM' -and $Commands -cnotmatch '(?m)^worktree +COMMAND') {
+        _wissetty_action_default worktree $Text
+        return
+    }
+    if (-not $ConversationId) {
+        _wissetty_log error 'No active conversation. Start a conversation first or use :conversation to see existing ones'
+        return
+    }
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    _wissetty_exec (@('conversation', 'worktree', $ConversationId) + $words)
+}
 function _wissetty_action_new([string]$Text) {
     _wissetty_clear_conversation
     $script:ActiveAgent = 'wissetty'
@@ -680,6 +694,7 @@ function _wissetty_dispatch([string]$Line) {
         '^(mcp-reload)$' { _wissetty_action_mcp_reload }
         '^(mcp-edit)$' { _wissetty_action_mcp_edit }
         '^(mcp-toggle)$' { _wissetty_action_mcp_toggle }
+        '^(worktree)$' { _wissetty_action_worktree $text }
         '^(experiments)$' { _wissetty_action_experiments }
         '^(edit|ed)$' { _wissetty_action_editor $text }
         '^(commit)$' { _wissetty_action_commit $text }

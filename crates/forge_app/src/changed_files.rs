@@ -51,7 +51,8 @@ impl<S: FsReadService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Ch
         }
         conversation.metrics = updated_metrics;
 
-        let cwd = self.services.get_environment().cwd;
+        let session = self.services.get_environment().cwd;
+        let cwd = conversation.metrics.working_directory(session);
         let file_elements: Vec<Element> = changes
             .iter()
             .map(|change| {

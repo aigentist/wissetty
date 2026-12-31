@@ -55,6 +55,7 @@ To write to the agent while it works, turn on the experiment [messages while the
 | `/conversation-rename <id> <name>` | Name the given conversation. Without text after the command, choose one and edit its name. |
 | `/conversation-delete [id]`, `/delete` | Delete a conversation after a question. This cannot be undone. |
 | `/conversation-clone [id]`, `/clone` | Copy a conversation and continue in the copy |
+| `/worktree [leave\|remove]` | Show, leave or remove the [worktree of the agent](experimental/agent-worktree.md) (experimental) |
 | `/copy` | Copy the last answer to the clipboard, [also over SSH](zsh.md#copy-over-ssh) |
 | `/conversation-dump [html]`, `/dump`, `/d` | Save the conversation as JSON or HTML in the current directory |
 | `/edit`, `/ed` | Write the prompt in your editor |
@@ -87,6 +88,8 @@ To write to the agent while it works, turn on the experiment [messages while the
 Your [custom commands](customization.md#create-and-run-a-custom-command) are available by their name.
 
 `--sandbox <name>` needs a Git repository. It creates a worktree and a branch with that name next to the repository, or uses them if they exist, and starts there. This keeps the agent's changes apart from your working copy. It does not restrict what the agent can access.
+
+To keep the session where it is and give only the agent a worktree, try the experimental [worktree for the agent](experimental/agent-worktree.md).
 
 ## One-shot prompts and stdin
 

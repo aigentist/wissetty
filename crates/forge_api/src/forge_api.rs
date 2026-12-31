@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use forge_app::{
     AgentProviderResolver, AgentRegistry, AllProviderModels, AppConfigService, CommandHookService,
     CommandInfra, CommandLoaderService, ConversationService, DataGenerationApp, EnvironmentInfra,
     FileDiscoveryService, ForgeApp, GitApp, McpConfigManager, McpService, ProviderAuthService,
-    ProviderService, Services, Walker,
+    ProviderService, Services, Walker, WorktreeService,
 };
 use forge_config::ForgeConfig;
 use forge_domain::{Agent, ConsoleWriter, *};
@@ -208,6 +208,36 @@ impl<
                 conv.title = Some(title);
             })
             .await
+    }
+
+    async fn list_worktrees(&self, directory: &Path) -> anyhow::Result<Vec<ListedWorktree>> {
+        self.services.list_worktrees(directory).await
+    }
+
+    async fn leave_worktree(&self, conversation_id: &ConversationId) -> anyhow::Result<()> {
+        self.services
+            .modify_conversation(conversation_id, |conversation| {
+                conversation.metrics.forget_worktree();
+            })
+            .await
+    }
+
+    async fn remove_worktree(
+        &self,
+        conversation_id: &ConversationId,
+        confirmed: &WorktreeLosses,
+    ) -> anyhow::Result<WorktreeRemoval> {
+        let worktree = self
+            .services
+            .find_conversation(conversation_id)
+            .await?
+            .and_then(|conversation| conversation.metrics.worktree)
+            .context("This conversation has no active worktree")?;
+        let removal = self.services.remove_worktree(&worktree, confirmed).await?;
+        if removal == WorktreeRemoval::Removed {
+            self.leave_worktree(conversation_id).await?;
+        }
+        Ok(removal)
     }
 
     async fn execute_shell_command(

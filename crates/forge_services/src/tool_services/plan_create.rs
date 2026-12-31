@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
@@ -53,6 +54,7 @@ impl<F: FileDirectoryInfra + FileInfoInfra + FileWriterInfra + EnvironmentInfra 
         plan_name: String,
         version: String,
         content: String,
+        plans_dir: PathBuf,
     ) -> anyhow::Result<PlanCreateOutput> {
         check_file_name_parts(&plan_name, &version)?;
 
@@ -60,8 +62,6 @@ impl<F: FileDirectoryInfra + FileInfoInfra + FileWriterInfra + EnvironmentInfra 
         let current_date = Local::now().format("%Y-%m-%d");
         let filename = format!("{current_date}-{plan_name}-{version}.md");
 
-        // Create the plans directory path (assuming current working directory)
-        let plans_dir = self.0.get_environment().plans_path();
         let file_path = plans_dir.join(&filename);
 
         // Validate the path is reasonable (even though it won't be absolute)
@@ -180,7 +180,12 @@ mod tests {
         let mut actual = vec![];
         for (name, version) in [("../a", "v1"), ("plan", "1.0")] {
             let result = fixture
-                .create_plan(name.to_string(), version.to_string(), "text".to_string())
+                .create_plan(
+                    name.to_string(),
+                    version.to_string(),
+                    "text".to_string(),
+                    PathBuf::from("plans"),
+                )
                 .await;
             actual.push(result.err().unwrap().to_string());
         }

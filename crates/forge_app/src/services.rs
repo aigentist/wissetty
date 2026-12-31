@@ -1,13 +1,14 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use derive_setters::Setters;
 use forge_domain::{
-    AgentId, AnyProvider, AskUser, Attachment, AuthContextRequest, AuthContextResponse, AuthMethod,
-    ChatCompletionMessage, CommandHookFile, CommandHookInput, CommandHookOutcome, CommandOutput,
-    Context, Conversation, ConversationId, File, FileInfo, Image, McpConfig, McpServers, Model,
-    ModelId, Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template,
-    ToolCallFull, ToolOutput,
+    ActiveWorktree, AgentId, AnyProvider, AskUser, Attachment, AuthContextRequest,
+    AuthContextResponse, AuthMethod, ChatCompletionMessage, CommandHookFile, CommandHookInput,
+    CommandHookOutcome, CommandOutput, Context, Conversation, ConversationId, CreatedWorktree,
+    File, FileInfo, Image, ListedWorktree, McpConfig, McpServers, Model, ModelId, NewWorktree,
+    Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template, ToolCallFull,
+    ToolOutput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::mpsc::Sender;
 use url::Url;
@@ -321,7 +322,15 @@ pub trait TemplateService: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait AttachmentService {
-    async fn attachments(&self, url: &str) -> anyhow::Result<Vec<Attachment>>;
+    /// Reads the files and directories that a message names with `@[path]`.
+    ///
+    /// # Arguments
+    /// * `url` - The message
+    /// * `directory` - The directory to which relative paths refer
+    ///
+    /// # Errors
+    /// Fails when a path does not exist or cannot be read
+    async fn attachments(&self, url: &str, directory: &Path) -> anyhow::Result<Vec<Attachment>>;
 }
 
 #[async_trait::async_trait]
@@ -351,12 +360,19 @@ pub trait FsWriteService: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait PlanCreateService: Send + Sync {
-    /// Create a plan file with the specified name and version.
+    /// Creates a plan file.
+    ///
+    /// # Arguments
+    /// * `plan_name` - Name of the plan, a part of the file name
+    /// * `version` - Version of the plan, such as `v1`
+    /// * `content` - Text of the plan
+    /// * `directory` - Directory of the plans
     async fn create_plan(
         &self,
         plan_name: String,
         version: String,
         content: String,
+        directory: PathBuf,
     ) -> anyhow::Result<PlanCreateOutput>;
 }
 
@@ -437,6 +453,80 @@ pub trait FollowUpService: Send + Sync {
     ///
     /// Returns an error if the prompt can't be shown.
     async fn ask_user(&self, input: AskUser) -> anyhow::Result<UserAnswer>;
+}
+
+/// Manages the git worktree in which the agent of a conversation works.
+#[async_trait::async_trait]
+pub trait WorktreeService: Send + Sync {
+    /// Creates a worktree with a new branch next to the repository. If this
+    /// fails, everything that was created is removed again.
+    ///
+    /// # Arguments
+    ///
+    /// * `request` - The branch and the commit to start from
+    /// * `cwd` - The directory of the session
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the branch or the directory exists or if git fails.
+    async fn create_worktree(
+        &self,
+        request: NewWorktree,
+        cwd: &Path,
+    ) -> anyhow::Result<CreatedWorktree>;
+
+    /// Undoes the creation of a worktree in which nobody worked yet. Its branch
+    /// is deleted too.
+    ///
+    /// # Arguments
+    ///
+    /// * `worktree` - The worktree that was just created
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if something could not be removed.
+    async fn discard_worktree(&self, worktree: &ActiveWorktree) -> anyhow::Result<()>;
+
+    /// Removes a worktree and keeps its branch. Nothing is removed if there are
+    /// losses other than the confirmed ones.
+    ///
+    /// # Arguments
+    ///
+    /// * `worktree` - The worktree to remove
+    /// * `confirmed` - The losses that the user accepted
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the directory is missing or if git fails.
+    async fn remove_worktree(
+        &self,
+        worktree: &ActiveWorktree,
+        confirmed: &WorktreeLosses,
+    ) -> anyhow::Result<WorktreeRemoval>;
+
+    /// Returns all worktrees of a repository, the main one first.
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - A directory in the repository
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the directory is not in a git repository.
+    async fn list_worktrees(&self, cwd: &Path) -> anyhow::Result<Vec<ListedWorktree>>;
+
+    /// Checks that a change is possible: the worktree exists, and the path does
+    /// not lead into the main directory, also not through links.
+    ///
+    /// # Arguments
+    ///
+    /// * `worktree` - The worktree of the conversation
+    /// * `path` - The absolute path of the file to change, if it is known
+    ///
+    /// # Errors
+    ///
+    /// Returns an error that tells the agent why the change is refused.
+    fn check_worktree(&self, worktree: &ActiveWorktree, path: Option<&Path>) -> anyhow::Result<()>;
 }
 
 /// The outcome of a question to the user.
@@ -640,6 +730,7 @@ pub trait Services: Send + Sync + 'static + Clone + EnvironmentInfra {
     type ProviderAuthService: ProviderAuthService;
     type SkillFetchService: SkillFetchService;
     type CommandHookService: CommandHookService;
+    type WorktreeService: WorktreeService;
 
     fn provider_service(&self) -> &Self::ProviderService;
     fn config_service(&self) -> &Self::AppConfigService;
@@ -667,6 +758,7 @@ pub trait Services: Send + Sync + 'static + Clone + EnvironmentInfra {
     fn provider_auth_service(&self) -> &Self::ProviderAuthService;
     fn skill_fetch_service(&self) -> &Self::SkillFetchService;
     fn command_hook_service(&self) -> &Self::CommandHookService;
+    fn worktree_service(&self) -> &Self::WorktreeService;
 }
 
 #[async_trait::async_trait]
@@ -826,8 +918,8 @@ impl<I: Services> TemplateService for I {
 
 #[async_trait::async_trait]
 impl<I: Services> AttachmentService for I {
-    async fn attachments(&self, url: &str) -> anyhow::Result<Vec<Attachment>> {
-        self.attachment_service().attachments(url).await
+    async fn attachments(&self, url: &str, directory: &Path) -> anyhow::Result<Vec<Attachment>> {
+        self.attachment_service().attachments(url, directory).await
     }
 }
 
@@ -863,9 +955,10 @@ impl<I: Services> PlanCreateService for I {
         plan_name: String,
         version: String,
         content: String,
+        directory: PathBuf,
     ) -> anyhow::Result<PlanCreateOutput> {
         self.plan_create_service()
-            .create_plan(plan_name, version, content)
+            .create_plan(plan_name, version, content, directory)
             .await
     }
 }
@@ -942,6 +1035,39 @@ impl<I: Services> FollowUpService for I {
 
     async fn ask_user(&self, input: AskUser) -> anyhow::Result<UserAnswer> {
         self.follow_up_service().ask_user(input).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<I: Services> WorktreeService for I {
+    async fn create_worktree(
+        &self,
+        request: NewWorktree,
+        cwd: &Path,
+    ) -> anyhow::Result<CreatedWorktree> {
+        self.worktree_service().create_worktree(request, cwd).await
+    }
+
+    async fn discard_worktree(&self, worktree: &ActiveWorktree) -> anyhow::Result<()> {
+        self.worktree_service().discard_worktree(worktree).await
+    }
+
+    async fn remove_worktree(
+        &self,
+        worktree: &ActiveWorktree,
+        confirmed: &WorktreeLosses,
+    ) -> anyhow::Result<WorktreeRemoval> {
+        self.worktree_service()
+            .remove_worktree(worktree, confirmed)
+            .await
+    }
+
+    async fn list_worktrees(&self, cwd: &Path) -> anyhow::Result<Vec<ListedWorktree>> {
+        self.worktree_service().list_worktrees(cwd).await
+    }
+
+    fn check_worktree(&self, worktree: &ActiveWorktree, path: Option<&Path>) -> anyhow::Result<()> {
+        self.worktree_service().check_worktree(worktree, path)
     }
 }
 

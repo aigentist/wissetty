@@ -212,6 +212,23 @@ pub trait CommandInfra: Send + Sync {
     ) -> anyhow::Result<CommandOutput>;
 }
 
+/// Runs git for the program itself.
+#[async_trait::async_trait]
+pub trait GitInfra: Send + Sync {
+    /// Runs git without a shell and without a terminal.
+    ///
+    /// # Arguments
+    ///
+    /// * `args` - The arguments of git
+    /// * `dir` - The directory in which git runs
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if git cannot be started. A failed command is not an
+    /// error, its output has the exit code.
+    async fn run_git(&self, args: &[&str], dir: &Path) -> anyhow::Result<CommandOutput>;
+}
+
 #[async_trait::async_trait]
 pub trait UserInfra: Send + Sync {
     /// Returns whether prompts can be shown and answered: the standard input,
