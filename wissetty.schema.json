@@ -266,6 +266,11 @@
       "default": 0,
       "minimum": 0
     },
+    "paste_image": {
+      "description": "Experimental: whether Alt+V attaches the image of the clipboard to the\nmessage, in the interactive mode and in the shells. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "providers": {
       "description": "Additional provider definitions merged with the built-in provider list.\n\nEntries with an `id` matching a built-in provider override its fields;\nentries with a new `id` are appended and become available for model\nselection.",
       "type": "array",

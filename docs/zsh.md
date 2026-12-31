@@ -97,11 +97,12 @@ To write to the agent while it works, turn on the experiment [messages while the
 | Enter | Run the line |
 | Alt+: or Alt+; | Put `:` before the typed text, to send it as a prompt |
 | Alt+E | Open the typed text in your editor, like `:edit`. A command such as `:sage` before the text is kept. |
+| Alt+V | Attach the [image of the clipboard](experimental/paste-image.md) (experimental) |
 | Ctrl+R | Search the history; `:` lines are saved there too |
 
 `wissetty zsh keyboard` prints the general line-editing keys for your platform. Commands are shown in bold yellow and attached files in bold green. The plugin also works with `zsh-vi-mode`.
 
-On macOS the terminal must send Option as Meta (Esc+) for the Alt keys. In vi mode, Esc quickly followed by `e`, `:` or `;` counts as the Alt key. To give a key another function, add your own `bindkey` line after the Wissetty block in `.zshrc`.
+On macOS the terminal must send Option as Meta (Esc+) for the Alt keys. In vi mode, Esc quickly followed by `e`, `v`, `:` or `;` counts as the Alt key. To give a key another function, add your own `bindkey` line after the Wissetty block in `.zshrc`.
 
 Conversation:
 

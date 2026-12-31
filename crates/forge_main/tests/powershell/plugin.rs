@@ -246,15 +246,58 @@ fn test_user_keys_are_kept() {
             [Microsoft.PowerShell.PSConsoleReadLine]::AcceptLine() }
         Set-PSReadLineKeyHandler Tab {
             [Microsoft.PowerShell.PSConsoleReadLine]::Insert('tab') }
+        Set-PSReadLineKeyHandler Alt+v {
+            [Microsoft.PowerShell.PSConsoleReadLine]::Insert('v') }
         Set-PSReadLineKeyHandler Ctrl+g {
             [Microsoft.PowerShell.PSConsoleReadLine]::Insert('$g') }";
     let Some(mut fixture) = session().before(before).start() else {
         return;
     };
-    fixture.run("$x = '\t\x07'");
+    // .NET knows Alt+V only when no other key follows in the same input
+    fixture.send("$x = '\t\x1bv");
+    fixture.wait_for("tabv");
+    fixture.run("\x07'");
     fixture.run(": text");
     let actual = [fixture.value("\"$x $Mine\""), fixture.prompts().join("|")];
-    let expected = ["tab$g 2", "text"];
+    let expected = ["tabv$g 2", "text"];
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_alt_v_attaches_the_image_at_the_cursor() {
+    for name in MODES {
+        let fixture = Session::default()
+            .answers(vec![
+                ("conversation new", "id-1"),
+                ("powershell paste-image", "@[/tmp/ą b.png]"),
+            ])
+            .before(mode(name));
+        let Some(mut fixture) = fixture.start() else {
+            return;
+        };
+        fixture.send(": see  end\x1b[D\x1b[D\x1b[D\x1b[D\x1bv");
+        fixture.wait_for("b.png]");
+        fixture.run("");
+        let actual = (name, fixture.prompts());
+        let expected = (name, vec!["see @[/tmp/ą b.png] end".to_string()]);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn test_alt_v_shows_a_message_and_keeps_the_line() {
+    let fixture = Session::default().answers(vec![
+        ("conversation new", "id-1"),
+        ("powershell paste-image", "There is no image."),
+    ]);
+    let Some(mut fixture) = fixture.start() else {
+        return;
+    };
+    fixture.send(": text\x1bv");
+    fixture.wait_for("There is no image.");
+    fixture.run("");
+    let actual = fixture.prompts();
+    let expected = ["text"];
     assert_eq!(actual, expected);
 }
 

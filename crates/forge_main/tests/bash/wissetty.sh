@@ -44,6 +44,10 @@ file="$HOME/out-$name"
 if [ "$name" = select ] || [ "$1 $2" = "conversation stats" ]; then
     file="$file-$2"
 fi
+# `bash paste-image` and `zsh paste-image` print `out-paste-image`
+if [ "$2" = paste-image ]; then
+    file="$HOME/out-paste-image"
+fi
 if [ -e "$file" ]; then
     cat "$file"
 fi

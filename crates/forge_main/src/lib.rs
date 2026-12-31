@@ -25,6 +25,7 @@ mod logs;
 mod migrate;
 mod model;
 mod oauth_callback;
+mod pasted_image;
 mod porcelain;
 mod prompt;
 mod sandbox;

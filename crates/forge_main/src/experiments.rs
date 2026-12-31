@@ -81,6 +81,7 @@ mod tests {
             "[off]  Worktree for the agent          The agent works in its own git worktree when you ask for it",
             "[off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty",
             "[off]  Agent view                      You see each subagent in a row and can watch it work",
+            "[off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message",
         ];
         assert_eq!(displays(actual), expected);
     }
@@ -106,6 +107,7 @@ mod tests {
             "[off]       Worktree for the agent          The agent works in its own git worktree when you ask for it",
             "[off]       Images in the terminal          Images of the conversation are shown in Kitty and Ghostty",
             "[off]       Agent view                      You see each subagent in a row and can watch it work",
+            "[off]       Images from the clipboard       Alt+V attaches the image of the clipboard to your message",
             "[built in]  Alpha                           Always on since 1.3.0",
             "[removed]   Beta                            Removed in 1.4.0: Nobody used it",
         ];

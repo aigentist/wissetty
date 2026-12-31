@@ -14,11 +14,12 @@
 #   C-x C-] g   editor handler for any line
 #   C-x C-] h   prefix handler              C-x C-] i   nothing
 #   C-x C-] t   Tab handler                 C-x C-] u   completion or nothing
+#   C-x C-] v   image handler
 
 _WISSETTY_KEYMAPS=(emacs-standard vi-insert vi-command)
 # Bindings replaced by the plugin as "keymap key function"
 _WISSETTY_REPLACED_KEYS=()
-_WISSETTY_SEQUENCES=(a b o p e f g h i t u)
+_WISSETTY_SEQUENCES=(a b o p e f g h i t u v)
 _WISSETTY_PS0_MARKS='\e]133;B\a\e]133;C\a'
 
 # Binds a private sequence in every keymap
@@ -141,6 +142,24 @@ _wissetty_on_prefix() {
     _wissetty_set_line ": $READLINE_LINE" ""
 }
 
+# Adds the image of the clipboard to _WISSETTY_LEFT. The output is its @[path], or
+# a message, or nothing while the experiment is off.
+_wissetty_paste_image() {
+    local text
+    text="$(command "$_WISSETTY_BIN" bash paste-image 2>/dev/null </dev/null)"
+    if [[ "$text" == '@['* ]]; then
+        _WISSETTY_LEFT+="$text"
+    elif [[ -n "$text" ]]; then
+        _wissetty_log error "$text"
+    fi
+}
+
+_wissetty_on_paste_image() {
+    _wissetty_split_line
+    _wissetty_paste_image
+    _wissetty_set_line "$_WISSETTY_LEFT" "$_WISSETTY_RIGHT"
+}
+
 # Runs when the terminal answers the status request. Places the text of an
 # action before anything the user has typed in the meantime.
 _wissetty_on_prefill() {
@@ -242,6 +261,7 @@ _wissetty_bind_keys() {
     _wissetty_bind_sequence i '""'
     _wissetty_bind_function t _wissetty_on_tab
     _wissetty_bind_sequence u complete
+    _wissetty_bind_function v _wissetty_on_paste_image
 
     variables="$(builtin bind -v)"
     for keymap in "${_WISSETTY_KEYMAPS[@]}"; do
@@ -254,6 +274,7 @@ _wissetty_bind_keys() {
         _wissetty_replace_key "$keymap" '\e:' hi ""
         _wissetty_replace_key "$keymap" '\e;' hi ""
         _wissetty_replace_key "$keymap" '\ee' gf ""
+        _wissetty_replace_key "$keymap" '\ev' vi ""
         if [[ "$keymap" == vi-command ]]; then
             _wissetty_replace_key "$keymap" v ef edit-and-execute-command vi-edit-and-execute-command
         else

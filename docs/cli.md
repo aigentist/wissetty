@@ -49,6 +49,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `setup [--shell <shell>]`, `doctor [--shell <shell>]` | The same for `zsh` or `bash`. Without the option, for the shell you are in. On Windows always for PowerShell |
 | `zsh plugin`, `zsh theme`, `bash plugin`, `bash theme` | Print the plugin or theme for `eval` |
 | `zsh keyboard`, `bash keyboard` | Show keyboard shortcuts |
+| `zsh paste-image`, `bash paste-image`, `powershell paste-image` | Save the image of the clipboard and print its `@[path]`, or a message. The plugins use it for [Alt+V](experimental/paste-image.md) (experimental) |
 | `powershell setup`, `powershell doctor`, `powershell plugin`, `powershell theme`, `powershell keyboard` | The same commands for [PowerShell](powershell.md). Windows has only these, the other systems only `zsh` and `bash` |
 | `update` | Show how to update. It does not change anything. |
 

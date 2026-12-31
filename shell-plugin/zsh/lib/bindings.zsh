@@ -7,6 +7,7 @@ zle -N forge-accept-line
 zle -N forge-completion
 zle -N forge-colon-prefix
 zle -N forge-edit-line
+zle -N forge-paste-image
 
 # zsh-autosuggestions clears its grey suggestion only for the widgets in this
 # list. Without the entry the suggestion stays on the screen after Enter. The list
@@ -119,6 +120,19 @@ function forge-edit-line() {
     return $action_status
 }
 
+# Attaches the image of the clipboard at the cursor. The output is its @[path], or
+# a message, or nothing while the experiment is off.
+function forge-paste-image() {
+    local text="$("$_WISSETTY_BIN" zsh paste-image 2>/dev/null </dev/null)"
+    if [[ "$text" == '@['* ]]; then
+        LBUFFER+="$text"
+        # Removes the message of an earlier try
+        zle -M ""
+    elif [[ -n "$text" ]]; then
+        zle -M -- "$text"
+    fi
+}
+
 # Widget that Tab started before this plugin was loaded, for example fzf-tab
 typeset -g _WISSETTY_TAB_WIDGET
 
@@ -154,6 +168,10 @@ function _forge_apply_keybindings() {
         bindkey -M "$keymap" '^[:' forge-colon-prefix
         bindkey -M "$keymap" '^[;' forge-colon-prefix
         bindkey -M "$keymap" '^[e' forge-edit-line
+        # An experiment does not take the key from the user
+        if [[ "$(bindkey -M "$keymap" '^[v')" == *' undefined-key' ]]; then
+            bindkey -M "$keymap" '^[v' forge-paste-image
+        fi
     done
 }
 
