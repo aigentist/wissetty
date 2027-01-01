@@ -45,22 +45,22 @@ tool_layout = true
   │ … +1 line
 
 ● SAGE #1 [Agent]
-    Compare the two parsers
-    and list the differences.
+  │ Compare the two parsers
+  │ and list the differences.
 
   ● Read  src/parser.rs
 
 The parser reads the token only once now.
 
 ● Finished in 2m 5s  2026-12-31 20:27:30 – 20:29:35
-    5f0c7a52-3c1e-4a77-9d0b-6a1f0a2b8c11
+  │ 5f0c7a52-3c1e-4a77-9d0b-6a1f0a2b8c11
 ```
 
-- The header has the name of the tool in bold and what the agent has asked for in cyan: the command, the pattern, the path or the task of a subagent. What does not fit continues below it in the same colour, without `│`.
+- The header has the name of the tool in bold and what the agent has asked for in cyan: the command, the pattern, the path or the task of a subagent. What does not fit continues below it in the same colour.
 - The end of the turn shows how long it took, when it started and ended, and the id of the conversation. The end has a date only if it is on another day. In the [agent view](agent-view.md) each subagent ends with the same line without an id, or with `✗ Failed after …` if it failed.
 - `wissetty conversation info <id>` and the preview in the list of `:conversations` start with the time when the conversation was created, when its last turn started and when it was saved last.
 - An empty line stands above each header.
-- Only output stands behind `│`, in its own colours. The agent gets it without this sign.
+- Everything below a header stands behind `│`. Output keeps its own colours, and the agent gets it without this sign.
 - A command that runs for 5 seconds or longer shows below its output how long it took, for example `✓ took 42s`. The time in which it waits for other commands does not count.
 - `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
 - A [message that you write while the agent works](messages.md) has the sign `❯`, the name `You` in inverse colours and its text in bold: `❯ You · Queued` when you send it, `❯ You · Delivered` where the agent gets it.
@@ -85,7 +85,7 @@ The header is printed before the call runs, so a failure or the time appears bel
 
 With the [agent view](agent-view.md), the main output shows only the header and the task of each subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task of the agent at the top. The task of an agent that this agent starts is always shortened there; its own view shows it whole. Without the agent view, commands of subagents can ask you for input as before.
 
-The variable `NO_COLOR` turns the colours off; the signs stay.
+The variable `NO_COLOR` turns the colours off; the signs stay. A long command then looks like its output.
 
 ## Limits
 

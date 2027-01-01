@@ -413,12 +413,12 @@ impl ToolLayout {
         }
     }
 
-    /// Adds rows without the `│`, which only results have.
+    /// Adds rows whose style does not reach the prefix.
     fn push_parameters(&self, text: &mut String, depth: usize, rows: &[String], style: Style) {
-        let indent = " ".repeat(console::measure_text_width(&detail_prefix(depth)));
+        let prefix = detail_prefix(depth);
         for row in rows {
             text.push('\n');
-            text.push_str(format!("{indent}{}", self.paint(row, style)).trim_end());
+            text.push_str(format!("{prefix}{}", self.paint(row, style)).trim_end());
         }
     }
 
@@ -698,8 +698,8 @@ mod tests {
 
         let expected = "\
 ● Execute  cargo test -p forge_app --all-features -- …
-    --nocapture one two
-      echo done";
+  │ --nocapture one two
+  │   echo done";
         assert_eq!(actual, expected);
     }
 
@@ -812,15 +812,15 @@ mod tests {
 
         let expected = "\
 ● CODE_REVIEWER #1 [Agent]
-    one
-    two
-    three
-    … +2 lines
+  │ one
+  │ two
+  │ three
+  │ … +2 lines
 
   ● Read  a.rs
 
   ● HELPER #1.1 [Agent]
-      Look
+    │ Look
 
     ● HELPER #1.1 · Read  b.rs
 
@@ -873,19 +873,19 @@ mod tests {
 
         let expected = "\
 ● MUSE #1 [Agent]
-    Security
+  │ Security
 
 ● MUSE #2 [Agent]
-    Speed
+  │ Speed
 
   ● SAGE #2.1 [Agent]
-      Benchmarks
+    │ Benchmarks
 
   ● SAGE #1.1 [Agent]
-      Network
+    │ Network
 
   ● SAGE #1.2 [Agent]
-      Secrets";
+    │ Secrets";
         assert_eq!(actual, expected);
     }
 
@@ -958,7 +958,7 @@ mod tests {
 ● Execute  ls
 
 ❯ You · Queued  use tabs, not spaces, and add a test for …
-    it, please
+  │ it, please
 
 ● Execute
   │ one";
@@ -989,7 +989,7 @@ mod tests {
         let actual = show(ToolLayout::default().with_colors(true), fixture);
 
         let expected = "\x1b[34m●\x1b[0m \x1b[1mExecute\x1b[0m  \x1b[36mmake …\x1b[0m
-    \x1b[36mecho done\x1b[0m
+  │ \x1b[36mecho done\x1b[0m
   │ done
 
 \x1b[37m●\x1b[0m \x1b[1msearch\x1b[0m  \x1b[36mquery\x1b[0m";
@@ -1024,7 +1024,7 @@ mod tests {
 
         let expected = "
 ● Finished in 2m 5s  2026-12-31 20:26:46 – 20:28:51
-    the-id";
+  │ the-id";
         assert_eq!(actual, expected);
     }
 
@@ -1044,7 +1044,7 @@ mod tests {
   │ ef
 
 ● A #1 [Agent]
-    gh";
+  │ gh";
         assert_eq!(actual, expected);
     }
 }

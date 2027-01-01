@@ -12,7 +12,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Status
 
-- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too; `Search` shows its first hits and that it runs; messages of the user during a turn have their own look; subagents have numbers and the agent view no longer hides their level on the main screen; headers have no time, also in the agent view, and the end of the turn and of each subagent shows its duration, start and end; commands from 5 seconds show how long they took; the input of a call is cyan and only output has `│`
+- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too; `Search` shows its first hits and that it runs; messages of the user during a turn have their own look; subagents have numbers and the agent view no longer hides their level on the main screen; headers have no time, also in the agent view, and the end of the turn and of each subagent shows its duration, start and end; commands from 5 seconds show how long they took; the input of a call is cyan
 - **Next:** sixth trial by the user with a real model, then the pull request and the removal of this plan
 - **Open questions:** none
 
@@ -44,7 +44,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 - **Subagents have numbers like `#2.1`.** Parallel subagents start mixed, and printed lines cannot be moved below their parent, so an indent alone would show a wrong parent. The main screen and the panel count on their own from the same events.
 - **Headers have no time.** Codex, Claude Code, OpenCode and Pi show none for each call either. The end of the turn shows it once. This line is not stored, so `conversation info`, which is also the preview of `:conversations`, shows the stored times. The agent view follows the same rule, and each subagent ends there with its own line.
 - **Only commands from 5 seconds show their time,** below the output, because the header is not changed afterwards and a time for each short command would be noise. It counts from the signal that also starts the time limit (#412), so the wait for other commands is left out.
-- **Input is cyan for every kind of call, and only output has `│`,** so that both differ also without colours. The colour of the kind was rejected for it: blue is hard to read on many dark themes, and white for MCP looks like output.
+- **Input is cyan for every kind of call, and everything below a header has `│`.** Input without `│` was tried and rejected by the user, because it looked inconsistent next to the hits of `Search`. The colour of the kind was rejected too: blue is hard to read on many dark themes, and white for MCP looks like output.
 - **The prefix has no colour,** because resetting it would end a colour of the command.
 
 ## Potential Risks and Mitigations
