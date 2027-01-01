@@ -102,7 +102,9 @@ impl<
         directory: &Path,
     ) -> anyhow::Result<Attachment> {
         let path = Self::resolve_attachment_path(&tag, directory);
-        let extension = path.extension().map(|v| v.to_string_lossy().to_string());
+        let extension = path
+            .extension()
+            .map(|v| v.to_string_lossy().to_ascii_lowercase());
 
         // Check if path is a directory (exists but is not a file)
         if !self.infra.is_file(&path).await? {
@@ -201,7 +203,7 @@ pub mod tests {
 
     use base64::Engine;
     use bytes::Bytes;
-    use forge_app::domain::{AttachmentContent, Environment};
+    use forge_app::domain::{Attachment, AttachmentContent, Environment, Image};
     use forge_app::utils::compute_hash;
     use forge_app::{
         AttachmentService, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
@@ -820,6 +822,38 @@ pub mod tests {
             attachment.content.as_image().unwrap().url().as_str(),
             format!("data:image/jpeg;base64,{expected_base64}")
         );
+    }
+
+    #[tokio::test]
+    async fn test_image_extension_ignores_case() {
+        let infra = Arc::new(MockCompositeService::new());
+        for name in ["a.PNG", "b.Jpg", "c.JPEG", "d.WEBP"] {
+            infra.add_file(PathBuf::from("/test").join(name), "image".to_string());
+        }
+        let fixture = ForgeChatRequest::new(infra);
+
+        let actual = fixture
+            .attachments(
+                "@[/test/a.PNG] @[/test/b.Jpg] @[/test/c.JPEG] @[/test/d.WEBP]",
+                Path::new("/test"),
+            )
+            .await
+            .unwrap();
+
+        let image = |path: &str, mime_type: &str| Attachment {
+            content: AttachmentContent::Image(Image::new_bytes(
+                b"image".to_vec(),
+                mime_type.to_string(),
+            )),
+            path: path.to_string(),
+        };
+        let expected = vec![
+            image("/test/a.PNG", "image/png"),
+            image("/test/b.Jpg", "image/jpeg"),
+            image("/test/c.JPEG", "image/jpeg"),
+            image("/test/d.WEBP", "image/webp"),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

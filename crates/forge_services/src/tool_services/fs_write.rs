@@ -113,6 +113,7 @@ impl<
         Ok(FsWriteOutput {
             path: path.display().to_string(),
             before: old_content,
+            after: normalized_content,
             errors,
             content_hash,
         })
@@ -130,10 +131,12 @@ mod tests {
 
     use super::*;
 
-    /// Records the order of snapshots and writes. No file exists in it.
+    /// Records the order of snapshots and writes. Every file has the content
+    /// `existing`, without it no file exists.
     #[derive(Default)]
     struct MockInfra {
         calls: Mutex<Vec<&'static str>>,
+        existing: Option<&'static str>,
     }
 
     #[async_trait::async_trait]
@@ -150,11 +153,11 @@ mod tests {
         }
 
         async fn is_file(&self, _path: &Path) -> anyhow::Result<bool> {
-            Ok(false)
+            Ok(self.existing.is_some())
         }
 
         async fn exists(&self, _path: &Path) -> anyhow::Result<bool> {
-            Ok(false)
+            Ok(self.existing.is_some())
         }
 
         async fn file_size(&self, _path: &Path) -> anyhow::Result<u64> {
@@ -165,7 +168,7 @@ mod tests {
     #[async_trait::async_trait]
     impl FileReaderInfra for MockInfra {
         async fn read_utf8(&self, _path: &Path) -> anyhow::Result<String> {
-            unimplemented!()
+            Ok(self.existing.unwrap().to_string())
         }
 
         fn read_batch_utf8(
@@ -260,6 +263,21 @@ mod tests {
 
         let actual = fixture.calls.lock().unwrap().clone();
         let expected = vec!["snapshot", "write"];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_output_has_the_written_line_endings() {
+        let fixture = Arc::new(MockInfra { existing: Some("a\r\n"), ..Default::default() });
+        let path = std::env::temp_dir().join("wissetty-crlf-file.txt");
+
+        let output = ForgeFsWrite::new(fixture)
+            .write(path.display().to_string(), "b\n".to_string(), true)
+            .await
+            .unwrap();
+
+        let actual = (output.before, output.after);
+        let expected = (Some("a\r\n".to_string()), "b\r\n".to_string());
         assert_eq!(actual, expected);
     }
 

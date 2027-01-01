@@ -48,7 +48,7 @@ aws-config.workspace = true
 aws-credential-types.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "signal", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["process", "signal", "term"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }

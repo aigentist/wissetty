@@ -2,28 +2,30 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     self, AgentCapabilities, AuthMethod, AuthMethodTerminal, CancelNotification,
-    CloseSessionRequest, CloseSessionResponse, Implementation, InitializeRequest,
-    InitializeResponse, McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption,
-    PermissionOptionId, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionCapabilities, SessionCloseCapabilities, SessionId,
-    SessionNotification, SessionUpdate, ToolCallUpdate,
+    CloseSessionRequest, CloseSessionResponse, CreateElicitationRequest, ElicitationFormMode,
+    ElicitationSessionScope, Implementation, InitializeRequest, InitializeResponse,
+    McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionId,
+    PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    SessionCapabilities, SessionCloseCapabilities, SessionId, SessionNotification, SessionUpdate,
+    ToolCallId, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, Client as ClientRole, Error, Stdio};
 use anyhow::Context;
-use forge_api::{API, AppAPI, ForgeConfig, SessionOptions};
+use forge_api::{API, AppAPI, ClientAnswer, ClientQuestion, ForgeConfig, SessionOptions};
 use tokio::sync::mpsc;
 
 use crate::convert;
 use crate::session::Session;
 use crate::turn::Client;
 
-/// Most permission questions of a session that wait to be shown.
+/// Most questions of a session that wait to be shown.
 const MAX_WAITING_QUESTIONS: usize = 16;
 
 /// Works as an agent for the client on stdin and stdout until it closes stdin.
@@ -42,6 +44,7 @@ pub async fn serve(version: String) -> anyhow::Result<()> {
 }
 
 async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error> {
+    let initialized = sessions.clone();
     let created = sessions.clone();
     let prompted = sessions.clone();
     let cancelled = sessions.clone();
@@ -55,15 +58,28 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .name("wissetty")
         .on_receive_request(
             async move |request: InitializeRequest, responder, _connection| {
+                initialized
+                    .shows_forms
+                    .store(shows_forms(&request), Ordering::Relaxed);
                 responder.respond(initialize_response(&version, &request))
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: NewSessionRequest, responder, _connection| {
+            async move |request: NewSessionRequest, responder, connection| {
                 let sessions = created.clone();
                 tokio::spawn(async move {
-                    let _ = responder.respond_with_result(sessions.create(request).await);
+                    let result = sessions.create(request).await;
+                    let session = result.as_ref().ok().map(|it| it.session_id.clone());
+                    let _ = responder.respond_with_result(result);
+                    // Only now does the client know the session
+                    if let Some(id) = session
+                        && let Some(session) = sessions.get(&id)
+                    {
+                        let commands = convert::available_commands(session.commands().await);
+                        let client = ConnectedClient { connection, session: id };
+                        client.update(SessionUpdate::AvailableCommandsUpdate(commands));
+                    }
                 });
                 Ok(())
             },
@@ -123,6 +139,12 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .await
 }
 
+/// Whether the client can show a question of the agent as a form.
+fn shows_forms(request: &InitializeRequest) -> bool {
+    let elicitation = request.client_capabilities.elicitation.as_ref();
+    elicitation.is_some_and(|elicitation| elicitation.supports_form())
+}
+
 fn initialize_response(version: &str, request: &InitializeRequest) -> InitializeResponse {
     let has_terminal = request.client_capabilities.auth.terminal;
     InitializeResponse::new(ProtocolVersion::V1)
@@ -158,11 +180,15 @@ fn setup_method() -> AuthMethod {
 
 /// The open sessions of the connection.
 #[derive(Default)]
-struct Sessions(Mutex<HashMap<SessionId, Arc<Session<AppAPI>>>>);
+struct Sessions {
+    open: Mutex<HashMap<SessionId, Arc<Session<AppAPI>>>>,
+    /// Whether the client can show a question of the agent as a form
+    shows_forms: AtomicBool,
+}
 
 impl Sessions {
     fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Session<AppAPI>>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn get(&self, id: &SessionId) -> Option<Arc<Session<AppAPI>>> {
@@ -183,7 +209,7 @@ impl Sessions {
     async fn create(&self, request: NewSessionRequest) -> Result<NewSessionResponse, Error> {
         let cwd = session_directory(&request.cwd)?;
         let mcp_servers = convert::mcp_config(request.mcp_servers)?;
-        let session = open_session(cwd, mcp_servers)
+        let session = open_session(cwd, mcp_servers, self.shows_forms.load(Ordering::Relaxed))
             .await
             .map_err(convert::session_error)?;
         let id = SessionId::from(session.id().into_string());
@@ -217,8 +243,9 @@ fn session_directory(cwd: &Path) -> Result<PathBuf, Error> {
 async fn open_session(
     cwd: PathBuf,
     mcp_servers: forge_domain::McpConfig,
+    can_answer: bool,
 ) -> anyhow::Result<Session<AppAPI>> {
-    let (permissions, questions) = mpsc::channel(MAX_WAITING_QUESTIONS);
+    let (requests, questions) = mpsc::channel(MAX_WAITING_QUESTIONS);
     // Reads files and opens the database
     let (api, shows_retries) = tokio::task::spawn_blocking(move || {
         let config = ForgeConfig::read().context("Failed to read the Wissetty configuration")?;
@@ -226,7 +253,13 @@ async fn open_session(
             .retry
             .as_ref()
             .is_some_and(|retry| retry.suppress_errors);
-        let api = AppAPI::init_session(SessionOptions { cwd, config, mcp_servers, permissions })?;
+        let api = AppAPI::init_session(SessionOptions {
+            cwd,
+            config,
+            mcp_servers,
+            requests,
+            can_answer,
+        })?;
         anyhow::Ok((api, shows_retries))
     })
     .await??;
@@ -252,7 +285,7 @@ impl Client for ConnectedClient {
         }
     }
 
-    async fn ask(
+    async fn ask_permission(
         &self,
         call: ToolCallUpdate,
         options: Vec<PermissionOption>,
@@ -266,6 +299,24 @@ impl Client for ConnectedClient {
             Err(error) => {
                 // Only the code, because the text comes from the editor
                 tracing::warn!(code = ?error.code, "The editor did not answer a permission question");
+                None
+            }
+        }
+    }
+
+    async fn ask_question(
+        &self,
+        call: Option<ToolCallId>,
+        question: ClientQuestion,
+    ) -> Option<ClientAnswer> {
+        let scope = ElicitationSessionScope::new(self.session.clone()).tool_call_id(call);
+        let form = ElicitationFormMode::new(scope, convert::question_form(&question.kind));
+        let request = CreateElicitationRequest::new(form, question.text);
+        match self.connection.send_request(request).block_task().await {
+            Ok(response) => convert::question_answer(&question.kind, response.action),
+            Err(error) => {
+                // Only the code, because the text comes from the editor
+                tracing::warn!(code = ?error.code, "The editor did not answer a question");
                 None
             }
         }

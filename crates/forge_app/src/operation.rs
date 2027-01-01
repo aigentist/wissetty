@@ -6,9 +6,9 @@ use derive_setters::Setters;
 use forge_config::ForgeConfig;
 use forge_display::DiffFormat;
 use forge_domain::{
-    ActiveWorktree, CreatedWorktree, Environment, FSMultiPatch, FSPatch, FSRead, FSRemove,
-    FSSearch, FSUndo, FSWrite, FileOperation, LineNumbers, Metrics, NetFetch, PlanCreate, ToolKind,
-    WorktreeLosses,
+    ActiveWorktree, ChatResponse, CreatedWorktree, Environment, FSMultiPatch, FSPatch, FSRead,
+    FSRemove, FSSearch, FSUndo, FSWrite, FileChange, FileOperation, LineNumbers, Metrics, NetFetch,
+    PlanCreate, ToolKind, WorktreeLosses, absolute_path,
 };
 use forge_template::Element;
 
@@ -291,6 +291,62 @@ fn create_validation_warning(path: &str, errors: &[forge_domain::SyntaxError]) -
 }
 
 impl ToolOperation {
+    /// Returns the event that describes a change of a file or of the task list
+    /// with its contents, or nothing if the contents are the same as before.
+    ///
+    /// # Arguments
+    ///
+    /// * `cwd` - Directory to which relative paths of the input belong
+    pub fn to_change(&self, cwd: &Path) -> Option<ChatResponse> {
+        let (path, before, after, errors) = match self {
+            Self::FsWrite { input, output } => (
+                Path::new(&input.file_path),
+                output.before.clone(),
+                Some(output.after.clone()),
+                output.errors.clone(),
+            ),
+            Self::FsPatch { input: FSPatch { file_path, .. }, output }
+            | Self::FsMultiPatch { input: FSMultiPatch { file_path, .. }, output } => (
+                Path::new(file_path),
+                Some(output.before.clone()),
+                Some(output.after.clone()),
+                output.errors.clone(),
+            ),
+            Self::FsRemove { input, output } => (
+                Path::new(&input.path),
+                Some(output.content.clone()),
+                None,
+                Vec::new(),
+            ),
+            Self::FsUndo { input, output } => (
+                Path::new(&input.path),
+                output.before_undo.clone(),
+                output.after_undo.clone(),
+                Vec::new(),
+            ),
+            Self::PlanCreate { input, output } => (
+                output.path.as_path(),
+                output.before.clone(),
+                Some(input.content.clone()),
+                Vec::new(),
+            ),
+            Self::TodoWrite { after, .. } => {
+                return Some(ChatResponse::TodosChanged(after.clone()));
+            }
+            _ => return None,
+        };
+        if before == after {
+            return None;
+        }
+        let path = absolute_path(path, cwd);
+        Some(ChatResponse::FileChanged(FileChange {
+            path,
+            before,
+            after,
+            errors,
+        }))
+    }
+
     /// Converts this tool operation into a [`forge_domain::ToolOutput`].
     ///
     /// # Arguments
@@ -956,6 +1012,98 @@ mod tests {
         insta::assert_snapshot!(to_value(actual));
     }
 
+    fn change(operation: ToolOperation) -> Option<FileChange> {
+        match operation.to_change(Path::new("/work")) {
+            Some(ChatResponse::FileChanged(change)) => Some(change),
+            None => None,
+            other => panic!("Unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_change_of_a_written_and_a_patched_file() {
+        let error = forge_domain::SyntaxError { line: 1, column: 2, message: "bad".to_string() };
+        let write = ToolOperation::FsWrite {
+            input: forge_domain::FSWrite {
+                file_path: "src/../a.rs".to_string(),
+                content: "new\n".to_string(),
+                overwrite: true,
+            },
+            output: FsWriteOutput {
+                path: "/work/a.rs".to_string(),
+                before: Some("old\r\n".to_string()),
+                after: "new\r\n".to_string(),
+                errors: vec![error.clone()],
+                content_hash: String::new(),
+            },
+        };
+        let patch = |before: &str, after: &str| ToolOperation::FsPatch {
+            input: FSPatch { file_path: "/work/b.rs".to_string(), ..Default::default() },
+            output: PatchOutput {
+                errors: vec![],
+                before: before.to_string(),
+                after: after.to_string(),
+                content_hash: String::new(),
+            },
+        };
+
+        let actual = [write, patch("a", "b"), patch("a", "a")].map(change);
+
+        let expected = [
+            Some(
+                FileChange::new("/work/a.rs")
+                    .before("old\r\n")
+                    .after("new\r\n")
+                    .errors(vec![error]),
+            ),
+            Some(FileChange::new("/work/b.rs").before("a").after("b")),
+            None,
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_change_of_a_created_and_a_deleted_file() {
+        let undo = |before: Option<&str>, after: Option<&str>| ToolOperation::FsUndo {
+            input: FSUndo { path: "a.rs".to_string() },
+            output: FsUndoOutput {
+                before_undo: before.map(str::to_string),
+                after_undo: after.map(str::to_string),
+            },
+        };
+        let remove = ToolOperation::FsRemove {
+            input: FSRemove { path: "a.rs".to_string() },
+            output: FsRemoveOutput { content: "old".to_string() },
+        };
+        let plan = ToolOperation::PlanCreate {
+            input: PlanCreate {
+                plan_name: "p".to_string(),
+                version: "v1".to_string(),
+                content: "# Plan".to_string(),
+            },
+            output: PlanCreateOutput { path: PathBuf::from("/work/p.md"), before: None },
+        };
+
+        let actual = [
+            remove,
+            undo(Some("new"), None),
+            undo(None, Some("old")),
+            undo(None, None),
+            plan,
+        ]
+        .map(change);
+
+        let file = || FileChange::new("/work/a.rs");
+        let expected = [
+            Some(file().before("old")),
+            Some(file().before("new")),
+            Some(file().after("old")),
+            None,
+            Some(FileChange::new("/work/p.md").after("# Plan")),
+        ];
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn test_fs_create_basic() {
         let content = "Hello, world!";
@@ -968,6 +1116,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/new_file.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: compute_hash(content),
             },
@@ -999,6 +1148,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/existing_file.txt".to_string(),
                 before: Some("Old content".to_string()),
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: compute_hash(content),
             },
@@ -1528,6 +1678,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/file_with_warning.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: test_syntax_errors(vec![(10, 5, "Syntax error on line 10")]),
                 content_hash: compute_hash(content),
             },
@@ -1559,6 +1710,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/file_with_warning.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: test_syntax_errors(vec![
                     (10, 5, "Syntax error on line 10"),
                     (20, 15, "Missing semicolon"),

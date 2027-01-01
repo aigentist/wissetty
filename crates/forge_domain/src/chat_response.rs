@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +9,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::{
-    AgentId, ConversationId, GenerationSpeed, TokenCount, ToolCallFull, ToolName, ToolResult,
+    AgentId, ConversationId, GenerationSpeed, SyntaxError, Todo, TokenCount, ToolCallFull,
+    ToolName, ToolResult,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +118,30 @@ pub enum SubagentEvent {
     },
 }
 
+/// A file that a tool of the agent has changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, derive_setters::Setters)]
+#[setters(strip_option, into)]
+pub struct FileChange {
+    /// Absolute path of the file.
+    pub path: PathBuf,
+    /// Content before the change, `None` for a new file.
+    pub before: Option<String>,
+    /// Content after the change, `None` for a deleted file.
+    pub after: Option<String>,
+    /// Problems that the check of the new content has found.
+    pub errors: Vec<SyntaxError>,
+}
+
+impl FileChange {
+    /// Creates a change without any content.
+    ///
+    /// # Arguments
+    /// * `path` - Absolute path of the file
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into(), ..Default::default() }
+    }
+}
+
 /// Events that are emitted by the agent for external consumption. This includes
 /// events for all internal state changes.
 #[derive(Debug, Clone)]
@@ -186,6 +212,11 @@ pub enum ChatResponse {
     /// request detaches commands. A piece can end anywhere in a line.
     CommandOutput(String),
     ToolCallEnd(ToolResult),
+    /// A tool has changed a file, sent before the end of its call. The
+    /// terminal shows the text output of the tool instead.
+    FileChanged(FileChange),
+    /// The complete task list after a change, sent like `FileChanged`.
+    TodosChanged(Vec<Todo>),
     RetryAttempt {
         cause: Cause,
         duration: Duration,

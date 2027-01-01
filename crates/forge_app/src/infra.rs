@@ -296,7 +296,8 @@ pub trait UserInfra: Send + Sync {
     /// * `message` - Question in one short line
     /// * `details` - Text of any length shown with the question. Control
     ///   characters must be escaped by the caller
-    /// * `options` - Options to choose from
+    /// * `options` - Options to choose from. The last one is focused first, so
+    ///   put the most careful choice there
     async fn select_one_with_details<T: Clone + std::fmt::Display + Send + 'static>(
         &self,
         message: &str,

@@ -161,6 +161,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/new_file.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: crate::compute_hash(content),
             },
@@ -185,6 +186,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/existing_file.txt".to_string(),
                 before: Some("old content".to_string()),
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: crate::compute_hash(content),
             },
@@ -213,6 +215,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/file.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: vec![forge_domain::SyntaxError {
                     line: 5,
                     column: 10,

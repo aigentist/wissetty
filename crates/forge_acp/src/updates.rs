@@ -5,8 +5,9 @@ use agent_client_protocol::v1::schema::{
     ToolCallUpdate, ToolCallUpdateFields,
 };
 use forge_domain::{
-    Category, ChatResponse, ChatResponseContent, InterruptionReason, PermissionQuestion,
-    PolicyPermission, SubagentEvent, ThreadId, TitleFormat, ToolCallFull, ToolResult,
+    Category, ChatResponse, ChatResponseContent, FileChange, InterruptionReason,
+    PermissionQuestion, PolicyPermission, SubagentEvent, ThreadId, TitleFormat, ToolCallFull,
+    ToolResult,
 };
 
 use crate::convert;
@@ -17,6 +18,8 @@ struct OpenCall {
     title: String,
     has_own_title: bool,
     output: String,
+    /// The diffs of the files it has changed
+    changes: Vec<ToolCallContent>,
     is_refused: bool,
 }
 
@@ -25,6 +28,27 @@ struct OpenSubagent {
     id: ToolCallId,
     thread: ThreadId,
     text: String,
+    /// The diffs of the files it has changed
+    changes: Vec<ToolCallContent>,
+}
+
+impl OpenSubagent {
+    /// Shows a diff at once, so that a cancelled turn does not lose it.
+    fn change(&mut self, change: &FileChange) -> SessionUpdate {
+        add_change(&mut self.changes, change);
+        let fields = ToolCallUpdateFields::new().content(self.changes.clone());
+        SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(self.id.clone(), fields))
+    }
+}
+
+/// Adds the diff of a file. A removed file looks like an emptied one in it, so
+/// a line above says what happened.
+fn add_change(content: &mut Vec<ToolCallContent>, change: &FileChange) {
+    if change.after.is_none() {
+        let text = format!("Removed {}", convert::path_text(&change.path));
+        content.push(convert::code_block(&text));
+    }
+    content.extend(convert::change_content(change));
 }
 
 /// A permission question that is shown to the user.
@@ -90,6 +114,13 @@ impl Updates {
                 updates
             }
             ChatResponse::ToolCallEnd(result) => self.end_call(&result),
+            ChatResponse::FileChanged(change) => {
+                if let Some(open) = &mut self.call {
+                    add_change(&mut open.changes, &change);
+                }
+                Vec::new()
+            }
+            ChatResponse::TodosChanged(todos) => vec![SessionUpdate::Plan(convert::plan(&todos))],
             ChatResponse::Subagent { thread, event } => self.subagent(thread, event),
             ChatResponse::RetryAttempt { cause, .. } if self.shows_retries => {
                 paragraph(&convert::plain_text(cause.as_str()))
@@ -108,6 +139,14 @@ impl Updates {
         }
     }
 
+    /// The tool call that a question of now belongs to. None while a subagent
+    /// works: it does not announce its calls, so the question could belong to
+    /// any of them.
+    pub fn asking_call(&self) -> Option<ToolCallId> {
+        let open = self.call.as_ref().filter(|_| self.subagents.is_empty())?;
+        Some(open.id.clone())
+    }
+
     /// Prepares a permission question. The updates must be sent before it.
     pub fn ask(&mut self, question: &PermissionQuestion) -> (Vec<SessionUpdate>, ShownQuestion) {
         let title = convert::question_title(&question.message);
@@ -115,10 +154,8 @@ impl Updates {
             .title(title.clone())
             .content(convert::operation_content(&question.operation));
 
-        // A subagent does not announce its calls, so the question could belong
-        // to any of them
-        if let Some(open) = self.call.as_ref().filter(|_| self.subagents.is_empty()) {
-            let call = ToolCallUpdate::new(open.id.clone(), fields);
+        if let Some(id) = self.asking_call() {
+            let call = ToolCallUpdate::new(id, fields);
             return (Vec::new(), ShownQuestion { call, is_own_call: false });
         }
 
@@ -154,9 +191,13 @@ impl Updates {
     pub fn finish(&mut self) -> Vec<SessionUpdate> {
         let call = self.call.take().map(|call| {
             // The title may still be the one of a permission question
-            let fields = ToolCallUpdateFields::new()
+            let mut fields = ToolCallUpdateFields::new()
                 .title(call.title)
                 .status(ToolCallStatus::Failed);
+            // A hook can still run after the tool has changed the file
+            if !call.changes.is_empty() {
+                fields = fields.content(call.changes);
+            }
             SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(call.id, fields))
         });
         let subagents = self.subagents.drain(..).map(|subagent| subagent.id);
@@ -185,6 +226,7 @@ impl Updates {
             title,
             has_own_title: false,
             output: String::new(),
+            changes: Vec::new(),
             is_refused: false,
         });
         vec![SessionUpdate::ToolCall(started)]
@@ -194,17 +236,20 @@ impl Updates {
         let Some(open) = self.call.take() else {
             return Vec::new();
         };
-        let output = if open.output.is_empty() {
-            convert::plain_text(&result.output.joined_text().unwrap_or_default())
+        let content = if !open.changes.is_empty() {
+            open.changes
+        } else if open.output.is_empty() {
+            let output = result.output.joined_text().unwrap_or_default();
+            text_content(&convert::plain_text(&output))
         } else {
-            open.output
+            text_content(&open.output)
         };
         let is_done = !result.is_error() && !open.is_refused;
         // Replaces the title and the content of a permission question
         let fields = ToolCallUpdateFields::new()
             .title(open.title)
             .status(end_status(is_done))
-            .content(text_content(&output));
+            .content(content);
         vec![SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
             open.id, fields,
         ))]
@@ -248,8 +293,12 @@ impl Updates {
     fn subagent(&mut self, thread: ThreadId, event: SubagentEvent) -> Vec<SessionUpdate> {
         if let SubagentEvent::Started { agent, task, .. } = event {
             let id = self.next_id();
-            self.subagents
-                .push(OpenSubagent { id: id.clone(), thread, text: String::new() });
+            self.subagents.push(OpenSubagent {
+                id: id.clone(),
+                thread,
+                text: String::new(),
+                changes: Vec::new(),
+            });
             let first_line = task.lines().next().unwrap_or_default();
             let title = convert::plain_text(&format!("{agent}: {first_line}"));
             let started = ToolCall::new(id, title)
@@ -261,6 +310,13 @@ impl Updates {
         let position = self.subagents.iter().position(|open| open.thread == thread);
         match event {
             SubagentEvent::Response(response) => {
+                if let ChatResponse::FileChanged(change) = &*response {
+                    return position
+                        .and_then(|index| self.subagents.get_mut(index))
+                        .map(|subagent| subagent.change(change))
+                        .into_iter()
+                        .collect();
+                }
                 let subagent = position.and_then(|index| self.subagents.get_mut(index));
                 collect_answer(subagent, *response);
                 Vec::new()
@@ -270,7 +326,9 @@ impl Updates {
                 .map(|subagent| {
                     let mut fields = ToolCallUpdateFields::new().status(end_status(!is_error));
                     if !subagent.text.is_empty() {
-                        fields = fields.content(vec![ToolCallContent::from(subagent.text)]);
+                        let mut content = subagent.changes;
+                        content.push(ToolCallContent::from(subagent.text));
+                        fields = fields.content(content);
                     }
                     SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(subagent.id, fields))
                 })
@@ -345,8 +403,12 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Arc;
 
-    use agent_client_protocol::v1::schema::ToolKind;
-    use forge_domain::{AgentId, PermissionOperation, ToolCallArguments, ToolOutput};
+    use agent_client_protocol::v1::schema::{
+        Diff, Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, ToolKind,
+    };
+    use forge_domain::{
+        AgentId, PermissionOperation, SyntaxError, Todo, TodoStatus, ToolCallArguments, ToolOutput,
+    };
     use pretty_assertions::assert_eq;
     use serde_json::json;
     use tokio::sync::Notify;
@@ -672,6 +734,140 @@ mod tests {
             vec![chunk("\n\nMaximum request (5) per turn achieved\n\n")],
             StopReason::MaxTurnRequests,
         );
+        assert_eq!(actual, expected);
+    }
+
+    fn finished(thread: ThreadId) -> ChatResponse {
+        let event = SubagentEvent::Finished { is_error: false };
+        ChatResponse::Subagent { thread, event }
+    }
+
+    fn diff(path: &str, before: Option<&str>, after: &str) -> ToolCallContent {
+        Diff::new(path, after)
+            .old_text(before.map(str::to_string))
+            .into()
+    }
+
+    #[test]
+    fn test_changed_files_replace_the_output() {
+        let mut fixture = fixture();
+        run(&mut fixture, vec![start(ToolCallFull::new("write"))]);
+        let error = SyntaxError { line: 2, column: 5, message: "no `}`".to_string() };
+        let actual = run(
+            &mut fixture,
+            vec![
+                ChatResponseContent::ToolOutput("text".to_string()).into(),
+                ChatResponse::FileChanged(FileChange::new("/w/a.rs").before("a").after("b")),
+                ChatResponse::FileChanged(
+                    FileChange::new("/w/b.rs").after("c").errors(vec![error]),
+                ),
+                ChatResponse::FileChanged(FileChange::new("/w/c.rs").before("d")),
+                end("<file/>"),
+            ],
+        );
+        let expected = vec![update(
+            "t-1",
+            ToolCallUpdateFields::new()
+                .title("write".to_string())
+                .status(ToolCallStatus::Completed)
+                .content(vec![
+                    diff("/w/a.rs", Some("a"), "b"),
+                    diff("/w/b.rs", None, "c"),
+                    convert::code_block("Syntax errors:\n2:5 no `}`"),
+                    convert::code_block("Removed /w/c.rs"),
+                    diff("/w/c.rs", Some("d"), ""),
+                ]),
+        )];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_changes_of_a_subagent_are_shown_at_once() {
+        let mut fixture = fixture();
+        let thread = ThreadId::generate();
+        run(&mut fixture, vec![started(thread)]);
+        let removed = ChatResponse::FileChanged(FileChange::new("/w/a.rs").before("a"));
+        let actual = run(
+            &mut fixture,
+            vec![
+                inner(thread, removed),
+                inner(thread, markdown("Done", false)),
+                finished(thread),
+            ],
+        );
+        let changes = || {
+            vec![
+                convert::code_block("Removed /w/a.rs"),
+                diff("/w/a.rs", Some("a"), ""),
+            ]
+        };
+        let mut content = changes();
+        content.push(ToolCallContent::from("Done"));
+        let expected = vec![
+            update("t-1", ToolCallUpdateFields::new().content(changes())),
+            update(
+                "t-1",
+                ToolCallUpdateFields::new()
+                    .status(ToolCallStatus::Completed)
+                    .content(content),
+            ),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_cancel_during_a_hook_keeps_the_changes() {
+        let mut fixture = fixture();
+        let changed = ChatResponse::FileChanged(FileChange::new("/w/a.rs").after("a"));
+        run(
+            &mut fixture,
+            vec![start(ToolCallFull::new("write")), changed],
+        );
+        let actual = fixture.finish();
+        let expected = vec![update(
+            "t-1",
+            ToolCallUpdateFields::new()
+                .title("write".to_string())
+                .status(ToolCallStatus::Failed)
+                .content(vec![diff("/w/a.rs", None, "a")]),
+        )];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_cancel_keeps_the_changes_of_a_subagent() {
+        let mut fixture = fixture();
+        let thread = ThreadId::generate();
+        let changed = ChatResponse::FileChanged(FileChange::new("/w/a.rs").after("a"));
+        run(&mut fixture, vec![started(thread), inner(thread, changed)]);
+        let actual = fixture.finish();
+        // Fields without a value stay as they are in the client
+        let expected = vec![update(
+            "t-1",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Failed),
+        )];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_only_the_main_agent_has_a_plan() {
+        let thread = ThreadId::generate();
+        let todos = || {
+            ChatResponse::TodosChanged(vec![
+                Todo::new("Read").status(TodoStatus::Completed),
+                Todo::new("Write").status(TodoStatus::InProgress),
+                Todo::new("Test"),
+            ])
+        };
+        let mut fixture = fixture();
+        run(&mut fixture, vec![started(thread)]);
+        let actual = run(&mut fixture, vec![inner(thread, todos()), todos()]);
+        let entry = |text: &str, status| PlanEntry::new(text, PlanEntryPriority::Medium, status);
+        let expected = vec![SessionUpdate::Plan(Plan::new(vec![
+            entry("Read", PlanEntryStatus::Completed),
+            entry("Write", PlanEntryStatus::InProgress),
+            entry("Test", PlanEntryStatus::Pending),
+        ]))];
         assert_eq!(actual, expected);
     }
 }

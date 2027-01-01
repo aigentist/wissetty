@@ -16,10 +16,9 @@ derive_setters.workspace = true
 nucleo.workspace = true
 rustyline.workspace = true
 tokio.workspace = true
-tracing.workspace = true
 
 [dev-dependencies]
 pretty_assertions.workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["process", "term"] }

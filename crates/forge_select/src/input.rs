@@ -5,7 +5,6 @@ use colored::Colorize;
 use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
 use rustyline::DefaultEditor;
-use tracing::debug;
 
 /// Strips bracketed-paste escape sequences from a string.
 ///
@@ -117,7 +116,6 @@ impl InputBuilder {
 
         loop {
             let readline = rl.readline_with_initial(&prompt_str, (initial, ""));
-            debug!(output = ?readline, "Readline input");
             let line = match readline {
                 Ok(s) => s,
                 Err(rustyline::error::ReadlineError::Eof)

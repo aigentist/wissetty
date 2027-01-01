@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use anyhow::{Context, anyhow};
 use forge_domain::{
     ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
     OutputDisplay, SubagentEvent, ThreadId, TitleFormat, ToolCallContext, ToolCatalog, ToolOutput,
-    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, format_duration,
+    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, absolute_path, format_duration,
 };
 use tokio::sync::mpsc::{Receiver, channel};
 use tokio::sync::{Notify, oneshot};
@@ -333,17 +333,13 @@ impl<
         }
     }
 
-    /// Converts a path to absolute by joining it with the current working
-    /// directory if it's relative
+    /// Returns the absolute path without `.` and `..`, in the form in which
+    /// [`ToolCatalog::to_policy_operation`] names it.
     fn normalize_path(&self, path: String) -> String {
         let env = self.services.get_environment();
-        let path_buf = PathBuf::from(&path);
-
-        if path_buf.is_absolute() {
-            path
-        } else {
-            PathBuf::from(&env.cwd).join(path_buf).display().to_string()
-        }
+        absolute_path(Path::new(&path), &env.cwd)
+            .display()
+            .to_string()
     }
 
     async fn create_temp_file(
@@ -606,6 +602,11 @@ impl<
         if let Some(output) = operation.to_content(&env) {
             context.send(output).await?;
         }
+        show(
+            context,
+            operation.to_change(&self.services.get_environment().cwd),
+        )
+        .await;
         if config.tool_layout
             && let ToolOperation::FsSearch { input, output } = &operation
         {
@@ -627,7 +628,9 @@ mod tests {
     use std::time::Duration;
 
     use forge_config::ForgeConfig;
-    use forge_domain::{AgentThread, FSSearch, Metrics, Shell};
+    use forge_domain::{
+        AgentThread, FSPatch, FSSearch, Metrics, Shell, TodoItem, TodoStatus, TodoWrite,
+    };
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
     use tokio::sync::mpsc::Sender;
@@ -689,6 +692,37 @@ mod tests {
 
         assert_eq!(shown, [Some("no matches".to_string()), None]);
         assert_eq!(results.first(), results.last());
+    }
+
+    #[tokio::test]
+    async fn test_only_a_successful_tool_reports_a_change() {
+        let fixture = ToolExecutor::new(Arc::new(TestServices::new(Parts::default())));
+        let (ui, mut messages) = channel(8);
+        let context = context(ui);
+        let patch = FSPatch { file_path: "a.rs".to_string(), ..Default::default() };
+        let todos = vec![TodoItem { content: "Look".to_string(), status: TodoStatus::InProgress }];
+
+        let unread = fixture
+            .execute(ToolCatalog::Patch(patch), &context, None)
+            .await;
+        let written = fixture
+            .execute(ToolCatalog::TodoWrite(TodoWrite { todos }), &context, None)
+            .await;
+        drop(context);
+
+        let mut actual = Vec::new();
+        while let Some(message) = messages.recv().await {
+            match message.unwrap() {
+                ChatResponse::TodosChanged(todos) => {
+                    actual.extend(todos.into_iter().map(|todo| (todo.content, todo.status)))
+                }
+                ChatResponse::TaskMessage { .. } => {}
+                other => panic!("Unexpected event: {other:?}"),
+            }
+        }
+        let expected = vec![("Look".to_string(), TodoStatus::InProgress)];
+        assert_eq!(actual, expected);
+        assert!(unread.is_err() && written.is_ok());
     }
 
     /// Runs a command that waits for others for 60 seconds. Returns what is

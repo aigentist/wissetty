@@ -448,6 +448,9 @@ mod tests {
 
     use super::*;
 
+    /// Answer that takes the option focused first
+    const FOCUSED: &str = "";
+
     /// In-memory files, the answers to the trust questions and the commands
     /// that were run. A command `exit N` ends with this code, `slow` takes too
     /// long and every other one succeeds.
@@ -643,6 +646,9 @@ mod tests {
             let answer = self.answers.lock().unwrap().pop_front();
             Ok(answer.map(|answer| {
                 let mut options = options.into_iter();
+                if answer == FOCUSED {
+                    return options.next_back().unwrap();
+                }
                 options
                     .find(|option| option.to_string() == answer)
                     .expect("The question should offer the answer")
@@ -870,6 +876,23 @@ mod tests {
         ]);
         assert_eq!(actual, expected);
         assert_eq!(ran, commands(&["first"]));
+    }
+
+    #[tokio::test]
+    async fn test_first_selection_leaves_hooks_undecided() {
+        let fixture = Arc::new(
+            MockInfra::new()
+                .answers(&[FOCUSED; 2])
+                .project_hooks(&["first", "second"]),
+        );
+
+        let (_, commands, prompts) = run(&fixture).await;
+
+        let store_path = fixture.environment.hooks_trust_path();
+        let is_saved = fixture.files.lock().unwrap().contains_key(&store_path);
+        let actual = (commands, prompts, is_saved);
+        let expected = (vec![], 2, false);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
