@@ -351,20 +351,27 @@ fn create_request(context: ChatContext, replay_text: bool) -> anyhow::Result<oai
                 )));
             }
             ContextMessage::Image(img) => {
+                let content = if img.is_pdf() {
+                    oai::InputContent::InputFile(oai::InputFileContent {
+                        filename: Some("document.pdf".to_string()),
+                        file_data: Some(img.url().clone()),
+                        ..Default::default()
+                    })
+                } else {
+                    oai::InputContent::InputImage(oai::InputImageContent {
+                        detail: oai::ImageDetail::Auto,
+                        file_id: None,
+                        image_url: Some(img.url().clone()),
+                        prompt_cache_breakpoint: None,
+                    })
+                };
                 // Mirror the Chat Completions request path: represent image
                 // input as a user message with
                 // structured content.
                 items.push(oai::InputItem::EasyMessage(oai::EasyInputMessage {
                     r#type: oai::MessageType::Message,
                     role: oai::Role::User,
-                    content: oai::EasyInputContent::ContentList(vec![
-                        oai::InputContent::InputImage(oai::InputImageContent {
-                            detail: oai::ImageDetail::Auto,
-                            file_id: None,
-                            image_url: Some(img.url().clone()),
-                            prompt_cache_breakpoint: None,
-                        }),
-                    ]),
+                    content: oai::EasyInputContent::ContentList(vec![content]),
                     phase: None,
                 }));
             }
@@ -1702,6 +1709,26 @@ mod tests {
         );
 
         Ok(())
+    }
+
+    #[test]
+    fn test_codex_request_sends_pdf_as_input_file() {
+        let pdf = forge_domain::Image::new_base64("aGVsbG8=".to_string(), "application/pdf");
+        let fixture = ChatContext::default().add_message(ContextMessage::Image(pdf));
+
+        let request = oai::CreateResponse::from_domain(fixture).unwrap();
+        let actual = serde_json::to_value(request.input).unwrap();
+
+        let expected = serde_json::json!([{
+            "type": "message",
+            "role": "user",
+            "content": [{
+                "type": "input_file",
+                "filename": "document.pdf",
+                "file_data": "data:application/pdf;base64,aGVsbG8="
+            }]
+        }]);
+        assert_eq!(actual, expected);
     }
 
     #[test]

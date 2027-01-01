@@ -9,7 +9,7 @@ use strum::IntoEnumIterator;
 use super::response::{ExtraContent, FunctionCall, ToolCall};
 use super::tool_choice::{FunctionType, ToolChoice};
 use crate::domain::{
-    Context, ContextMessage, ModelId, ToolCallFull, ToolCallId, ToolCatalog, ToolDefinition,
+    Context, ContextMessage, Image, ModelId, ToolCallFull, ToolCallId, ToolCatalog, ToolDefinition,
     ToolName, ToolResult, ToolValue,
 };
 use crate::dto::openai::ReasoningDetail;
@@ -116,6 +116,39 @@ pub enum ContentPart {
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
     },
+    File {
+        file: FileData,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+}
+
+/// A file that is part of a message, such as a PDF.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+pub struct FileData {
+    /// The name that the model sees.
+    pub filename: String,
+    /// The content as a data URL.
+    pub file_data: String,
+}
+
+impl From<Image> for ContentPart {
+    fn from(image: Image) -> Self {
+        if image.is_pdf() {
+            ContentPart::File {
+                file: FileData {
+                    filename: "document.pdf".to_string(),
+                    file_data: image.url().clone(),
+                },
+                cache_control: None,
+            }
+        } else {
+            ContentPart::ImageUrl {
+                image_url: ImageUrl { url: image.url().clone(), detail: None },
+                cache_control: None,
+            }
+        }
+    }
 }
 
 impl ContentPart {
@@ -124,7 +157,8 @@ impl ContentPart {
             ContentPart::Text { cache_control, .. } => {
                 *cache_control = None;
             }
-            ContentPart::ImageUrl { cache_control, .. } => {
+            ContentPart::ImageUrl { cache_control, .. }
+            | ContentPart::File { cache_control, .. } => {
                 *cache_control = None;
             }
         }
@@ -137,7 +171,8 @@ impl ContentPart {
             ContentPart::Text { cache_control, .. } => {
                 *cache_control = src_cache_control;
             }
-            ContentPart::ImageUrl { cache_control, .. } => {
+            ContentPart::ImageUrl { cache_control, .. }
+            | ContentPart::File { cache_control, .. } => {
                 *cache_control = src_cache_control;
             }
         }
@@ -524,10 +559,7 @@ impl From<ContextMessage> for Message {
                 extra_content: None,
             },
             ContextMessage::Image(img) => {
-                let content = vec![ContentPart::ImageUrl {
-                    image_url: ImageUrl { url: img.url().clone(), detail: None },
-                    cache_control: None,
-                }];
+                let content = vec![ContentPart::from(img)];
                 Message {
                     role: Role::User,
                     content: Some(MessageContent::Parts(content)),
@@ -561,11 +593,7 @@ impl From<ToolResult> for MessageContent {
                     parts.push(ContentPart::Text { text, cache_control: None });
                 }
                 ToolValue::Image(img) => {
-                    let content = ContentPart::ImageUrl {
-                        image_url: ImageUrl { url: img.url().clone(), detail: None },
-                        cache_control: None,
-                    };
-                    parts.push(content);
+                    parts.push(ContentPart::from(img));
                 }
                 ToolValue::Empty => {
                     // Handle empty case if needed
@@ -613,6 +641,41 @@ mod tests {
             text: "hello".to_string(),
             cache_control: Some(CacheControl { type_: CacheControlType::Ephemeral }),
         }]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_pdf_is_sent_as_file() {
+        use crate::domain::{ImageHandling, Transformer};
+
+        let pdf = Image::new_base64("aGVsbG8=".to_string(), "application/pdf");
+        let attached = Context::default().add_message(ContextMessage::Image(pdf.clone()));
+        let read = Context::default().add_tool_results(vec![ToolResult {
+            name: ToolName::new("read"),
+            call_id: Some(ToolCallId::new("call_1")),
+            output: ToolOutput::image(pdf),
+        }]);
+
+        let actual = [attached, read].map(|fixture| {
+            let context = ImageHandling::new().transform(fixture);
+            let message = Request::from(context).messages.unwrap().pop().unwrap();
+            (
+                message.role,
+                serde_json::to_value(message.content.unwrap()).unwrap(),
+            )
+        });
+
+        let content = serde_json::json!([{
+            "type": "file",
+            "file": {
+                "filename": "document.pdf",
+                "file_data": "data:application/pdf;base64,aGVsbG8="
+            }
+        }]);
+        let expected = [
+            (super::Role::User, content.clone()),
+            (super::Role::User, content),
+        ];
         assert_eq!(actual, expected);
     }
 

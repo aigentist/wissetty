@@ -11,6 +11,7 @@ use forge_app::{
 };
 
 use crate::range::resolve_range;
+use crate::visual_file::{detect_visual_type, max_loaded_size, max_pdf_size};
 
 /// Attached paths that do not exist, in the order they appear in the prompt.
 #[derive(Debug, thiserror::Error)]
@@ -96,13 +97,24 @@ impl<
         .collect::<anyhow::Result<Vec<_>>>()
     }
 
+    /// Returns an image or a PDF, or nothing if the file is attached as text. A
+    /// file that is too large for any type is not loaded.
+    async fn read_visual_file(&self, path: &Path) -> anyhow::Result<Option<Image>> {
+        let config = self.infra.get_config()?;
+        if self.infra.file_size(path).await? > max_loaded_size(&config) {
+            return Ok(None);
+        }
+        let content = self.infra.read(path).await?;
+        let mime_type = detect_visual_type(path, &content, max_pdf_size(&config))?;
+        Ok(mime_type.map(|mime_type| Image::new_bytes(content, mime_type)))
+    }
+
     async fn populate_attachments(
         &self,
         tag: FileTag,
         directory: &Path,
     ) -> anyhow::Result<Attachment> {
         let path = Self::resolve_attachment_path(&tag, directory);
-        let extension = path.extension().map(|v| v.to_string_lossy().to_string());
 
         // Check if path is a directory (exists but is not a file)
         if !self.infra.is_file(&path).await? {
@@ -135,19 +147,9 @@ impl<
             });
         }
 
-        // Determine file type (text or image with format)
-        let mime_type = extension.and_then(|ext| match ext.as_str() {
-            "jpeg" | "jpg" => Some("image/jpeg".to_string()),
-            "png" => Some("image/png".to_string()),
-            "webp" => Some("image/webp".to_string()),
-            _ => None,
-        });
-
         //NOTE: Apply the same slicing as file reads for text content
-        let content = match mime_type {
-            Some(mime_type) => {
-                AttachmentContent::Image(Image::new_bytes(self.infra.read(&path).await?, mime_type))
-            }
+        let content = match self.read_visual_file(&path).await? {
+            Some(image) => AttachmentContent::Image(image),
             None => {
                 let start = tag.loc.as_ref().and_then(|loc| loc.start);
                 let end = tag.loc.as_ref().and_then(|loc| loc.end);
@@ -214,7 +216,23 @@ pub mod tests {
     use crate::attachment::ForgeChatRequest;
 
     #[derive(Debug)]
-    pub struct MockEnvironmentInfra {}
+    pub struct MockEnvironmentInfra {
+        config: forge_config::ForgeConfig,
+    }
+
+    impl MockEnvironmentInfra {
+        fn new() -> Self {
+            Self {
+                config: forge_config::ForgeConfig {
+                    max_read_lines: 2000,
+                    max_line_chars: 2000,
+                    max_file_size_bytes: 104_857_600,
+                    max_image_size_bytes: 262_144,
+                    ..Default::default()
+                },
+            }
+        }
+    }
 
     impl EnvironmentInfra for MockEnvironmentInfra {
         type Config = forge_config::ForgeConfig;
@@ -234,13 +252,7 @@ pub mod tests {
         }
 
         fn get_config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
-            Ok(forge_config::ForgeConfig {
-                max_read_lines: 2000,
-                max_line_chars: 2000,
-                max_file_size_bytes: 104_857_600,
-                max_image_size_bytes: 262_144,
-                ..Default::default()
-            })
+            Ok(self.config.clone())
         }
 
         async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
@@ -497,7 +509,8 @@ pub mod tests {
                 .lock()
                 .unwrap()
                 .iter()
-                .filter(|v| v.0.extension().is_some())
+                // An entry without extension and content stands for a directory
+                .filter(|(p, content)| p.extension().is_some() || !content.is_empty())
                 .any(|(p, _)| p == path))
         }
 
@@ -534,8 +547,13 @@ pub mod tests {
         pub fn new() -> Self {
             Self {
                 file_service: Arc::new(MockFileService::new()),
-                env_service: Arc::new(MockEnvironmentInfra {}),
+                env_service: Arc::new(MockEnvironmentInfra::new()),
             }
+        }
+
+        pub fn config(mut self, config: forge_config::ForgeConfig) -> Self {
+            self.env_service = Arc::new(MockEnvironmentInfra { config });
+            self
         }
 
         pub fn add_file(&self, path: PathBuf, content: String) {
@@ -710,6 +728,80 @@ pub mod tests {
             attachment.content.as_image().unwrap().url().as_str(),
             format!("data:image/png;base64,{expected_base64}")
         );
+    }
+
+    fn pdf(size: usize) -> String {
+        format!("%PDF-1.4{}", " ".repeat(size - 8))
+    }
+
+    /// Attaches one file and returns the MIME type of the image or PDF, or
+    /// nothing for text.
+    async fn attach(
+        path: &str,
+        content: String,
+        max_file_size_bytes: u64,
+    ) -> Result<Option<String>, String> {
+        let infra = MockCompositeService::new().config(forge_config::ForgeConfig {
+            max_read_lines: 2000,
+            max_line_chars: 2000,
+            max_file_size_bytes,
+            max_image_size_bytes: 262_144,
+            ..Default::default()
+        });
+        infra.add_file(PathBuf::from(path), content);
+        ForgeChatRequest::new(Arc::new(infra))
+            .attachments(&format!("@[{path}]"), Path::new("/test"))
+            .await
+            .map(|attachments| {
+                let image = attachments.first().unwrap().content.as_image();
+                image.map(|image| image.mime_type().clone())
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    #[tokio::test]
+    async fn test_attachment_type_follows_the_content() {
+        let fixture = [
+            ("/test/animation.gif", "GIF89a".to_string(), 1000),
+            ("/test/document.pdf", pdf(300_000), 1000),
+            ("/test/picture", "GIF89a".to_string(), 1000),
+            ("/test/document", pdf(10), 1000),
+            ("/test/source.ts", "// %PDF-1.4".to_string(), 1000),
+        ];
+
+        let mut actual = Vec::new();
+        for (path, content, max_file_size) in fixture {
+            actual.push(attach(path, content, max_file_size).await);
+        }
+
+        let expected = vec![
+            Ok(Some("image/gif".to_string())),
+            Ok(Some("application/pdf".to_string())),
+            Ok(Some("image/gif".to_string())),
+            Ok(Some("application/pdf".to_string())),
+            Ok(None),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_attachment_rejects_large_pdf_and_other_image() {
+        let actual = [
+            attach("/test/large.pdf", pdf(4_500_001), 104_857_600).await,
+            attach("/test/old.bmp", "BM\0\0".to_string(), 104_857_600).await,
+        ];
+        let expected = [
+            Err("PDF `/test/large.pdf` has 4500001 bytes, more than the limit of 4500000 bytes. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.".to_string()),
+            Err("Images of type image/bmp are not supported: `/test/old.bmp`. Use a PNG, JPEG, WebP or GIF image or a PDF.".to_string()),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_attachment_above_all_limits_takes_the_text_path() {
+        let actual = attach("/test/huge.unknown", pdf(4_500_001), 1000).await;
+        let expected = Ok(None);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

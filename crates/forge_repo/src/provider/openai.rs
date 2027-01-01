@@ -174,7 +174,11 @@ impl<H: HttpInfra> OpenAIProvider<H> {
                         forge_app::dto::openai::MessageContent::Text(_) => false,
                         forge_app::dto::openai::MessageContent::Parts(parts) => {
                             parts.iter().any(|part| {
-                                matches!(part, forge_app::dto::openai::ContentPart::ImageUrl { .. })
+                                matches!(
+                                    part,
+                                    forge_app::dto::openai::ContentPart::ImageUrl { .. }
+                                        | forge_app::dto::openai::ContentPart::File { .. }
+                                )
                             })
                         }
                     })
@@ -1162,6 +1166,21 @@ mod tests {
                 .any(|(k, v)| k == "Copilot-Vision-Request" && v == "true")
         );
         Ok(())
+    }
+
+    #[test]
+    fn test_get_headers_with_request_github_copilot_pdf() {
+        let pdf = forge_domain::Image::new_base64("aGVsbG8=".to_string(), "application/pdf");
+        let context =
+            forge_domain::Context::default().add_message(forge_domain::ContextMessage::Image(pdf));
+        let fixture =
+            OpenAIProvider::new(github_copilot("test-key"), Arc::new(MockHttpClient::new()));
+        let actual = fixture
+            .get_headers_with_request(&Request::from(context))
+            .into_iter()
+            .find(|(name, _)| name == "Copilot-Vision-Request");
+        let expected = Some(("Copilot-Vision-Request".to_string(), "true".to_string()));
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

@@ -307,6 +307,7 @@ impl Message {
                     .find_map(|(idx, content)| match content {
                         Content::Text { .. }
                         | Content::Image { .. }
+                        | Content::Document { .. }
                         | Content::ToolUse { .. }
                         | Content::ToolResult { .. } => Some(idx),
                         _ => None,
@@ -332,14 +333,16 @@ impl Default for Message {
 
 impl From<Image> for Content {
     fn from(value: Image) -> Self {
-        Content::Image {
-            source: ImageSource {
-                type_: "base64".to_string(),
-                media_type: Some(value.mime_type().to_string()),
-                data: Some(value.data().into()),
-                url: None,
-            },
-            cache_control: None,
+        let source = ImageSource {
+            type_: "base64".to_string(),
+            media_type: Some(value.mime_type().to_string()),
+            data: Some(value.data().into()),
+            url: None,
+        };
+        if value.is_pdf() {
+            Content::Document { source, cache_control: None }
+        } else {
+            Content::Image { source, cache_control: None }
         }
     }
 }
@@ -360,6 +363,11 @@ pub struct ImageSource {
 #[serde(rename_all = "snake_case", tag = "type")]
 pub enum Content {
     Image {
+        source: ImageSource,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_control: Option<CacheControl>,
+    },
+    Document {
         source: ImageSource,
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_control: Option<CacheControl>,
@@ -415,6 +423,7 @@ impl Content {
                 Content::ToolResult { tool_use_id, content, is_error, cache_control }
             }
             Content::Image { source, .. } => Content::Image { source, cache_control },
+            Content::Document { source, .. } => Content::Document { source, cache_control },
             // TODO: verify this Thinking variants don't support cache control
             Content::Thinking { signature, thinking } => Content::Thinking { signature, thinking },
             Content::RedactedThinking { data } => Content::RedactedThinking { data },
@@ -427,6 +436,7 @@ impl Content {
             Content::ToolUse { cache_control, .. } => cache_control.is_some(),
             Content::ToolResult { cache_control, .. } => cache_control.is_some(),
             Content::Image { cache_control, .. } => cache_control.is_some(),
+            Content::Document { cache_control, .. } => cache_control.is_some(),
             Content::Thinking { .. } | Content::RedactedThinking { .. } => false,
         }
     }
@@ -882,6 +892,40 @@ mod tests {
         let actual = Request::try_from(fixture).unwrap();
 
         assert_eq!(actual.stream, Some(false));
+    }
+
+    #[test]
+    fn test_pdf_is_sent_as_document_and_image_as_image() {
+        let fixture = ["application/pdf", "image/png"]
+            .map(|mime_type| Image::new_base64("aGVsbG8=".to_string(), mime_type));
+        let actual = fixture.map(|image| serde_json::to_value(Content::from(image)).unwrap());
+        let expected = [
+            serde_json::json!({
+                "type": "document",
+                "source": {"type": "base64", "media_type": "application/pdf", "data": "aGVsbG8="}
+            }),
+            serde_json::json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}
+            }),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_document_can_be_cached() {
+        let image = Image::new_base64("aGVsbG8=".to_string(), "application/pdf");
+        let fixture = Message { content: vec![image.into()], role: Role::User };
+
+        let cached = fixture.cached(true);
+        let actual = (
+            cached.is_cached(),
+            serde_json::to_value(&cached.content[0]).unwrap()["cache_control"].clone(),
+            cached.cached(false).is_cached(),
+        );
+
+        let expected = (true, serde_json::json!({"type": "ephemeral"}), false);
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -15,6 +15,12 @@ impl Image {
         Self::new_base64(base64_encoded, mime_type)
     }
 
+    /// Tells whether the content is a PDF document instead of a picture.
+    /// Providers expect a PDF in another form than an image.
+    pub fn is_pdf(&self) -> bool {
+        self.mime_type == "application/pdf"
+    }
+
     // Returns the base64 image without the prefix.
     pub fn data(&self) -> &str {
         self.url

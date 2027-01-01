@@ -36,7 +36,8 @@ The tools work within limits that you can change in the [configuration](configur
 | --- | --- | --- |
 | Lines a `read` returns | `max_read_lines` | 2000 |
 | Characters per line | `max_line_chars` | 2000 |
-| Largest image or PDF | `max_image_size_bytes` | 262144 (256 KiB) |
+| Largest image | `max_image_size_bytes` | 262144 (256 KiB) |
+| Largest PDF | `max_image_size_bytes`, if it is higher than the default | 4500000 |
 | Lines of one `fs_search` result | `max_search_lines` | 1000 |
 | Bytes of one `fs_search` result | `max_search_result_bytes` | 10240 (10 KiB) |
 | Lines of `shell` output, first and last | `max_stdout_prefix_lines`, `max_stdout_suffix_lines` | 100 |
@@ -56,7 +57,7 @@ Reads a file and returns it with line numbers. Parameters:
 
 Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a range wider than that is an error. Lines longer than 2000 characters are cut. Text files have to be UTF-8.
 
-Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
+PNG, JPEG, WebP and GIF files are sent to the model as images and PDFs as documents, unless the model is known to accept only text. An SVG is read as text, other image types are an error. An image larger than 256 KiB or a PDF larger than 4,500,000 bytes is an error too; raise `max_image_size_bytes` to pass it. [Attach files and images](usage.md#attach-files-and-images) names the limits of the providers. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
 
 Many local servers, such as vLLM, do not say whether a model accepts images. `wissetty list model` then shows `[empty]` in the column for images, and the tool sends them. If the server rejects the image, every later request of the conversation fails too. Declare the model as text-only with `input_modalities = ["text"]` in the [model list of the provider](providers.md#configure-custom-endpoints), and start a new conversation if the error stays.
 

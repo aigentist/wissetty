@@ -105,7 +105,7 @@ max_attempts = 5
 | `max_read_lines` | `2000` | Lines read from a file at once |
 | `max_line_chars` | `2000` | Characters per line when reading |
 | `max_file_size_bytes` | `104857600` | Largest file that is read |
-| `max_image_size_bytes` | `262144` | Largest image the agent can read |
+| `max_image_size_bytes` | `262144` | Largest image the agent can read. PDFs can have 4,500,000 bytes, or this value if it is higher |
 | `max_file_read_batch_size` | `50` | Files read in one batch |
 | `max_parallel_file_reads` | `64` | Files read at the same time |
 | `max_search_lines` | `1000` | Lines returned by a search |

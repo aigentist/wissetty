@@ -180,9 +180,13 @@ Review @[app/[locale]/page.tsx]
 - `@[file:10]` starts at line 10 and `@[file:10:40]` includes lines 10 to 40.
 - A long text file is cut after `max_read_lines` lines (2000 by default).
 - A directory adds the names of its entries, not their contents.
-- `.png`, `.jpg`, `.jpeg` and `.webp` files are sent as images. The model must support images.
+- PNG, JPEG, WebP and GIF files are sent as images, and PDF files as documents. Wissetty recognizes them by their content, or else by their extension. A model that is known to accept only text gets a short note instead.
+- Other image types, such as BMP or TIFF, are an error. Convert the file first. An SVG file is attached as text.
+- Claude sees only the first picture of an animated GIF. OpenAI accepts only GIFs without animation.
+- A PDF can have up to 4,500,000 bytes. A higher [`max_image_size_bytes`](configuration.md#limits-for-files-search-and-commands) raises this limit. Providers have limits of their own, for example for the number of pages, and show their own error.
+- A PDF is sent again with the later requests of the conversation, sometimes even after it was compacted, and can use many tokens. For a large document, attach only the pages that you need as a separate file.
 - To attach a screenshot without saving it first, turn on the experiment [images from the clipboard](experimental/paste-image.md).
-- Other binary files, such as PDF and Word documents, cannot be attached.
+- Other binary files, such as Word documents, cannot be attached.
 - If a path does not exist, the prompt is not sent and the error names every missing path. Correct the paths and send it again.
 - If you paste or drop the absolute path of an existing file into a prompt, Wissetty adds the `@[…]` for you, except in PowerShell. A pasted text of several lines or more than 512 bytes, such as a log, stays as it is, so its paths are not attached. A [longer text](#paste-long-texts) appears as a placeholder.
 
@@ -202,7 +206,7 @@ In the interactive mode:
 
 Known limits:
 
-- **A recalled text can run as a command.** After a restart, or if you change it, a text from the history or from `/edit` is like typed text. If it starts with `!`, Wissetty runs it as a shell command, and `/` or `:` can start a Wissetty command. Write a word before such a text. Spaces and empty lines at its start and end are removed, and paths of existing files in it can be attached, which stops the prompt if a file cannot be attached, such as a PDF.
+- **A recalled text can run as a command.** After a restart, or if you change it, a text from the history or from `/edit` is like typed text. If it starts with `!`, Wissetty runs it as a shell command, and `/` or `:` can start a Wissetty command. Write a word before such a text. Spaces and empty lines at its start and end are removed, and paths of existing files in it can be attached, which stops the prompt if a file cannot be attached, such as a Word document.
 - If you recall a `/edit` line with a long text, the editor opens it without its line breaks. If the text starts with `-`, the line can be sent as a message instead.
 - `@[path]` in a pasted text attaches the file.
 - Escape sequences in a pasted text, such as colors, are removed, but parts of them can stay. After an escape character, digits can be lost too. Some other control characters are changed or act as keys, such as Ctrl+C.
