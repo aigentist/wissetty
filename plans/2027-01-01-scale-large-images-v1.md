@@ -25,7 +25,7 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 - [ ] 1. Make `image` a workspace dependency with the version and features that `crates/forge_main/Cargo.toml:68` has, and use it in `forge_services`. The crate is already part of the program, so the lock file gets no new package.
 - [ ] 2. Let `Image` in `crates/forge_domain/src/image.rs` say that it was scaled: an optional value with the size before and after, set by the code that scales and skipped by serde, so that stored conversations stay the same. It also gives the text of the line for the user. Tests: the text, and that the value is not serialized.
 - [ ] 3. Add a module `image_scale.rs` to `crates/forge_services/src` with one async function that takes the bytes, the MIME type and the limit and returns an `Image`.
-  - At or below the limit the bytes are used unchanged. Wissetty does not decode them, so their dimensions cannot use up its memory.
+  - At or below the limit the bytes are used unchanged. This also holds for extreme dimensions: the issue wants a file below the limit sent unchanged, and Wissetty does not decode it, so it cannot use up the memory.
   - Above it, the image is decoded like in `decode` of `crates/forge_main/src/inline_image.rs`: sides of at most 20000 pixels and 256 MiB are checked before the pixels are read. Then the EXIF orientation is applied, transparency is put on white and the result is encoded as JPEG with quality 85. If this alone is enough, the image keeps its full resolution.
   - While the result is above the limit, both sides shrink by the same factor, estimated from the size of the last result, always starting from the decoded original. After a fixed number of attempts it fails.
   - The work runs in `spawn_blocking` and one image at a time in the process, because several attachments or reads run in parallel and each can need some hundred MiB.
@@ -46,7 +46,7 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 - The request that the test server gets for a PNG of about 3 MB has an image of at most 262144 bytes, in both ways, with the same ratio.
 - The user sees the file, the old and the new size once for each scaled image.
 - The checksum of the file on disk is the same before and after.
-- A damaged image or one with extreme dimensions sends no request with this image and gives an error that names the reason.
+- An image above the limit that is damaged or has extreme dimensions sends no request with this image and gives an error that names the reason.
 - All checks of `quality_check.py` pass.
 
 ## Decisions
