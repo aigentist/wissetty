@@ -1058,6 +1058,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
                 return Ok(());
             }
+            TopLevelCommand::Acp => {
+                anyhow::bail!("acp runs without the terminal interface");
+            }
             TopLevelCommand::Mcp(mcp_command) => match mcp_command.command {
                 McpCommand::Import(import_args) => {
                     let scope: forge_domain::Scope = import_args.scope.into();

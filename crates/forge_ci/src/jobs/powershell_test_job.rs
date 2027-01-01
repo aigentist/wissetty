@@ -64,6 +64,14 @@ pub fn powershell_test_job() -> Job {
                 .if_condition(on_windows()),
         )
         .add_step(
+            Step::new("Test the Agent for Editors")
+                .run("cargo test --locked -p forge_main --test acp")
+                // Does not use PowerShell, so one version is enough
+                .if_condition(Expression::new(
+                    "runner.os == 'Windows' && matrix.powershell == '7.7.1'",
+                )),
+        )
+        .add_step(
             Step::new("Test the Installation")
                 .run(TEST_INSTALLATION)
                 .if_condition(on_windows()),

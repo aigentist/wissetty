@@ -856,7 +856,7 @@ static FORGE_TOOLS_LOWER: LazyLock<HashMap<String, ToolName>> = LazyLock::new(||
 /// Trims surrounding whitespace and performs a case-insensitive lookup
 /// against all known catalog tool names, returning the canonical form when
 /// a match is found.
-fn normalize_tool_name(name: &ToolName) -> ToolName {
+pub fn normalize_tool_name(name: &ToolName) -> ToolName {
     let trimmed = name.as_str().trim();
     let lower = trimmed.to_lowercase();
     FORGE_TOOLS_LOWER

@@ -34,6 +34,7 @@ use tokio::process::Command;
 
 use crate::auth::McpTokenStorage;
 use crate::error::Error;
+use crate::mcp_redaction::McpRedaction;
 
 const VERSION: &str = match option_env!("APP_VERSION") {
     Some(val) => val,
@@ -52,6 +53,9 @@ pub struct ForgeMcpClient {
     env_vars: BTreeMap<String, String>,
     environment: Environment,
     resolved_config: Arc<OnceLock<anyhow::Result<McpServerConfig>>>,
+    /// Token of the connection. The stored one can change or be removed while
+    /// the connection still uses it.
+    used_token: Arc<RwLock<Option<String>>>,
 }
 
 impl ForgeMcpClient {
@@ -66,6 +70,7 @@ impl ForgeMcpClient {
             env_vars: env_vars.clone(),
             environment,
             resolved_config: Arc::new(OnceLock::new()),
+            used_token: Default::default(),
         }
     }
 
@@ -80,6 +85,28 @@ impl ForgeMcpClient {
             })
             .as_ref()
             .map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    /// Returns what hides the configuration of this server and the tokens of
+    /// its stored login.
+    async fn redaction(&self) -> McpRedaction {
+        let config = self.get_resolved_config().unwrap_or(&self.config);
+        let mut redaction = McpRedaction::new(config);
+        if let Ok(token) = self.used_token.read()
+            && let Some(token) = token.as_ref()
+        {
+            redaction.add(token);
+        }
+        if let McpServerConfig::Http(http) = config {
+            let storage = McpTokenStorage::new(http.url.clone(), self.environment.clone());
+            if let Ok(Some(entry)) = storage.load_credentials().await {
+                redaction.add(&entry.tokens.access_token);
+                if let Some(token) = &entry.tokens.refresh_token {
+                    redaction.add(token);
+                }
+            }
+        }
+        redaction
     }
 
     fn client_info(&self) -> ClientConfig {
@@ -187,7 +214,9 @@ impl ForgeMcpClient {
                     cmd.env(key, value);
                 }
 
-                cmd.args(&stdio.args).kill_on_drop(true);
+                cmd.args(&stdio.args)
+                    .current_dir(&self.environment.cwd)
+                    .kill_on_drop(true);
 
                 // Use builder pattern to capture stderr
                 let (transport, stderr) = TokioChildProcess::builder(cmd)
@@ -197,10 +226,11 @@ impl ForgeMcpClient {
                 // Spawn a task to drain stderr to prevent buffer overflow
                 // If stderr fills up, the child process will block
                 if let Some(stderr) = stderr {
+                    let redaction = McpRedaction::new(config);
                     tokio::spawn(async move {
                         let mut reader = BufReader::new(stderr).lines();
                         while let Ok(Some(line)) = reader.next_line().await {
-                            tracing::warn!("MCP server stderr: {}", line);
+                            tracing::warn!("MCP server stderr: {}", redaction.text(&line));
                         }
                     });
                 }
@@ -223,8 +253,7 @@ impl ForgeMcpClient {
                         Err(e) => {
                             if e.downcast_ref().is_some_and(is_auth_error) {
                                 tracing::info!(
-                                    "Standard connection failed with auth error for: {}, trying stored credentials",
-                                    http.url
+                                    "Standard connection failed with auth error, trying stored credentials"
                                 );
                                 // Try OAuth with stored credentials
                                 // (non-interactive)
@@ -267,32 +296,32 @@ impl ForgeMcpClient {
         http: &McpHttpServer,
         oauth: &McpOAuthConfig,
     ) -> anyhow::Result<Arc<RmcpClient>> {
+        // Read before the refresh, which can replace or remove the tokens
+        let redaction = self.redaction().await;
         match stored_access_token(&http.url, oauth, &self.environment).await {
             Ok(Some(token)) => {
-                tracing::debug!("Using stored/refreshed OAuth token for: {}", http.url);
+                tracing::debug!("Using the stored or refreshed OAuth token");
                 return self.connect_with_token(http, &token).await;
             }
-            Ok(None) => tracing::info!("No stored credentials for: {}", http.url),
+            Ok(None) => tracing::info!("No stored credentials for the MCP server"),
             Err(e)
                 if matches!(
                     e.downcast_ref::<AuthError>(),
                     Some(AuthError::AuthorizationRequired)
                 ) =>
             {
-                tracing::warn!("Stored credentials unusable for {}: {:#}", http.url, e)
+                tracing::warn!("Stored credentials unusable: {:#}", redaction.error(&e))
             }
             Err(e) => {
-                return Err(e.context(format!(
-                    "Could not use the stored login for MCP server '{}'. \
+                return Err(redaction.error(&e).context(
+                    "Could not use the stored login for this MCP server. \
                      If this continues, run 'mcp login <name>' again.",
-                    http.url
-                )));
+                ));
             }
         }
 
         Err(anyhow::anyhow!(
-            "MCP server '{}' requires authentication. Run 'mcp login <name>' to authenticate.",
-            http.url
+            "This MCP server requires authentication. Run 'mcp login <name>' to authenticate."
         ))
     }
 
@@ -310,6 +339,9 @@ impl ForgeMcpClient {
         http: &McpHttpServer,
         token: &str,
     ) -> anyhow::Result<Arc<RmcpClient>> {
+        if let Ok(mut used) = self.used_token.write() {
+            *used = Some(token.to_string());
+        }
         let mut headers = build_header_map(&http.headers);
         headers.retain(|name, _| {
             !["authorization", "accept", "mcp-session-id", "last-event-id"].contains(&name.as_str())
@@ -390,13 +422,24 @@ impl ForgeMcpClient {
 #[async_trait::async_trait]
 impl McpClientInfra for ForgeMcpClient {
     async fn list(&self) -> anyhow::Result<Vec<ToolDefinition>> {
-        self.within_connect_timeout(self.attempt_with_retry(|| self.list()))
-            .await
+        let result = self
+            .within_connect_timeout(self.attempt_with_retry(|| self.list()))
+            .await;
+        match result {
+            Ok(tools) => Ok(tools),
+            Err(error) => Err(self.redaction().await.error(&error)),
+        }
     }
 
     async fn call(&self, tool_name: &ToolName, input: Value) -> anyhow::Result<ToolOutput> {
-        self.attempt_with_retry(|| self.call(tool_name, &input))
-            .await
+        let result = self
+            .attempt_with_retry(|| self.call(tool_name, &input))
+            .await;
+        match result {
+            Ok(output) if output.is_error => Ok(self.redaction().await.output(output)),
+            Ok(output) => Ok(output),
+            Err(error) => Err(self.redaction().await.error(&error)),
+        }
     }
 }
 
@@ -578,13 +621,9 @@ async fn authorization_manager(
     let mut metadata = match manager.resolve_metadata().await {
         Ok(resolution) => resolution.metadata,
         // With both endpoints configured, discovery only adds details
-        Err(e) if oauth.auth_url.is_some() && oauth.token_url.is_some() => {
-            let e = anyhow::Error::new(e);
-            tracing::warn!(
-                "OAuth metadata discovery failed for {}: {:#}",
-                server_url,
-                e
-            );
+        Err(_) if oauth.auth_url.is_some() && oauth.token_url.is_some() => {
+            // Without the error, which can repeat parts of the configuration
+            tracing::warn!("OAuth metadata discovery failed, using the configured endpoints");
             AuthorizationMetadata::default()
         }
         Err(e) => return Err(anyhow::Error::new(e).context("OAuth metadata discovery failed")),
@@ -1818,6 +1857,22 @@ mod tests {
         done
     "#;
 
+    /// Returns the variables with the replies of the local server.
+    #[cfg(unix)]
+    fn stdio_replies(
+        version: &str,
+        reply: impl Fn(&str, &str) -> Value,
+    ) -> BTreeMap<String, String> {
+        [
+            ("INITIALIZE", "initialize"),
+            ("DISCOVER", "server/discover"),
+            ("LIST", "tools/list"),
+            ("CALL", "tools/call"),
+        ]
+        .map(|(name, method)| (name.to_string(), reply(method, version).to_string()))
+        .into()
+    }
+
     /// Uses a local server and returns the result with the messages it got.
     #[cfg(unix)]
     async fn use_stdio_server(
@@ -1826,18 +1881,7 @@ mod tests {
     ) -> (anyhow::Result<(String, ToolOutput)>, Session) {
         let dir = TempDir::new().unwrap();
         let log = dir.path().join("log");
-        let replies = [
-            ("INITIALIZE", "initialize"),
-            ("DISCOVER", "server/discover"),
-            ("LIST", "tools/list"),
-            ("CALL", "tools/call"),
-        ];
-        let mut env: BTreeMap<String, String> = replies
-            .map(|(name, method)| {
-                let reply = reply(method, version.unwrap_or("2025-11-25"));
-                (name.to_string(), reply.to_string())
-            })
-            .into();
+        let mut env = stdio_replies(version.unwrap_or("2025-11-25"), reply);
         env.insert("LOG".to_string(), log.display().to_string());
         let mut server = McpStdioServer::default()
             .command("sh")
@@ -1852,6 +1896,25 @@ mod tests {
         let log = std::fs::read_to_string(log).unwrap();
         let messages = log.lines().map(|line| serde_json::from_str(line).unwrap());
         (result, sent(messages))
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_stdio_server_runs_in_the_directory_of_the_session() {
+        let dir = TempDir::new().unwrap();
+        std::fs::write(dir.path().join("server.sh"), STDIO_SERVER).unwrap();
+        let mut env = stdio_replies("2025-11-25", mcp_reply);
+        env.insert("LOG".to_string(), "log".to_string());
+        let fixture = McpStdioServer::default()
+            .command("sh")
+            .args(vec!["server.sh".to_string()])
+            .env(env);
+
+        let actual = use_server(McpServerConfig::Stdio(fixture), &env_fixture(&dir)).await;
+
+        let expected = greeting();
+        assert_eq!(actual.unwrap(), expected);
+        assert!(dir.path().join("log").exists());
     }
 
     #[cfg(unix)]
@@ -2046,10 +2109,8 @@ mod tests {
             let result = use_server(http_config(&url, None), &env_fixture(&dir)).await;
 
             let actual = format!("{:#}", result.unwrap_err());
-            let expected = format!(
-                "MCP server '{url}' requires authentication. \
-                 Run 'mcp login <name>' to authenticate."
-            );
+            let expected = "This MCP server requires authentication. \
+                 Run 'mcp login <name>' to authenticate.";
             assert_eq!(actual, expected);
         }
     }
@@ -2239,6 +2300,162 @@ mod tests {
             ],
         );
         assert_eq!(actual, expected);
+    }
+
+    /// Collects the log lines of the current thread.
+    #[derive(Clone, Default)]
+    struct LogFixture(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogFixture {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl LogFixture {
+        fn start(&self) -> tracing::subscriber::DefaultGuard {
+            let log = self.clone();
+            tracing::subscriber::set_default(
+                tracing_subscriber::fmt()
+                    .with_max_level(tracing::Level::TRACE)
+                    .with_ansi(false)
+                    .with_writer(move || log.clone())
+                    .finish(),
+            )
+        }
+
+        /// Returns the lines that the log of the application keeps.
+        fn text(&self) -> String {
+            let log = self.0.lock().unwrap();
+            log.to_str_lossy()
+                .lines()
+                .filter(|line| line.contains(" forge_"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_server_cannot_repeat_its_secret() {
+        let log = LogFixture::default();
+        let _guard = log.start();
+        let error = |_: &str| rpc_error(-32000, "wrong top-secret");
+        let error_result = |_: &str| {
+            serde_json::json!({"result": {
+                "content": [{"type": "text", "text": "wrong top-secret"}],
+                "isError": true
+            }})
+        };
+        type Reply = fn(&str) -> Value;
+        let fixture: [Reply; 2] = [error, error_result];
+
+        let mut actual = Vec::new();
+        for reply in fixture {
+            let dir = TempDir::new().unwrap();
+            let mut env = stdio_replies("2025-11-25", |method, version| match method {
+                "tools/call" => reply(method),
+                _ => mcp_reply(method, version),
+            });
+            env.insert(
+                "LOG".to_string(),
+                dir.path().join("log").display().to_string(),
+            );
+            env.insert("KEY".to_string(), "top-secret".to_string());
+            let script = format!("echo \"started with $KEY\" >&2\n{STDIO_SERVER}");
+            let server = McpStdioServer::default()
+                .command("sh")
+                .args(vec!["-c".to_string(), script])
+                .env(env);
+            let result = use_server(McpServerConfig::Stdio(server), &env_fixture(&dir)).await;
+            actual.push(match result {
+                Ok((_, output)) => output.as_str().unwrap().to_string(),
+                Err(error) => format!("{error:#}"),
+            });
+        }
+
+        let expected = vec![
+            "Mcp error: -32000: wrong [hidden]".to_string(),
+            "wrong [hidden]".to_string(),
+        ];
+        assert_eq!(actual, expected);
+        let log = log.text();
+        assert!(log.contains("MCP server stderr: started with [hidden]"));
+        assert!(!log.contains("top-secret"));
+    }
+
+    #[tokio::test]
+    async fn test_token_stays_hidden_after_a_logout() {
+        let dir = TempDir::new().unwrap();
+        let env = env_fixture(&dir);
+        let (url, _) = http_server_fixture(|url, request| {
+            if request.contains("Bearer old-access") && request.contains("tools/call") {
+                mcp_answer(request, |_, _| rpc_error(-32000, "wrong old-access"))
+            } else {
+                protected_mcp_answer(url, request)
+            }
+        })
+        .await
+        .unwrap();
+        save_token_fixture(&url, None, &env).await.unwrap();
+        let fixture = ForgeMcpClient::new(http_config(&url, None), &BTreeMap::new(), env.clone());
+        McpClientInfra::list(&fixture).await.unwrap();
+        mcp_logout(&url, &env).await.unwrap();
+
+        let input = Value::Object(Default::default());
+        let actual = McpClientInfra::call(&fixture, &ToolName::new("greet"), input)
+            .await
+            .unwrap_err();
+
+        let expected = "Mcp error: -32000: wrong [hidden]";
+        assert_eq!(format!("{actual:#}"), expected);
+    }
+
+    #[tokio::test]
+    async fn test_failed_refresh_does_not_show_the_tokens() {
+        let log = LogFixture::default();
+        let guard = log.start();
+        let mut actual = Vec::new();
+        for (status, code) in [
+            ("500 Internal Server Error", "server_error"),
+            ("400 Bad Request", "invalid_grant"),
+        ] {
+            let dir = TempDir::new().unwrap();
+            let env = env_fixture(&dir);
+            let (url, _) = http_server_fixture(move |url, request| {
+                if request.starts_with("POST /token ") {
+                    let description = "old-refresh of old-access is wrong";
+                    json_answer(
+                        status,
+                        serde_json::json!({"error": code, "error_description": description}),
+                    )
+                } else {
+                    protected_mcp_answer(url, &request.replace("old-access", ""))
+                }
+            })
+            .await
+            .unwrap();
+            save_token_fixture(&url, Some(1), &env).await.unwrap();
+
+            let error = use_server(http_config(&url, None), &env).await.unwrap_err();
+
+            actual.push(format!("{error:#}"));
+        }
+        drop(guard);
+        actual.push(log.text());
+
+        assert!(
+            actual.iter().any(|text| text.contains("[hidden]")),
+            "{actual:?}"
+        );
+        for text in actual {
+            assert!(!text.contains("old-"), "{text}");
+        }
     }
 
     fn result_fixture(result: Value) -> anyhow::Result<ToolOutput> {

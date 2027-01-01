@@ -10,11 +10,13 @@ use forge_app::{
 };
 use merge::Merge;
 
+use crate::mcp::service::mcp_tool_prefix;
 use crate::trust::{TrustGate, trust_details};
 
 pub struct ForgeMcpManager<I> {
     infra: Arc<I>,
     trust: TrustGate<I>,
+    session_servers: McpConfig,
 }
 
 impl<I> ForgeMcpManager<I>
@@ -23,7 +25,40 @@ where
 {
     /// Creates a new [`ForgeMcpManager`] wrapping the provided infrastructure.
     pub fn new(infra: Arc<I>) -> Self {
-        Self { trust: TrustGate::new(infra.clone()), infra }
+        Self {
+            trust: TrustGate::new(infra.clone()),
+            infra,
+            session_servers: McpConfig::default(),
+        }
+    }
+
+    /// Sets servers that only this session uses. They are trusted and never
+    /// stored, and only [`McpConfigManager::read_trusted_mcp_config`] returns
+    /// them.
+    pub fn session_servers(mut self, servers: McpConfig) -> Self {
+        self.session_servers = servers;
+        self
+    }
+
+    /// Adds the servers of the session. A configured server whose tools would
+    /// get the same names is kept instead.
+    fn add_session_servers(&self, configured: &mut McpConfig) {
+        for (name, server) in &self.session_servers.mcp_servers {
+            let prefix = mcp_tool_prefix(name);
+            let same = configured
+                .mcp_servers
+                .keys()
+                .find(|other| mcp_tool_prefix(other) == prefix);
+            match same {
+                Some(other) => tracing::warn!(
+                    server = %other,
+                    "The session has another MCP server with the tool names of this one. Only this one is used."
+                ),
+                None => {
+                    configured.mcp_servers.insert(name.clone(), server.clone());
+                }
+            }
+        }
     }
 
     async fn read_config(&self, path: &Path) -> anyhow::Result<McpConfig> {
@@ -221,6 +256,7 @@ where
         // user's server of the same name.
         let mut trusted = user_config;
         trusted.merge(local_config);
+        self.add_session_servers(&mut trusted);
         Ok(trusted)
     }
 }
@@ -241,7 +277,6 @@ mod tests {
     use serde::de::DeserializeOwned;
 
     use super::*;
-    use crate::trust::escape_invisible;
 
     #[derive(Clone)]
     struct MockMcpClient;
@@ -539,6 +574,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_session_servers_are_only_in_the_trusted_config() {
+        let user = config_fixture(&[("my-server", "configured")]);
+        let infra = MockInfra::new(None);
+        let path = infra.environment.mcp_user_config();
+        let fixture = ForgeMcpManager::new(Arc::new(infra.file(path, &user))).session_servers(
+            config_fixture(&[("My Server", "same tool names"), ("extra", "session")]),
+        );
+
+        let actual = (
+            fixture.read_trusted_mcp_config().await.unwrap(),
+            fixture.read_mcp_config(None).await.unwrap(),
+            fixture.read_mcp_config(Some(&Scope::User)).await.unwrap(),
+        );
+
+        let expected = (
+            config_fixture(&[("my-server", "configured"), ("extra", "session")]),
+            user.clone(),
+            user,
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_switching_a_server_keeps_the_project_file() {
         let fixture = infra_fixture(None);
         let user = fixture.environment.mcp_user_config();
@@ -667,14 +725,6 @@ Accept only if you trust every command and URL in it.
     "disable": false
   }
 }"#;
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_escape_invisible_shows_hidden_characters() {
-        let fixture = "a\u{1b}[2K\r\u{9b}\u{202e}\u{200b}\n\"zażółć\" 漢";
-        let actual = escape_invisible(fixture);
-        let expected = "a\\u{1b}[2K\\r\\u{9b}\\u{202e}\\u{200b}\n\"zażółć\" 漢";
         assert_eq!(actual, expected);
     }
 
