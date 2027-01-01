@@ -763,6 +763,10 @@ impl From<ReasoningConfigRecord> for forge_domain::ReasoningConfig {
     }
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 /// Repository-specific representation of Context
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct ContextRecord {
@@ -776,6 +780,8 @@ pub(super) struct ContextRecord {
     workspace_files: Option<forge_domain::WorkspaceFiles>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<ContextMessageRecord>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    stale_reasoning: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tools: Vec<ToolDefinitionRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -806,6 +812,7 @@ impl From<&Context> for ContextRecord {
                 .iter()
                 .map(ContextMessageRecord::from)
                 .collect(),
+            stale_reasoning: context.stale_reasoning,
             tools: context
                 .tools
                 .iter()
@@ -860,6 +867,7 @@ impl TryFrom<ContextRecord> for Context {
             fork: record.fork,
             workspace_files: record.workspace_files,
             messages: messages?,
+            stale_reasoning: record.stale_reasoning,
             tools: tools?,
             tool_choice: record.tool_choice.map(Into::into),
             max_tokens: record.max_tokens,
@@ -1112,6 +1120,18 @@ mod tests {
                     "0",
                 )),
         );
+
+        let json = serde_json::to_string(&ContextRecord::from(&fixture)).unwrap();
+        let record: ContextRecord = serde_json::from_str(&json).unwrap();
+        let actual = Context::try_from(record).unwrap();
+
+        let expected = fixture;
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_context_keeps_the_stale_reasoning() {
+        let fixture = Context::default().stale_reasoning(3_usize);
 
         let json = serde_json::to_string(&ContextRecord::from(&fixture)).unwrap();
         let record: ContextRecord = serde_json::from_str(&json).unwrap();

@@ -72,6 +72,7 @@ mod tests {
             stream: None,
             response_format: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
         };

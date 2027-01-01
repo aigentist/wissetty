@@ -14,7 +14,9 @@ use crate::call_display::show_failure;
 use crate::command_hooks::{hook_message, hook_warnings};
 use crate::dto::openai::needs_reasoning_off;
 use crate::error::Error;
-use crate::transformers::{DropReasoningOnlyMessages, ModelSpecificReasoning};
+use crate::transformers::{
+    DropReasoningOnlyMessages, DropStaleReasoning, ModelSpecificReasoning, checks_reasoning_prefix,
+};
 use crate::{EnvironmentInfra, TemplateEngine};
 
 /// Most times that stop hooks can keep the agent working in one turn.
@@ -264,6 +266,8 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         .then(|| ReasoningConfig::default().effort(Effort::None));
         let text_only = model.is_some_and(|model| model.is_text_only());
         let mut transformers = DefaultTransformation::default()
+            // First, because it counts the stored messages
+            .pipe(DropStaleReasoning.when(|_| checks_reasoning_prefix(model_id)))
             .pipe(SortTools::new(self.agent.tool_order()))
             .pipe(NormalizeToolCallArguments::new())
             .pipe(TransformToolCalls::new().when(|_| !tool_supported))

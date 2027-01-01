@@ -151,6 +151,8 @@ Long conversations are compacted automatically: older messages are replaced by o
 
 At its start, a conversation tells the agent which files the directory contains. This list stays the same in later prompts, also when you add or remove files, so that the provider can reuse its prompt cache and answers faster and cheaper. The agent still sees the current files with its tools. The list is read again only when the conversation continues in another directory.
 
+A switch to an agent with other instructions or tools keeps the messages, but the provider cannot reuse its prompt cache for the next answer. Claude models from version 5.1 on also continue without their earlier thinking, as they do after a compaction.
+
 ## Status line
 
 While the agent works, a line below the waiting animation shows what it uses, also with `:` prompts in the shell:

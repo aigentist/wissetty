@@ -2255,6 +2255,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![
@@ -2290,6 +2291,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![],
@@ -2318,6 +2320,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![],
@@ -2354,6 +2357,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![],
@@ -2412,6 +2416,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![],
@@ -2531,6 +2536,7 @@ mod tests {
         let fixture = Context {
             conversation_id: None,
             initiator: None,
+            stale_reasoning: 0,
             fork: false,
             workspace_files: None,
             messages: vec![],

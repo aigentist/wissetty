@@ -177,9 +177,13 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
                 .terminal_output(true);
             context = context.add_message(ContextMessage::Text(message));
         } else if self.event.value.is_some() {
+            let count = context.messages.len();
             context.messages.retain(
                 |entry| !matches!(&**entry, ContextMessage::Text(text) if text.terminal_output),
             );
+            if context.messages.len() != count {
+                context.mark_reasoning_stale();
+            }
         }
 
         conversation.context(context)
@@ -579,6 +583,37 @@ mod tests {
         assert_eq!(contents(&continued), contents(&fixture));
         let expected = vec!["First", piped, "Second"];
         assert_eq!(contents(&actual), expected);
+    }
+
+    #[tokio::test]
+    async fn test_removed_terminal_output_makes_reasoning_stale() {
+        let agent = fixture_agent_without_user_prompt();
+        let answer = ContextMessage::assistant("Answer", None, None, None);
+        let fixture = [
+            Event::new("First").terminal_output("screen"),
+            Event::new("First"),
+        ];
+
+        let mut actual = Vec::new();
+        for first in fixture {
+            let mut conversation = fixture_generator(agent.clone(), first)
+                .add_user_prompt(fixture_conversation())
+                .await
+                .unwrap()
+                .0;
+            let context = conversation.context.take().unwrap();
+            let conversation = conversation.context(context.add_message(answer.clone()));
+            let next = fixture_generator(agent.clone(), Event::new("Second"))
+                .add_user_prompt(conversation)
+                .await
+                .unwrap()
+                .0;
+            actual.push(next.context.unwrap().stale_reasoning);
+        }
+
+        // The question and the answer, without the removed screen
+        let expected = vec![2, 0];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
