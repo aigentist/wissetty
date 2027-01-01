@@ -54,7 +54,9 @@ Reads a file and returns it with line numbers. Parameters:
 - `range`, optional, with `start_line` and `end_line`, 1-based and inclusive, for partial reads
 - `show_line_numbers`, optional, prefixes each line with its number, on by default
 
-Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a range wider than that is an error. Lines longer than 2000 characters are cut. Text files have to be UTF-8.
+Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a range wider than that is clamped to it. Lines longer than 2000 characters are cut. Text files have to be UTF-8.
+
+A `read` with a range loads only the requested lines and streams the rest to count them and to checksum the file, so text files of any size can be read this way. A full read keeps a file above the 100 MiB `max_file_size_bytes` in memory, while a range does not.
 
 Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
 

@@ -435,6 +435,20 @@ mod tests {
         ) -> anyhow::Result<(String, FileInfo)> {
             unimplemented!()
         }
+
+        async fn read_lines_utf8(
+            &self,
+            _path: &Path,
+            _start_line: u64,
+            _end_line: u64,
+            _max_line_bytes: usize,
+        ) -> anyhow::Result<forge_domain::ReadLinesOutput> {
+            unimplemented!()
+        }
+
+        async fn read_prefix(&self, _path: &Path, _len: u64) -> anyhow::Result<Vec<u8>> {
+            unimplemented!()
+        }
     }
 
     #[async_trait::async_trait]

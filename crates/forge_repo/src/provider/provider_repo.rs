@@ -1430,6 +1430,20 @@ mod env_tests {
         ) -> anyhow::Result<(String, forge_domain::FileInfo)> {
             Err(anyhow::anyhow!("File not found"))
         }
+
+        async fn read_lines_utf8(
+            &self,
+            _path: &std::path::Path,
+            _start_line: u64,
+            _end_line: u64,
+            _max_line_bytes: usize,
+        ) -> anyhow::Result<forge_domain::ReadLinesOutput> {
+            Err(anyhow::anyhow!("File not found"))
+        }
+
+        async fn read_prefix(&self, _path: &std::path::Path, _len: u64) -> anyhow::Result<Vec<u8>> {
+            Err(anyhow::anyhow!("File not found"))
+        }
     }
 
     #[async_trait::async_trait]
@@ -2252,6 +2266,24 @@ mod env_tests {
                 _start_line: u64,
                 _end_line: u64,
             ) -> anyhow::Result<(String, forge_domain::FileInfo)> {
+                Err(anyhow::anyhow!("Not implemented"))
+            }
+
+            async fn read_lines_utf8(
+                &self,
+                _path: &std::path::Path,
+                _start_line: u64,
+                _end_line: u64,
+                _max_line_bytes: usize,
+            ) -> anyhow::Result<forge_domain::ReadLinesOutput> {
+                Err(anyhow::anyhow!("Not implemented"))
+            }
+
+            async fn read_prefix(
+                &self,
+                _path: &std::path::Path,
+                _len: u64,
+            ) -> anyhow::Result<Vec<u8>> {
                 Err(anyhow::anyhow!("Not implemented"))
             }
         }

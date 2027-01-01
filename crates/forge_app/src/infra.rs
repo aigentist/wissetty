@@ -7,8 +7,8 @@ use anyhow::Result;
 use bytes::Bytes;
 use forge_domain::{
     AuthCodeParams, CommandOutput, ConfigOperation, Environment, FileInfo, McpServerConfig,
-    OAuthConfig, OAuthTokenResponse, PermissionQuestion, PolicyPermission, ToolDefinition,
-    ToolName, ToolOutput,
+    OAuthConfig, OAuthTokenResponse, PermissionQuestion, PolicyPermission, ReadLinesOutput,
+    ToolDefinition, ToolName, ToolOutput,
 };
 use forge_eventsource::EventSource;
 use reqwest::Response;
@@ -106,6 +106,31 @@ pub trait FileReaderInfra: Send + Sync {
         start_line: u64,
         end_line: u64,
     ) -> anyhow::Result<(String, FileInfo)>;
+
+    /// Streams a UTF-8 file and returns only the lines in the given range,
+    /// while still reading the whole file to produce a hash of the full
+    /// content and the total number of lines. Memory depends on the range,
+    /// not on the file size, so ranges of arbitrarily large text files can be
+    /// read. The file must be valid UTF-8 throughout, also outside the range.
+    ///
+    /// # Arguments
+    /// * `path` - Path to the file to read
+    /// * `start_line` - First line to return (1-based, inclusive)
+    /// * `end_line` - Last line to return (1-based, inclusive), capped at the
+    ///   end of the file
+    /// * `max_line_bytes` - Cap on the bytes buffered per kept line; longer
+    ///   lines are cut at a character boundary and marked truncated
+    async fn read_lines_utf8(
+        &self,
+        path: &Path,
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<ReadLinesOutput>;
+
+    /// Reads at most `len` bytes from the start of a file. Whatever the file
+    /// size is, the read stays bounded by `len`.
+    async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>>;
 }
 
 #[async_trait::async_trait]
