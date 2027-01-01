@@ -520,10 +520,6 @@ impl<F: EnvironmentInfra<Config = forge_config::ForgeConfig> + FileReaderInfra +
             "Fetched Google ADC token (length: {})",
             access_token.token.len()
         );
-        tracing::debug!(
-            "Token starts with: {}",
-            access_token.token.chars().take(20).collect::<String>()
-        );
 
         // Create new credential with fresh token, preserving url_params and
         // provider ID
