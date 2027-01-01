@@ -12,16 +12,16 @@ Newer Claude models reject a thinking block when the system prompt, the tools or
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 4, checked with the local stand-in server
+- Next: task 5
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Store in `Context` (`crates/forge_domain/src/context.rs`) the number of messages at the start whose reasoning is stale, and keep it in `ContextRecord` (`crates/forge_repo/src/conversation/conversation_record.rs`). Test: it survives a save.
-- [ ] 2. Move it behind the last answer when `set_system_messages` changes the prompt, when `ApplyTunableParameters` changes the tools in any way but their order, when a compaction replaces messages, and when `add_terminal_output` removes an excerpt. Test: one for each, and none moves it without a change.
-- [ ] 3. Leave out the reasoning of these messages as the first transformer in `crates/forge_app/src/orch.rs`, only for Claude models from 5.1 on. Test: the built request after each of the four changes.
-- [ ] 4. Put the images of tool results directly behind their results in `crates/forge_domain/src/transformer/image_handling.rs`. Today they are at the end of each request, so they move with every answer. Test: the start of the next request stays the same.
+- [x] 1. Store in `Context` (`crates/forge_domain/src/context.rs`) the number of messages at the start whose reasoning is stale, and keep it in `ContextRecord` (`crates/forge_repo/src/conversation/conversation_record.rs`). Test: it survives a save.
+- [x] 2. Move it behind the last answer when `set_system_messages` changes the prompt, when `ApplyTunableParameters` changes the tools in any way but their order, when a compaction replaces messages, and when `add_terminal_output` removes an excerpt. Test: one for each, and none moves it without a change.
+- [x] 3. Leave out the reasoning of these messages as the first transformer in `crates/forge_app/src/orch.rs`, only for Claude models from 5.1 on. Test: the built request after each of the four changes.
+- [x] 4. Put the images of tool results directly behind their results in `crates/forge_domain/src/transformer/image_handling.rs`. Today they are at the end of each request, so they move with every answer. Test: the start of the next request stays the same.
 - [ ] 5. Record the decision, update the documentation and remove this plan.
 
 ## Verification Criteria

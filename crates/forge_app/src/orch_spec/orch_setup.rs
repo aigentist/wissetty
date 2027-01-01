@@ -56,6 +56,9 @@ pub struct TestContext {
     pub models: Vec<Model>,
     pub attachments: Vec<Attachment>,
 
+    /// Context of the conversation before this turn
+    pub initial_context: Option<Context>,
+
     // Initial metrics to apply to the conversation
     pub initial_metrics: Option<Metrics>,
 
@@ -86,6 +89,7 @@ impl Default for TestContext {
             templates: Default::default(),
             files: Default::default(),
             attachments: Default::default(),
+            initial_context: None,
             initial_metrics: None,
             env: Environment {
                 os: "MacOS".to_string(),

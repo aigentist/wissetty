@@ -2,9 +2,9 @@ use forge_domain::{
     ActiveWorktree, Attachment, AttachmentContent, ChatCompletionMessage, ChatResponse,
     ChatResponseContent, CommandHookEvent, CommandHookOutcome, Compact, Content, Context,
     ContextMessage, EventValue, FileInfo, FinishReason, Image, InputModality, InterruptionReason,
-    Metrics, Model, ModelId, ProviderId, ReasoningConfig, Role, Todo, TodoStatus, TokenCount,
-    ToolCallArguments, ToolCallFull, ToolCallId, ToolCatalog, ToolDefinition, ToolOutput,
-    ToolResult, Usage,
+    Metrics, Model, ModelId, ProviderId, ReasoningConfig, ReasoningFull, Role, Template, Todo,
+    TodoStatus, TokenCount, ToolCallArguments, ToolCallFull, ToolCallId, ToolCatalog,
+    ToolDefinition, ToolOutput, ToolResult, Usage,
 };
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -1565,6 +1565,81 @@ async fn test_messages_follow_the_tool_result_in_order_with_hook_text_and_files(
         &"my notes",
         &"Skip the docs",
         &"my notes",
+    ];
+    assert_eq!(actual, expected);
+}
+
+/// Texts of the reasoning in the last request
+fn sent_reasoning(ctx: &TestContext) -> Vec<String> {
+    ctx.output
+        .requests
+        .last()
+        .unwrap()
+        .messages
+        .iter()
+        .filter_map(|message| match &**message {
+            ContextMessage::Text(text) => text.reasoning_details.clone(),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|reasoning| reasoning.text)
+        .collect()
+}
+
+#[tokio::test]
+async fn test_changed_agent_leaves_out_the_earlier_reasoning() {
+    let done = || {
+        ChatCompletionMessage::assistant(Content::full("Done")).finish_reason(FinishReason::Stop)
+    };
+    let fixture = [
+        ("claude-opus-5-6", "You are Forge"),
+        ("claude-opus-5-6", "You are Sage"),
+        ("claude-opus-4-6", "You are Sage"),
+    ];
+
+    let mut actual = Vec::new();
+    for (model, prompt) in fixture {
+        let mut first = TestContext::default()
+            .model(ModelId::new(model))
+            .mock_assistant_responses(vec![done()]);
+        first.agent = first
+            .agent
+            .reasoning(ReasoningConfig::default().enabled(true));
+        first.run("Question").await.unwrap();
+        let mut context = first
+            .output
+            .conversation_history
+            .last()
+            .and_then(|conversation| conversation.context.clone())
+            .unwrap();
+        for message in &mut context.messages {
+            if let ContextMessage::Text(text) = &mut **message
+                && text.role == Role::Assistant
+            {
+                text.reasoning_details = Some(vec![ReasoningFull {
+                    text: Some("Thought".to_string()),
+                    signature: Some("signature".to_string()),
+                    ..Default::default()
+                }]);
+            }
+        }
+
+        let mut second = TestContext::default()
+            .model(ModelId::new(model))
+            .initial_context(context)
+            .mock_assistant_responses(vec![done()]);
+        second.agent = second
+            .agent
+            .reasoning(ReasoningConfig::default().enabled(true))
+            .system_prompt(Template::new(prompt));
+        second.run("Next question").await.unwrap();
+        actual.push(sent_reasoning(&second));
+    }
+
+    let expected = vec![
+        vec!["Thought".to_string()],
+        vec![],
+        vec!["Thought".to_string()],
     ];
     assert_eq!(actual, expected);
 }

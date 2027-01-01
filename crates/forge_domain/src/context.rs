@@ -423,6 +423,10 @@ impl std::ops::DerefMut for MessageEntry {
     }
 }
 
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 /// Represents a request being made to the LLM provider. By default the request
 /// is created with assuming the model supports use of external tools.
 #[derive(Clone, Debug, Deserialize, Serialize, Setters, Default, PartialEq)]
@@ -444,6 +448,11 @@ pub struct Context {
     pub workspace_files: Option<crate::WorkspaceFiles>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<MessageEntry>,
+    /// Number of messages at the start whose reasoning was made for another
+    /// system prompt, other tools or other earlier messages. Some models
+    /// reject such reasoning.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stale_reasoning: usize,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tools: Vec<ToolDefinition>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -561,24 +570,62 @@ impl Context {
         self
     }
 
-    /// Updates the set system message
+    /// Replaces the system messages. If they change, the reasoning of the
+    /// earlier answers becomes stale.
+    ///
+    /// # Arguments
+    /// * `content` - The texts of the new system messages, in order
     pub fn set_system_messages<S: Into<String>>(mut self, content: Vec<S>) -> Self {
-        if self.messages.is_empty() {
-            for message in content {
-                self.messages
-                    .push(ContextMessage::system(message.into()).into());
-            }
-            self
-        } else {
-            // drop all the system messages;
-            self.messages.retain(|m| !m.has_role(Role::System));
-            // add the system message at the beginning.
-            for message in content.into_iter().rev() {
-                self.messages
-                    .insert(0, ContextMessage::system(message.into()).into());
-            }
-            self
+        let (previous, rest): (Vec<_>, Vec<_>) = self
+            .messages
+            .into_iter()
+            .partition(|message| message.has_role(Role::System));
+        let content: Vec<String> = content.into_iter().map(Into::into).collect();
+        let is_changed = !previous
+            .iter()
+            .map(|message| message.content())
+            .eq(content.iter().map(|text| Some(text.as_str())));
+
+        self.messages = content
+            .into_iter()
+            .map(|text| ContextMessage::system(text).into())
+            .chain(rest)
+            .collect();
+        if is_changed {
+            self.mark_reasoning_stale();
         }
+        self
+    }
+
+    /// Replaces the tools. If they change in more than their order, the
+    /// reasoning of the earlier answers becomes stale.
+    ///
+    /// # Arguments
+    /// * `tools` - The tools of the next request
+    pub fn set_tools(mut self, tools: Vec<ToolDefinition>) -> Self {
+        let sorted = |tools: &[ToolDefinition]| {
+            let mut tools = tools.to_vec();
+            tools.sort_by(|a, b| a.name.as_str().cmp(b.name.as_str()));
+            tools
+        };
+        let is_changed = sorted(&self.tools) != sorted(&tools);
+
+        self.tools = tools;
+        if is_changed {
+            self.mark_reasoning_stale();
+        }
+        self
+    }
+
+    /// Marks the reasoning of all answers so far as stale. Everything that
+    /// changes or removes a message before an answer must call this after the
+    /// change.
+    pub fn mark_reasoning_stale(&mut self) {
+        self.stale_reasoning = self
+            .messages
+            .iter()
+            .rposition(|message| message.has_role(Role::Assistant))
+            .map_or(0, |last| last + 1);
     }
 
     /// Converts the context to textual format
@@ -879,6 +926,64 @@ mod tests {
             request.messages[0],
             ContextMessage::system("Updated system message").into(),
         );
+    }
+
+    fn fixture_answered() -> Context {
+        Context::default()
+            .add_message(ContextMessage::system("Prompt"))
+            .add_message(ContextMessage::user("Question", None))
+            .add_message(ContextMessage::assistant("Answer", None, None, None))
+            .add_message(ContextMessage::user("Next question", None))
+            .tools(vec![
+                ToolDefinition::new("read"),
+                ToolDefinition::new("write"),
+            ])
+    }
+
+    #[test]
+    fn test_changed_prefix_makes_earlier_reasoning_stale() {
+        let fixture = fixture_answered();
+
+        let actual = [
+            fixture.clone().set_system_messages(vec!["Other prompt"]),
+            fixture.clone().set_system_messages(vec!["Prompt", "More"]),
+            fixture.clone().set_tools(vec![ToolDefinition::new("read")]),
+            fixture.set_tools(vec![
+                ToolDefinition::new("read").description("Changed"),
+                ToolDefinition::new("write"),
+            ]),
+        ]
+        .map(|context| context.stale_reasoning);
+
+        let expected = [3, 4, 3, 3];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_same_prefix_keeps_reasoning() {
+        let fixture = fixture_answered();
+
+        let actual = fixture
+            .clone()
+            .set_system_messages(vec!["Prompt"])
+            .set_tools(vec![
+                ToolDefinition::new("write"),
+                ToolDefinition::new("read"),
+            ])
+            .stale_reasoning;
+
+        let expected = fixture.stale_reasoning;
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_no_reasoning_is_stale_before_the_first_answer() {
+        let fixture = Context::default().add_message(ContextMessage::user("Question", None));
+
+        let actual = fixture.set_system_messages(vec!["Prompt"]).stale_reasoning;
+
+        let expected = 0;
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -23,7 +23,7 @@ impl ApplyTunableParameters {
         ctx.max_tokens = self.agent.max_tokens.map(|limit| limit.value() as usize);
         ctx.reasoning = self.agent.reasoning;
 
-        conversation.context(ctx.tools(self.tool_definitions))
+        conversation.context(ctx.set_tools(self.tool_definitions))
     }
 }
 

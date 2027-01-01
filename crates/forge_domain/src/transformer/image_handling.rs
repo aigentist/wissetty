@@ -42,8 +42,6 @@ impl Transformer for ImageHandling {
     type Value = Context;
 
     fn transform(&mut self, mut value: Self::Value) -> Self::Value {
-        let mut images = Vec::new();
-
         if self.text_only {
             for message in &mut value.messages {
                 if let ContextMessage::Image(image) = &**message {
@@ -53,43 +51,43 @@ impl Transformer for ImageHandling {
             }
         }
 
-        // Step 1: Replace the image value with a text message
-        value
-            .messages
-            .iter_mut()
-            .filter_map(|message| {
-                if let ContextMessage::Tool(tool_result) = &mut **message {
-                    Some(tool_result)
-                } else {
-                    None
-                }
-            })
-            .flat_map(|tool_result| tool_result.output.values.iter_mut())
-            .for_each(|output_value| match output_value {
-                crate::ToolValue::Image(image) if self.text_only => {
-                    *output_value = crate::ToolValue::Text(omitted_note(image));
-                }
-                crate::ToolValue::Image(image) => {
+        // The images follow the results of their round of tool calls. A later
+        // place would move with every answer, which breaks the prompt cache and
+        // the signatures of thinking blocks.
+        let mut messages = Vec::with_capacity(value.messages.len());
+        let mut pending = Vec::new();
+        let mut next_id = 0;
+        for mut message in value.messages {
+            if let ContextMessage::Tool(tool_result) = &mut *message {
+                for output_value in &mut tool_result.output.values {
+                    let crate::ToolValue::Image(image) = output_value else {
+                        continue;
+                    };
+                    if self.text_only {
+                        *output_value = crate::ToolValue::Text(omitted_note(image));
+                        continue;
+                    }
                     let image = std::mem::take(image);
-                    let id = images.len();
                     *output_value = crate::ToolValue::Text(format!(
-                        "[The image with ID {id} will be sent as an attachment in the next message]"
+                        "[The image with ID {next_id} will be sent as an attachment in the next message]"
                     ));
-                    images.push((id, image));
+                    pending.push(
+                        ContextMessage::user(
+                            format!("[Here is the image attachment for ID {next_id}]"),
+                            None,
+                        )
+                        .into(),
+                    );
+                    pending.push(ContextMessage::Image(image).into());
+                    next_id += 1;
                 }
-                crate::ToolValue::Text(_) => {}
-                crate::ToolValue::Empty => {}
-                crate::ToolValue::AI { .. } => {}
-            });
-
-        // Step 2: Insert all images at the end
-        images.into_iter().for_each(|(id, image)| {
-            value.messages.push(
-                ContextMessage::user(format!("[Here is the image attachment for ID {id}]"), None)
-                    .into(),
-            );
-            value.messages.push(ContextMessage::Image(image).into());
-        });
+            } else {
+                messages.append(&mut pending);
+            }
+            messages.push(message);
+        }
+        messages.append(&mut pending);
+        value.messages = messages;
 
         value
     }
@@ -338,5 +336,28 @@ mod tests {
 
         let snapshot = TransformationSnapshot::new("ImageHandling", fixture, actual);
         assert_yaml_snapshot!(snapshot);
+    }
+
+    #[test]
+    fn test_image_keeps_its_place_in_the_next_request() {
+        let result = |id: &str| ToolResult {
+            name: ToolName::new("image_tool"),
+            call_id: Some(ToolCallId::new(id)),
+            output: ToolOutput::image(Image::new_base64(id.to_string(), "image/png")),
+        };
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("Look", None))
+            .add_tool_results(vec![result("call_1"), result("call_2")]);
+        let continued = fixture
+            .clone()
+            .add_message(ContextMessage::assistant("Seen", None, None, None))
+            .add_tool_results(vec![result("call_3")]);
+
+        let first = ImageHandling::new().transform(fixture).messages;
+        let mut actual = ImageHandling::new().transform(continued).messages;
+        actual.truncate(first.len());
+
+        let expected = first;
+        assert_eq!(actual, expected);
     }
 }

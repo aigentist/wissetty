@@ -136,7 +136,9 @@ impl Runner {
 
         let services = Arc::new_cyclic(|this| Runner::new(setup, this.clone()));
         // setup the conversation
-        let conversation = Conversation::new(ConversationId::generate()).title(setup.title.clone());
+        let mut conversation =
+            Conversation::new(ConversationId::generate()).title(setup.title.clone());
+        conversation.context = setup.initial_context.clone();
 
         let agent = setup.agent.clone();
         let system_tools = setup.tools.clone();

@@ -272,6 +272,8 @@ impl Compactor {
             msg.reasoning_details = Some(reasoning);
         }
 
+        context.mark_reasoning_stale();
+
         Ok(Compaction { context, replaced: compaction_sequence })
     }
 }
@@ -337,6 +339,28 @@ mod tests {
         let actual = compactor.compact(fixture.clone(), true).unwrap();
 
         let expected = Compaction::unchanged(fixture);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_compaction_makes_the_reasoning_of_kept_answers_stale() {
+        let compactor = Compactor::new(Compact::new(), test_environment());
+        let answer = |text: &str| ContextMessage::assistant(text, None, None, None);
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("M1", None))
+            .add_message(answer("R1"))
+            .add_message(ContextMessage::user("M2", None))
+            .add_message(answer("R2"))
+            .add_message(ContextMessage::user("M3", None));
+
+        let actual = compactor
+            .compress_single_sequence(fixture, (0, 1))
+            .unwrap()
+            .context
+            .stale_reasoning;
+
+        // The summary, the kept question and its answer
+        let expected = 3;
         assert_eq!(actual, expected);
     }
 
