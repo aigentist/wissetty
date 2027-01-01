@@ -152,7 +152,7 @@ Then run `wissetty provider login groq`.
 | --- | --- |
 | `id` | Name of the provider. The ID of a built-in provider overrides that provider. |
 | `url` | Address for requests. `{{NAME}}` is replaced by a value from `url_param_vars`. |
-| `models` | Address of the model list, or the list itself: `[{ id = "my-model", context_length = 32000 }]`. Add `input_modalities = ["text"]` or `["text", "image"]` to say whether a model accepts [images](tools.md#read). Set it also when you override a built-in provider: the built-in list is not kept. |
+| `models` | Address of the model list, or the list itself: `[{ id = "my-model", context_length = 32000 }]`. Set it also when you override a built-in provider: the built-in list is not kept. |
 | `response_type` | API format: `OpenAI`, `OpenAIResponses`, `Anthropic`, `Bedrock`, `Google` or `OpenCode` |
 | `api_key_var` | Name of the API key variable. It is read only by the one-time import described below. |
 | `url_param_vars` | Values the login asks for: `[{ name = "REGION", options = ["eu", "us"] }]` |
@@ -160,6 +160,8 @@ Then run `wissetty provider login groq`.
 | `auth_methods` | `["api_key"]` (default) or `["google_adc"]` |
 
 If you override `vertex_ai` with `response_type = "OpenAI"`, set `models` to a list of models or to the address of a compatible model list. Wissetty no longer adds a list of its own in this case, and a list that you had already set, which used to be ignored, now takes effect.
+
+In a list of models, `input_modalities = ["text"]` or `["text", "image"]` says whether a model accepts [images](tools.md#read).
 
 An existing `provider.json` in the data directory is read too. Entries in the configuration file win.
 
