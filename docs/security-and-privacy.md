@@ -153,6 +153,7 @@ Wissetty has no telemetry and no server of its own. Your prompts go directly to 
 - your `AGENTS.md` files, and the names and descriptions of your skills
 - with the shell plugin, your last commands and their exit codes, unless you turn this off in [ZSH](zsh.md#terminal-context), [Bash](bash.md#terminal-context) or [PowerShell](powershell.md#terminal-context)
 - the last lines of your tmux pane, with everything a command printed there, only if you [turn this on](zsh.md#terminal-output-in-tmux) for ZSH or Bash
+- a random ID of the conversation, which some providers need or use for their cache. Each commit message, each command suggestion and each run of `wissetty data` gets its own ID
 
 Separate requests create the title of a conversation, commit messages (the diff, the branch name and recent commit subjects) and command suggestions.
 

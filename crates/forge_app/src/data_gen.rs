@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use forge_domain::{
-    Context, ContextMessage, DataGenerationParameters, ResultStreamExt, Template, ToolDefinition,
+    Context, ContextMessage, ConversationId, DataGenerationParameters, ResultStreamExt, Template,
+    ToolDefinition,
 };
 use futures::StreamExt;
 use futures::stream::{self, BoxStream};
@@ -103,8 +104,11 @@ impl<A: Services> DataGenerationApp<A> {
         debug!("Using provider: {}, model: {}", provider.id, model_id);
         let schema: Schema =
             serde_json::from_str(&schema).with_context(|| "Could not parse the JSON schema")?;
-        let mut context =
-            Context::default().add_tool(ToolDefinition::new("output").input_schema(schema));
+        // All items share the ID, because their requests start with the same
+        // text
+        let mut context = Context::default()
+            .conversation_id(ConversationId::generate())
+            .add_tool(ToolDefinition::new("output").input_schema(schema));
 
         if let Some(content) = system_prompt {
             context = context.add_message(ContextMessage::system(content))
@@ -164,5 +168,52 @@ impl<A: Services> DataGenerationApp<A> {
             .boxed();
 
         Ok(json_stream)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_domain::{ChatCompletionMessage, Content};
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+    use crate::test_services::{Parts, TestServices};
+
+    #[tokio::test]
+    async fn test_requests_of_a_run_share_a_conversation_id() {
+        let reply = || {
+            [Ok(vec![ChatCompletionMessage::assistant(Content::full(
+                "",
+            ))])]
+        };
+        let parts = Parts::default()
+            .content("/project/input.jsonl", "\"first\"\n\"second\"")
+            .content("/project/schema.json", "{}")
+            .replies("first", reply())
+            .replies("second", reply());
+        let fixture = TestServices::new(parts);
+        let params = DataGenerationParameters {
+            input: "input.jsonl".into(),
+            schema: "schema.json".into(),
+            system_prompt: None,
+            user_prompt: None,
+            concurrency: 1,
+        };
+
+        DataGenerationApp::new(Arc::new(fixture.clone()))
+            .execute(params)
+            .await
+            .unwrap()
+            .collect::<Vec<_>>()
+            .await;
+        let actual: Vec<_> = fixture
+            .requests()
+            .into_iter()
+            .map(|request| request.conversation_id)
+            .collect();
+
+        let id = actual[0].expect("The request should have an ID");
+        let expected = vec![Some(id), Some(id)];
+        assert_eq!(actual, expected);
     }
 }

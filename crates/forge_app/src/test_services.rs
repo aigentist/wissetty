@@ -40,6 +40,9 @@ pub(crate) struct Parts {
     command_time: Duration,
     #[setters(skip)]
     replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
+    /// Content of each file that can be read, by its path
+    #[setters(skip)]
+    contents: HashMap<PathBuf, &'static str>,
     #[setters(skip)]
     conversations: Mutex<HashMap<ConversationId, Conversation>>,
     /// No compacted conversation can be saved
@@ -75,6 +78,12 @@ impl Parts {
             .lock()
             .unwrap()
             .insert(text, replies.into_iter().collect());
+        self
+    }
+
+    /// Adds a file that can be read.
+    pub(crate) fn content(mut self, path: &'static str, content: &'static str) -> Self {
+        self.contents.insert(path.into(), content);
         self
     }
 
@@ -395,11 +404,14 @@ impl ProviderService for Parts {
 #[async_trait::async_trait]
 impl AppConfigService for Parts {
     async fn get_session_config(&self) -> Option<ModelConfig> {
-        unimplemented!()
+        Some(ModelConfig::new(
+            ProviderId::ANTHROPIC,
+            ModelId::new("test-model"),
+        ))
     }
 
     async fn get_commit_config(&self) -> anyhow::Result<Option<ModelConfig>> {
-        unimplemented!()
+        Ok(None)
     }
 
     async fn get_suggest_config(&self) -> anyhow::Result<Option<ModelConfig>> {
@@ -610,11 +622,18 @@ impl FsPatchService for Parts {
 impl FsReadService for Parts {
     async fn read(
         &self,
-        _path: String,
+        path: String,
         _start_line: Option<u64>,
         _end_line: Option<u64>,
     ) -> anyhow::Result<ReadOutput> {
-        unimplemented!()
+        let content = self
+            .contents
+            .get(Path::new(&path))
+            .context("No such file")?;
+        Ok(ReadOutput {
+            content: crate::services::Content::file(*content),
+            info: FileInfo::new(1, 1, 1, String::new()),
+        })
     }
 }
 
