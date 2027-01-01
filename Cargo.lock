@@ -2594,6 +2594,7 @@ dependencies = [
  "include_dir",
  "indexmap 2.15.0",
  "insta",
+ "jsonc-parser",
  "nix 0.31.2",
  "nu-ansi-term",
  "num-format",
@@ -5152,6 +5153,15 @@ checksum = "733a844dbd6fef128e98cb4487b887cb55454d92cd9994b1bafe004fabbe670c"
 dependencies = [
  "serde",
  "ucd-trie",
+]
+
+[[package]]
+name = "jsonc-parser"
+version = "0.35.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d6acd8814253b75f9e4bf41ce7d0900a1c44fd34407fe13db33949cfb8366480"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

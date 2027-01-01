@@ -55,6 +55,7 @@ is_ci = "1.2.0"
 indexmap = "2.13.0"
 infer = "0.22.0"
 insta = { version = "1.47.2", features = ["json", "yaml"] }
+jsonc-parser = { version = "0.35.0", features = ["cst", "serde_json"] }
 lazy_static = "1.4.0"
 mockito = "1.7.2"
 nom = "8.0.0"

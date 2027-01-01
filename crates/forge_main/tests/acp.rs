@@ -357,7 +357,7 @@ fn mcp_server(key: &'static str) -> String {
 fn test_experiment_is_off_by_default() {
     let fixture = Setup::new("").unwrap();
 
-    let actual = [&["acp"][..], &["acp", "--setup"]].map(|arguments| {
+    let actual = [&["acp"][..], &["acp", "login"]].map(|arguments| {
         let output = fixture.command(arguments).output().unwrap();
         let explanation = String::from_utf8(output.stderr).unwrap();
         (
@@ -371,7 +371,7 @@ fn test_experiment_is_off_by_default() {
 }
 
 #[test]
-fn test_setup_fails_without_a_terminal() {
+fn test_login_fails_without_a_terminal() {
     let fixture = Setup::new("").unwrap();
     let files = || {
         [".wissetty.toml", ".credentials.json"]
@@ -380,7 +380,7 @@ fn test_setup_fails_without_a_terminal() {
     let before = files();
 
     let output = fixture
-        .command(&["acp", "--setup"])
+        .command(&["acp", "login"])
         .env("WISSETTY_ACP", "true")
         .output()
         .unwrap();
@@ -415,10 +415,10 @@ async fn test_sign_in_is_offered_only_to_an_editor_with_a_terminal() {
     let expected = vec![
         json!([{
             "type": "terminal",
-            "id": "setup",
+            "id": "login",
             "name": "Sign in to Wissetty",
             "description": "Choose a provider and a model in a terminal",
-            "args": ["--setup"],
+            "args": ["login"],
             "env": { "WISSETTY_ACP": "true" },
         }]),
         json!([]),
@@ -452,7 +452,7 @@ async fn test_session_without_a_login_asks_for_it() {
         .await;
 
     let actual = (
-        errors.map(|error| (error.code, error.message.contains("wissetty acp --setup"))),
+        errors.map(|error| (error.code, error.message.contains("wissetty acp login"))),
         reason,
         received.log(),
     );
