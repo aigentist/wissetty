@@ -1,4 +1,4 @@
-# 0041: The result of a subagent names its session in the text
+# 0042: The result of a subagent names its session in the text
 
 - **Date:** 2027-01-01
 - **Status:** in force
