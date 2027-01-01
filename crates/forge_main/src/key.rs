@@ -4,6 +4,8 @@
 pub enum Key {
     /// The first character of a message. The input of the queue is open then.
     Message(char),
+    /// Tab, to change a waiting message. Only when messages can be written.
+    Edit,
     Up,
     Down,
     Left,

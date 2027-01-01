@@ -637,7 +637,7 @@ impl<P: ConsoleWriter> View<P> {
             Key::PageDown => self.scroll.1 += 1,
             Key::Left => return self.show(threads.previous(Some(self.thread)), threads),
             Key::Right => return self.show(threads.next(Some(self.thread)), threads),
-            Key::Enter | Key::Wanted => return Outcome::Stay,
+            Key::Enter | Key::Edit | Key::Wanted => return Outcome::Stay,
             Key::Escape => return Outcome::Close,
             Key::Message(c) => return Outcome::Message(c),
         }

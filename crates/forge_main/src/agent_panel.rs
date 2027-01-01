@@ -112,7 +112,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
         }
     }
 
-    /// Takes over a key. Returns the character that starts a message.
+    /// Takes over a key. Returns it if it starts or edits a message.
     ///
     /// # Arguments
     ///
@@ -122,7 +122,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// # Errors
     ///
     /// Returns an error if the terminal cannot be written
-    pub fn press(&mut self, key: Key, listener: &mut KeyListener) -> Result<Option<char>> {
+    pub fn press(&mut self, key: Key, listener: &mut KeyListener) -> Result<Option<Key>> {
         if key == Key::Wanted {
             self.suspend();
             listener.release();
@@ -133,7 +133,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
         self.navigate(key)
     }
 
-    fn navigate(&mut self, key: Key) -> Result<Option<char>> {
+    fn navigate(&mut self, key: Key) -> Result<Option<Key>> {
         let mut message = None;
         if let Some(view) = &mut self.view {
             match view.handle_key(key, &mut self.threads) {
@@ -141,12 +141,12 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
                 Outcome::Close => self.close_view(),
                 Outcome::Message(key) => {
                     self.close_view();
-                    message = Some(key);
+                    message = Some(Key::Message(key));
                 }
             }
         } else {
             match key {
-                Key::Message(key) => message = Some(key),
+                Key::Message(_) | Key::Edit => message = Some(key),
                 Key::Up => self.threads.select_up(),
                 Key::Down => self.threads.select_down(),
                 Key::Escape => self.threads.select(None),
@@ -353,7 +353,7 @@ mod tests {
             (true, true),
             ((true, true), (false, false)),
             (false, false),
-            ((Some('x'), false), (None, false)),
+            ((Some(Key::Message('x')), false), (None, false)),
             true,
         );
         assert_eq!(actual, expected);
@@ -377,9 +377,10 @@ mod tests {
         let actual = (
             fixture.navigate(Key::Enter).unwrap(),
             fixture.navigate(Key::Message('x')).unwrap(),
+            fixture.navigate(Key::Edit).unwrap(),
             fixture.is_covered(),
         );
-        let expected = (None, Some('x'), false);
+        let expected = (None, Some(Key::Message('x')), Some(Key::Edit), false);
         assert_eq!(actual, expected);
     }
 

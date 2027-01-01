@@ -93,6 +93,14 @@ impl<P: ConsoleWriter + 'static> SharedSpinner<P> {
             .set_rows(rows)
     }
 
+    /// Sets the rows above those of `set_rows`; an empty list removes them.
+    pub fn set_first_rows(&self, rows: Vec<String>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set_first_rows(rows)
+    }
+
     /// Resets the stopwatch to zero and removes the hint, the status row and
     /// the rows below it.
     pub fn reset(&self) {

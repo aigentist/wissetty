@@ -140,6 +140,78 @@ fn test_messages_are_delivered_in_the_interactive_mode() {
     check_delivery(Mode::Interactive);
 }
 
+fn check_edit(mode: Mode) {
+    let Some(fixture) = terminal(mode, true).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    fixture.send_message("alpha");
+    fixture.send_message("beta");
+    fixture.wait_for_text("Waiting (tab to edit): alpha");
+    fixture.wait_for_text("Waiting: beta");
+
+    // Change the second message
+    fixture.key("Tab");
+    fixture.wait_for_text("Message to change");
+    fixture.key("Down");
+    fixture.key("Enter");
+    fixture.wait_for_text("Change the message: beta");
+    fixture.key("C-u");
+    fixture.write("/gamma");
+    fixture.key("Enter");
+    fixture.wait_for_text("Waiting: /gamma");
+
+    // Withdraw the first one
+    fixture.key("Tab");
+    fixture.wait_for_text("Message to change");
+    fixture.key("Enter");
+    fixture.wait_for_text("Change the message: alpha");
+    fixture.key("C-u");
+    fixture.key("Enter");
+    fixture.wait_for_text("Withdrawn");
+    fixture.wait_for_text("Waiting (tab to edit): /gamma");
+
+    // Keep the only one
+    fixture.key("Tab");
+    fixture.wait_for_text("Change the message: /gamma");
+    fixture.write(" unwanted");
+    fixture.key("C-c");
+    fixture.wait_for_text("Waiting (tab to edit): /gamma");
+
+    script.push(Reply::Text("Finished the work"));
+    script.push(Reply::Text("Did the rest"));
+    drop(script);
+    let request = fixture.wait_for_request();
+    let actual = last(&request, 1);
+    assert!(actual[0].1.contains("/gamma"), "{mode:?}: {actual:?}");
+    let request = format!("{request:?}");
+    let has_others = ["alpha", "beta", "unwanted"].map(|text| request.contains(text));
+    assert_eq!(has_others, [false; 3], "{mode:?}: {request}");
+    fixture.wait_for_text("Did the rest");
+    fixture.wait_until("the footer without messages", || {
+        !fixture.screen().contains("Waiting")
+    });
+
+    fixture.check_the_end();
+}
+
+#[test]
+fn test_waiting_messages_are_edited_in_bash() {
+    check_edit(Mode::Bash);
+}
+
+#[test]
+fn test_waiting_messages_are_edited_in_zsh() {
+    check_edit(Mode::Zsh);
+}
+
+#[test]
+fn test_waiting_messages_are_edited_in_the_interactive_mode() {
+    check_edit(Mode::Interactive);
+}
+
 fn check_error(mode: Mode) {
     let Some(fixture) = terminal(mode, true).unwrap() else {
         return;

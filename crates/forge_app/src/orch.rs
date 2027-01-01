@@ -633,7 +633,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             return Ok(false);
         };
         let mut is_added = false;
-        while let Some(text) = messages.first() {
+        while let Some(text) = messages.next().await {
             let conversation = self.conversation.clone().context(context.clone());
             let added = self
                 .services
@@ -645,7 +645,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                     let Some(Error::PromptBlocked(reason)) = err.downcast_ref() else {
                         return Err(err);
                     };
-                    messages.remove_first();
+                    messages.delivered();
                     self.send(hook_message(
                         TitleFormat::error("Message blocked by hook"),
                         reason,
@@ -663,7 +663,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                 *metrics = self.conversation.metrics.clone();
             })?;
             self.services.update(self.conversation.clone()).await?;
-            messages.remove_first();
+            messages.delivered();
             is_added = true;
 
             for warning in hook_warnings(warnings) {
