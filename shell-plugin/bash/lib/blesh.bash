@@ -98,7 +98,7 @@ _wissetty_blesh_edit() {
     _wissetty_blesh_take ":edit"
 }
 
-# Widgets for Alt+: and Alt+E
+# Widgets for Alt+:, Alt+E and Alt+V
 ble/widget/wissetty-prefix() {
     ble-edit/content/clear-arg
     [[ "$_ble_edit_str" != :* ]] || return 0
@@ -109,6 +109,9 @@ ble/widget/wissetty-edit() {
     _WISSETTY_EDIT_LINE="$_ble_edit_str"
     _wissetty_blesh_take ":edit"
 }
+ble/widget/wissetty-paste-image() {
+    ble/widget/.EDIT_COMMAND _wissetty_blesh_paste_image
+}
 
 # Binds the widgets once ble.sh has loaded a keymap, which it does when the
 # keymap is first used. Keys that already have a function stay as they are.
@@ -118,9 +121,10 @@ _wissetty_blesh_bind_keys() {
         [[ "$_WISSETTY_BLESH_KEYMAPS" != *" $keymap "* ]] || continue
         ble/decode/keymap#registered "$keymap" || continue
         _WISSETTY_BLESH_KEYMAPS+=" $keymap "
-        for key in "M-:" "M-;" M-e; do
+        for key in "M-:" "M-;" M-e M-v; do
             widget=wissetty-prefix
             [[ "$key" != M-e ]] || widget=wissetty-edit
+            [[ "$key" != M-v ]] || widget=wissetty-paste-image
             ble-decode-kbd "$key"
             key="_ble_decode_${keymap}_kmap_[$ret]"
             [[ -n "${!key-}" ]] || ble-decode-key/bind "$keymap" "$ret" "ble/widget/$widget"
@@ -200,12 +204,21 @@ _wissetty_blesh_tab() {
     return 0
 }
 
-# Runs with the terminal in its normal state. Unlike Bash 4.4, ble.sh always
-# counts the cursor position in characters.
 _wissetty_blesh_pick() {
+    _wissetty_blesh_change_line _wissetty_complete
+}
+
+_wissetty_blesh_paste_image() {
+    _wissetty_blesh_change_line _wissetty_paste_image
+}
+
+# Calls $1, which changes the text before the cursor. Runs with the terminal in
+# its normal state. Unlike Bash 4.4, ble.sh always counts the cursor position in
+# characters.
+_wissetty_blesh_change_line() {
     _WISSETTY_LEFT="${READLINE_LINE:0:READLINE_POINT}"
     _WISSETTY_RIGHT="${READLINE_LINE:READLINE_POINT}"
-    _wissetty_complete
+    "$1"
     READLINE_LINE="$_WISSETTY_LEFT$_WISSETTY_RIGHT"
     READLINE_POINT=${#_WISSETTY_LEFT}
 }

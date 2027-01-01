@@ -26,6 +26,8 @@ pub enum Experiment {
     Acp,
     /// One layout for the calls of tools and agents and for the reasoning.
     ToolLayout,
+    /// A key that attaches the image of the clipboard.
+    PasteImage,
 }
 
 impl Experiment {
@@ -41,6 +43,7 @@ impl Experiment {
             Experiment::AgentView => "Agent view",
             Experiment::Acp => "Agent for editors",
             Experiment::ToolLayout => "Tool layout",
+            Experiment::PasteImage => "Images from the clipboard",
         }
     }
 
@@ -58,6 +61,7 @@ impl Experiment {
             Experiment::AgentView => "You see each subagent in a row and can watch it work",
             Experiment::Acp => "You use Wissetty in the chat of an editor that supports ACP",
             Experiment::ToolLayout => "Clear headers for tools and agents, with their output below",
+            Experiment::PasteImage => "Alt+V attaches the image of the clipboard to your message",
         }
     }
 
@@ -73,6 +77,7 @@ impl Experiment {
             Experiment::AgentView => "agent_view",
             Experiment::Acp => "acp",
             Experiment::ToolLayout => "tool_layout",
+            Experiment::PasteImage => "paste_image",
         }
     }
 }

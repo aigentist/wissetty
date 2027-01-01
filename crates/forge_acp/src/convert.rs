@@ -10,8 +10,8 @@ use agent_client_protocol::v1::schema::{
     ResourceLink, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
 };
 use forge_domain::{
-    FileTag, McpConfig, McpServerConfig, PermissionOperation, PolicyPermission, ServerName,
-    TitleFormat, ToolCallFull, ToolCatalog, escape_invisible,
+    Error as DomainError, FileTag, McpConfig, McpServerConfig, PermissionOperation,
+    PolicyPermission, ServerName, TitleFormat, ToolCallFull, ToolCatalog, escape_invisible,
 };
 use url::Url;
 
@@ -231,6 +231,23 @@ pub fn internal_error(error: anyhow::Error) -> Error {
     let mut converted = Error::internal_error();
     converted.message = plain_text(&format!("{error:#}"));
     converted
+}
+
+/// Converts an error at the start of a session. A missing login becomes the
+/// error for which the client offers the sign-in.
+pub fn session_error(error: anyhow::Error) -> Error {
+    match error.downcast_ref::<DomainError>() {
+        Some(
+            cause @ (DomainError::NoDefaultSession | DomainError::ProviderNotAvailable { .. }),
+        ) => {
+            let mut converted = Error::auth_required();
+            converted.message = plain_text(&format!(
+                "{cause} Sign in from the editor or run `wissetty acp --setup` in a terminal."
+            ));
+            converted
+        }
+        _ => internal_error(error),
+    }
 }
 
 #[cfg(test)]

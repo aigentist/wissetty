@@ -179,6 +179,7 @@ Everything is stored in the data directory, usually `~/.wissetty`. [Find your co
 | `.wissetty.db` | Conversations, including file contents, command output and terminal text the agent saw, and the paths of the directories you worked in. Each [fork](experimental/forks.md) stores its own copy of the conversation |
 | `.wissetty_history` | Prompts you typed in the interactive mode |
 | `snapshots/` | Earlier versions of files the agent changed, and markers for files it created, used to undo changes |
+| `pasted-images/` | Images you attached with the experiment [Images from the clipboard](experimental/paste-image.md), protected in the same way as `.credentials.json`. An image older than 7 days is deleted at the next start; if you sent it, it stays in the conversation |
 | `logs/` | Logs, kept for 7 days |
 | `cache/` | Remembered lists of models and MCP tools |
 | `builtin_skills/` | Scripts and examples of the [built-in skills](customization.md#built-in-skills), written again each time the agent loads such a skill |

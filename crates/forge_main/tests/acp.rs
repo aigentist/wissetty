@@ -11,17 +11,23 @@ use std::time::Duration;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    CancelNotification, CloseSessionRequest, ContentBlock, HttpHeader, InitializeRequest,
-    McpServer, McpServerHttp, NewSessionRequest, PermissionOptionKind, PromptRequest,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
-    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate, StopReason,
-    TextContent, ToolCallStatus,
+    AuthCapabilities, CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock,
+    HttpHeader, InitializeRequest, McpServer, McpServerHttp, NewSessionRequest,
+    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
+    SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
 use scripted_provider::{Provider, Reply};
 use serde_json::{Value, json};
 use tiny_http::{Header, Response, Server};
+
+const SESSION: &str = "[session]
+provider_id = \"scripted\"
+model_id = \"scripted\"
+";
+const CREDENTIALS: &str = r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_wissetty");
 
@@ -66,10 +72,7 @@ impl Setup {
                 r#"
 {settings}
 
-[session]
-provider_id = "scripted"
-model_id = "scripted"
-
+{SESSION}
 [retry]
 max_attempts = 1
 
@@ -85,10 +88,7 @@ response_type = "OpenAI"
                 provider.url
             ),
         )?;
-        std::fs::write(
-            root.join(".credentials.json"),
-            r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#,
-        )?;
+        std::fs::write(root.join(".credentials.json"), CREDENTIALS)?;
         let answer = Answer::Choose(PermissionOptionKind::AllowOnce);
         Ok(Self { provider, root, answer, _dir: dir })
     }
@@ -109,9 +109,34 @@ response_type = "OpenAI"
         directory
     }
 
-    /// Starts the agent, does `work` as its editor and checks that stdout only
-    /// had messages of the protocol
+    /// Runs `wissetty` with the arguments and without a terminal
+    fn command(&self, arguments: &[&str]) -> Command {
+        let mut command = Command::new(BINARY);
+        command
+            .args(arguments)
+            .env("HOME", &self.root)
+            .env("WISSETTY_CONFIG", &self.root)
+            .env_remove("WISSETTY_ACP")
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// Starts the agent, does `work` as its editor after the start of the
+    /// connection and checks that stdout only had messages of the protocol
     async fn run<R>(
+        &self,
+        work: impl AsyncFnOnce(ConnectionTo<Agent>) -> Result<R, Error>,
+    ) -> (R, Received) {
+        self.connect(async move |connection| {
+            let request = InitializeRequest::new(ProtocolVersion::V1);
+            connection.send_request(request).block_task().await?;
+            work(connection).await
+        })
+        .await
+    }
+
+    /// Like `run`, but `work` also sends the first message
+    async fn connect<R>(
         &self,
         work: impl AsyncFnOnce(ConnectionTo<Agent>) -> Result<R, Error>,
     ) -> (R, Received) {
@@ -163,11 +188,7 @@ response_type = "OpenAI"
                 },
                 agent_client_protocol::on_receive_request!(),
             )
-            .connect_with(agent, async move |connection| {
-                let request = InitializeRequest::new(ProtocolVersion::V1);
-                connection.send_request(request).block_task().await?;
-                work(connection).await
-            });
+            .connect_with(agent, work);
         let result = tokio::time::timeout(Duration::from_secs(60), connection)
             .await
             .expect("The agent should answer in time")
@@ -336,22 +357,114 @@ fn mcp_server(key: &'static str) -> String {
 fn test_experiment_is_off_by_default() {
     let fixture = Setup::new("").unwrap();
 
-    let output = Command::new(BINARY)
-        .arg("acp")
-        .env("HOME", &fixture.root)
-        .env("WISSETTY_CONFIG", &fixture.root)
-        .env_remove("WISSETTY_ACP")
-        .stdin(Stdio::null())
+    let actual = [&["acp"][..], &["acp", "--setup"]].map(|arguments| {
+        let output = fixture.command(arguments).output().unwrap();
+        let explanation = String::from_utf8(output.stderr).unwrap();
+        (
+            output.status.code(),
+            output.stdout,
+            explanation.contains("WISSETTY_ACP=true"),
+        )
+    });
+    let expected = [(Some(1), Vec::new(), true), (Some(1), Vec::new(), true)];
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_setup_fails_without_a_terminal() {
+    let fixture = Setup::new("").unwrap();
+    let files = || {
+        [".wissetty.toml", ".credentials.json"]
+            .map(|name| std::fs::read_to_string(fixture.root.join(name)).unwrap())
+    };
+    let before = files();
+
+    let output = fixture
+        .command(&["acp", "--setup"])
+        .env("WISSETTY_ACP", "true")
         .output()
         .unwrap();
 
     let explanation = String::from_utf8(output.stderr).unwrap();
     let actual = (
         output.status.code(),
-        output.stdout,
-        explanation.contains("WISSETTY_ACP=true"),
+        explanation.contains("needs a terminal"),
+        files(),
     );
-    let expected = (Some(1), Vec::new(), true);
+    let expected = (Some(1), true, before);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_sign_in_is_offered_only_to_an_editor_with_a_terminal() {
+    let fixture = Setup::new("").unwrap();
+    std::fs::remove_file(fixture.root.join(".wissetty.toml")).unwrap();
+    std::fs::remove_file(fixture.root.join(".credentials.json")).unwrap();
+
+    let mut actual = Vec::new();
+    for has_terminal in [true, false] {
+        let auth = AuthCapabilities::new().terminal(has_terminal);
+        let request = InitializeRequest::new(ProtocolVersion::V1)
+            .client_capabilities(ClientCapabilities::new().auth(auth));
+        let (response, _) = fixture
+            .connect(async |connection| connection.send_request(request).block_task().await)
+            .await;
+        actual.push(serde_json::to_value(response.auth_methods).unwrap());
+    }
+
+    let expected = vec![
+        json!([{
+            "type": "terminal",
+            "id": "setup",
+            "name": "Sign in to Wissetty",
+            "description": "Choose a provider and a model in a terminal",
+            "args": ["--setup"],
+            "env": { "WISSETTY_ACP": "true" },
+        }]),
+        json!([]),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_session_without_a_login_asks_for_it() {
+    let fixture = Setup::new("").unwrap();
+    fixture.script(vec![Reply::Text("The answer")]);
+    let work = fixture.directory("work");
+    let settings = fixture.root.join(".wissetty.toml");
+    let credentials = fixture.root.join(".credentials.json");
+    let complete = std::fs::read_to_string(&settings).unwrap();
+    std::fs::write(&settings, complete.replace(SESSION, "")).unwrap();
+    std::fs::remove_file(&credentials).unwrap();
+
+    let ((errors, reason), received) = fixture
+        .run(async |connection| {
+            let no_session = open(&connection, &work).await.unwrap_err();
+            std::fs::write(&settings, &complete).unwrap();
+            let no_credentials = open(&connection, &work).await.unwrap_err();
+            std::fs::write(&credentials, "damaged").unwrap();
+            let damaged = open(&connection, &work).await.unwrap_err();
+            std::fs::write(&credentials, CREDENTIALS).unwrap();
+            let session = open(&connection, &work).await?;
+            let reason = prompt(&connection, &session, "Hello").await?;
+            Ok(([no_session, no_credentials, damaged], reason))
+        })
+        .await;
+
+    let actual = (
+        errors.map(|error| (error.code, error.message.contains("wissetty acp --setup"))),
+        reason,
+        received.log(),
+    );
+    let expected = (
+        [
+            (Error::auth_required().code, true),
+            (Error::auth_required().code, true),
+            (Error::internal_error().code, false),
+        ],
+        StopReason::EndTurn,
+        to_strings(["text:The answer"]),
+    );
     assert_eq!(actual, expected);
 }
 

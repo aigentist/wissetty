@@ -13,6 +13,7 @@ function Write-Shortcut([string]$Key, [string]$Description) {
 Write-Section 'Wissetty'
 Write-Shortcut 'Enter' 'Run a line that starts with : in Wissetty'
 Write-Shortcut 'Tab' 'Pick a command after : or a file after @'
+Write-Shortcut 'Alt+V' 'Attach the image of the clipboard (experiment)'
 
 # The mode is set in the profile, which this script does not load
 Write-Section 'Windows Mode (default on Windows)'

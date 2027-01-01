@@ -182,6 +182,12 @@ impl Environment {
         self.base_path.join("builtin_skills")
     }
 
+    /// Returns the directory for images that were pasted from the clipboard
+    /// (base_path/pasted-images)
+    pub fn pasted_images_path(&self) -> PathBuf {
+        self.base_path.join("pasted-images")
+    }
+
     /// Returns the global commands directory path (base_path/commands)
     pub fn command_path(&self) -> PathBuf {
         self.base_path.join("commands")
@@ -288,6 +294,17 @@ mod tests {
 
         let actual = fixture.global_skills_path();
         let expected = PathBuf::from("/home/user/.wissetty/skills");
+
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_pasted_images_path() {
+        let fixture: Environment = Faker.fake();
+        let fixture = fixture.base_path(PathBuf::from("/home/user/.wissetty"));
+
+        let actual = fixture.pasted_images_path();
+        let expected = PathBuf::from("/home/user/.wissetty/pasted-images");
 
         assert_eq!(actual, expected);
     }

@@ -1,4 +1,4 @@
-# 0044: The search reads files in parallel and stops within a file
+# 0045: The search reads files in parallel and stops within a file
 
 - **Date:** 2027-01-01
 - **Status:** in force

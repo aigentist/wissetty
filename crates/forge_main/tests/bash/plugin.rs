@@ -979,6 +979,45 @@ fn test_user_bindings_of_alt_keys_are_kept() {
 }
 
 #[test]
+fn test_alt_v_attaches_the_image_at_the_cursor() {
+    if !is_supported() {
+        return;
+    }
+    for mode in ["set -o emacs", "set -o vi"] {
+        let mut fixture = session().before(mode).start().unwrap();
+        let path = fixture.home().join("out-paste-image");
+        std::fs::write(&path, "There is no image.").unwrap();
+        fixture.send(": see ą end\x1b[D\x1b[D\x1b[D\x1b[D\x1bv");
+        fixture.wait_for("There is no image.");
+        std::fs::write(&path, "@[/tmp/ą b.png]").unwrap();
+        fixture.send("\x1bv");
+        fixture.wait_for("b.png]");
+        // Without output, as while the experiment is off, the line stays
+        std::fs::write(&path, "").unwrap();
+        fixture.send("\x1bv");
+        fixture.run("");
+        let actual = (mode, fixture.prompts());
+        let expected = (mode, vec!["see ą@[/tmp/ą b.png] end".to_string()]);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn test_alt_v_of_the_user_is_kept() {
+    if !is_supported() {
+        return;
+    }
+    let mut fixture = session()
+        .before("bind '\"\\ev\": \"mine\"'")
+        .start()
+        .unwrap();
+    fixture.run(": \x1bv");
+    let actual = fixture.prompts();
+    let expected = vec!["mine".to_string()];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_tab_opens_the_pickers() {
     if !is_supported() {
         return;

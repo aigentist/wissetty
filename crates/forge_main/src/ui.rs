@@ -55,6 +55,7 @@ use crate::input::Console;
 use crate::key_listener::KeyListener;
 use crate::live_input::ask_for_message;
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
+use crate::pasted_image::{delete_old_images, paste_image};
 use crate::porcelain::Porcelain;
 use crate::prompt::{ForgePrompt, get_git_branch};
 use crate::shell::{SetupOptions, Shell, ShellRPrompt, ShellSpec, nerd_font_enabled};
@@ -845,7 +846,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         // Read each time, because `/experiments` switches the setting
         let is_colon_message = self.config.message_while_working && KeyListener::is_supported();
         self.console
-            .prompt(&mut forge_prompt, is_colon_message)
+            .prompt(&mut forge_prompt, is_colon_message, self.config.paste_image)
             .await
     }
 
@@ -873,6 +874,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     async fn run_inner(&mut self) -> Result<()> {
+        // Also without the experiment, so that no image stays after it is off
+        let images = self.api.environment().pasted_images_path();
+        delete_old_images(&images, std::time::SystemTime::now());
+
         if let Some(cmd) = self.cli.subcommands.clone() {
             return self.handle_subcommands(cmd).await;
         }
@@ -1105,8 +1110,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
                 return Ok(());
             }
-            TopLevelCommand::Acp => {
-                anyhow::bail!("acp runs without the terminal interface");
+            TopLevelCommand::Acp { .. } => {
+                self.on_acp_setup().await?;
+                return Ok(());
             }
             TopLevelCommand::Mcp(mcp_command) => match mcp_command.command {
                 McpCommand::Import(import_args) => {
@@ -1678,6 +1684,32 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
 
         Ok(())
+    }
+
+    /// Signs in to a provider and chooses a model for an editor, which only
+    /// sees from the exit code whether this is finished.
+    async fn on_acp_setup(&mut self) -> Result<()> {
+        const UNFINISHED: &str = "The sign-in is not finished";
+
+        anyhow::ensure!(
+            std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+            "The sign-in needs a terminal"
+        );
+        let provider = self
+            .select_provider(None, false)
+            .await?
+            .context(UNFINISHED)?;
+        // Also with a saved login, so that a wrong key can be replaced
+        let provider = self
+            .configure_provider(provider.id(), provider.auth_methods().to_vec())
+            .await?
+            .context(UNFINISHED)?;
+        self.on_model_selection(Some(provider.id))
+            .await?
+            .context(UNFINISHED)?;
+        self.writeln_title(TitleFormat::info(
+            "Wissetty is ready. Start a new chat in the editor.",
+        ))
     }
 
     async fn handle_provider_login(
@@ -2732,6 +2764,15 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     crate::shell::paste::format_paste(&buffer, placeholder)
                 );
             }
+            ShellCommandGroup::PasteImage if self.config.paste_image => {
+                // The plugin tells a message from a reference by its start
+                let dir = self.api.environment().pasted_images_path();
+                print!(
+                    "{}",
+                    paste_image(&dir).unwrap_or_else(|error| format!("{error:#}"))
+                );
+            }
+            ShellCommandGroup::PasteImage => {}
         }
         Ok(())
     }
