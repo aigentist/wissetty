@@ -13,19 +13,19 @@ Issue #426: servers such as vLLM do not say whether a model accepts images. Wiss
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 5. With vLLM, `read` showed the image in 6 of 6 runs. A stub server that rejects images broke the conversation, and declaring the model as text-only repaired it.
+- Next: pull request
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. In `ToolRegistry::validate_tool_modality` (`crates/forge_app/src/tool_registry.rs:586`), return the error only when a model is found and `is_text_only` is true. The text for unknown modalities in the error is no longer reachable and is removed.
+- [x] 1. In `ToolRegistry::validate_tool_modality` (`crates/forge_app/src/tool_registry.rs:586`), return the error only when a model is found and `is_text_only` is true. The text for unknown modalities in the error is no longer reachable and is removed.
   - Tests in the same file: a model with an empty list and a missing model are accepted for an image. The existing test for a text-only model stays. `test_validate_tool_modality_with_no_model` changes from error to success, see Decisions.
-- [ ] 2. Show the lines about images and PDFs in the description of `read` by the same rule. Add a boolean field for a known text-only model to `SystemContext` (`crates/forge_domain/src/system_context.rs:94`), fill it with `is_text_only` in `get_system_tools` (`crates/forge_app/src/tool_registry.rs:502`), and use it in `crates/forge_domain/src/tools/descriptions/fs_read.md:9` instead of `contains`. The literal in `crates/forge_app/src/system_prompt.rs:122` lists every field and sets it to `false`, as it sets no model.
+- [x] 2. Show the lines about images and PDFs in the description of `read` by the same rule. Add a boolean field for a known text-only model to `SystemContext` (`crates/forge_domain/src/system_context.rs:94`), fill it with `is_text_only` in `get_system_tools` (`crates/forge_app/src/tool_registry.rs:502`), and use it in `crates/forge_domain/src/tools/descriptions/fs_read.md:9` instead of `contains`. The literal in `crates/forge_app/src/system_prompt.rs:122` lists every field and sets it to `false`, as it sets no model.
   - Tests: the description for a model with an empty list equals the one for a vision model. The snapshots without a model now have the lines, the ones for a vision and a text-only model stay the same. Snapshots with the raw template text change only in the condition.
-- [ ] 3. In `crates/forge_main/src/ui.rs:1947` and `:3841`, replace the two copies by one function that returns `[yes]`, `[no]` or, for an empty list, `[empty]` as for `Tools`. A unit test covers the three cases.
-- [ ] 4. Update `docs/tools.md` (the table and the section `read`): images are sent unless the model is known to accept only text. Say there how to declare a text-only model with `input_modalities`, because that is the way out when a server rejects images, and link to the model list in `docs/providers.md:155`. Mention `[empty]` in `docs/cli.md:106`.
-- [ ] 5. Try the build of this branch: `list models` and `read` with a model on vLLM, and a local stub server that rejects images, to see what a text-only model with unknown modalities does and whether declaring it as text-only repairs the conversation. Record the result here and in the pull request.
+- [x] 3. In `crates/forge_main/src/ui.rs:1947` and `:3841`, replace the two copies by one function that returns `[yes]`, `[no]` or, for an empty list, `[empty]` as for `Tools`. A unit test covers the three cases.
+- [x] 4. Update `docs/tools.md` (the table and the section `read`): images are sent unless the model is known to accept only text. Say there how to declare a text-only model with `input_modalities`, because that is the way out when a server rejects images, and link to the model list in `docs/providers.md:155`. Mention `[empty]` in `docs/cli.md:106`.
+- [x] 5. Try the build of this branch: `list models` and `read` with a model on vLLM, and a local stub server that rejects images, to see what a text-only model with unknown modalities does and whether declaring it as text-only repairs the conversation. Record the result here and in the pull request.
 
 ## Verification Criteria
 
