@@ -177,7 +177,7 @@ impl Session {
             child,
             home,
             prompts: 0,
-            sign: if self.theme { "\u{276f} " } else { "> " },
+            sign: if self.theme { "\u{276f}" } else { ">" },
             seen: 0,
             _master: pair.master,
             _folder: folder,
@@ -196,7 +196,8 @@ pub struct Terminal {
     child: Box<dyn Child + Send + Sync>,
     home: PathBuf,
     prompts: usize,
-    /// End of the prompt, which the theme changes.
+    /// End of the prompt, which the theme changes. Without the space after it,
+    /// because Windows can move the cursor instead of writing the space.
     sign: &'static str,
     seen: usize,
     _master: Box<dyn MasterPty + Send>,
