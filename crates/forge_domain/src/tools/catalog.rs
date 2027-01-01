@@ -354,7 +354,7 @@ pub struct FSSearch {
     pub path: Option<String>,
 
     /// Glob pattern to filter files (e.g. "*.js", "*.{ts,tsx}") - maps to rg
-    /// --glob
+    /// --glob. A glob with a slash is relative to the searched path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub glob: Option<String>,
 

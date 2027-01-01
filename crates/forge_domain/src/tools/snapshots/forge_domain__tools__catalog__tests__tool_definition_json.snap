@@ -74,7 +74,7 @@ expression: tools
       "nullable": true
     },
     "glob": {
-      "description": "Glob pattern to filter files (e.g. \"*.js\", \"*.{ts,tsx}\") - maps to rg\n--glob",
+      "description": "Glob pattern to filter files (e.g. \"*.js\", \"*.{ts,tsx}\") - maps to rg\n--glob. A glob with a slash is relative to the searched path.",
       "type": "string",
       "nullable": true
     },

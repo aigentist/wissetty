@@ -14,20 +14,20 @@
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 7
+- Next: review of the code, all checks, then the pull request
 - Open questions: none
 - Review of the plan: one round, no open blocking finding
 
 ## Implementation Plan
 
-- [ ] 1. Replace `glob::Pattern` in `crates/forge_services/src/tool_services/fs_search.rs` with one `ignore::overrides::Override` for each search, applied to the relative paths of the walk and to their parent directories, so that `!vendor` works. An invalid glob is an error, also when `path` is a file. `type` applies unless a positive glob matched. Test: one case for each glob in #428.
-- [ ] 2. Do not apply `glob` and `type` when `path` is a file, as `rg` does. Test: a file with a glob that does not match.
-- [ ] 3. Set `multi_line` on the `Searcher`, and without `multiline` the line terminator on the matcher, so that a literal `\n` is an error. With `multiline`, adjacent matches arrive as one block: count the matches in it and number each line. Tests: a match across lines and two adjacent matches in all output modes, `^` and `$` in the middle of a file, the error.
-- [ ] 4. Accept any bytes in place of the `UTF8` sink, which fails on other encodings. Test: a line in ISO-8859-2 in all output modes.
-- [ ] 5. Read the files in one loop instead of three. A file that fails in the binary check or in reading is counted and skipped, but is an error when it is the `path`. Add the number to `SearchResult` and, when it is not zero, to the result for the model in `crates/forge_app/src/operation.rs`, also when nothing was found. Tests: an unreadable file next to a good one, only an unreadable file, a snapshot of the text.
-- [ ] 6. Sort the files by path. Test: the order of the matches.
-- [ ] 7. Describe the behaviour in `docs/tools.md`, and in the schema of `glob` what a path in it is relative to.
+- [x] 1. Replace `glob::Pattern` in `crates/forge_services/src/tool_services/fs_search.rs` with one `ignore::overrides::Override` for each search, applied to the relative paths of the walk and to their parent directories, so that `!vendor` works. An invalid glob is an error, also when `path` is a file. `type` applies unless a positive glob matched. Test: one case for each glob in #428.
+- [x] 2. Do not apply `glob` and `type` when `path` is a file, as `rg` does. Test: a file with a glob that does not match.
+- [x] 3. Set `multi_line` on the `Searcher`, and without `multiline` the line terminator on the matcher, so that a literal `\n` is an error. With `multiline`, adjacent matches arrive as one block: count the matches in it and number each line. Tests: a match across lines and two adjacent matches in all output modes, `^` and `$` in the middle of a file, the error.
+- [x] 4. Accept any bytes in place of the `UTF8` sink, which fails on other encodings. Test: a line in ISO-8859-2 in all output modes.
+- [x] 5. Read the files in one loop instead of three. A file that fails in the binary check or in reading is counted and skipped, but is an error when it is the `path`. Add the number to `SearchResult` and, when it is not zero, to the result for the model in `crates/forge_app/src/operation.rs`, also when nothing was found. Tests: an unreadable file next to a good one, only an unreadable file, a snapshot of the text.
+- [x] 6. Sort the files by path. Test: the order of the matches.
+- [x] 7. Describe the behaviour in `docs/tools.md`, and in the schema of `glob` what a path in it is relative to.
 
 ## Verification Criteria
 
