@@ -1133,6 +1133,27 @@ impl ToolCatalog {
         }
     }
 
+    /// Returns the change of a file that the permission rules do not cover.
+    /// Such a change is checked only to protect the files of Wissetty.
+    ///
+    /// # Arguments
+    /// * `cwd` - The current directory
+    pub fn to_uncovered_change(
+        &self,
+        cwd: PathBuf,
+    ) -> Option<crate::policies::PermissionOperation> {
+        let (action, path) = match self {
+            ToolCatalog::Undo(input) => (
+                "Undo change to file",
+                crate::policies::absolute_path(Path::new(&input.path), &cwd),
+            ),
+            ToolCatalog::Plan(_) => ("Create plan in", cwd.join("plans")),
+            _ => return None,
+        };
+        let message = format!("{action}: `{}`", format_display_path(&path, &cwd));
+        Some(crate::policies::PermissionOperation::Write { path, cwd, message })
+    }
+
     /// Creates a Read tool call with the specified path
     pub fn tool_call_read(path: &str) -> ToolCallFull {
         ToolCallFull::from(ToolCatalog::Read(FSRead {
@@ -1685,6 +1706,34 @@ mod tests {
             "/app-feat/src",
         ]
         .map(str::to_string);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_uncovered_changes() {
+        use crate::policies::PermissionOperation;
+        use crate::{FSUndo, FSWrite, PlanCreate};
+
+        let fixture = [
+            ToolCatalog::Undo(FSUndo { path: "src/../a.rs".to_string() }),
+            ToolCatalog::Plan(PlanCreate::default()),
+            ToolCatalog::Write(FSWrite::default()),
+        ];
+
+        let actual = fixture.map(|tool| tool.to_uncovered_change(PathBuf::from("/w")));
+
+        let write = |path: &str, message: &str| {
+            Some(PermissionOperation::Write {
+                path: PathBuf::from(path),
+                cwd: PathBuf::from("/w"),
+                message: message.to_string(),
+            })
+        };
+        let expected = [
+            write("/w/a.rs", "Undo change to file: `a.rs`"),
+            write("/w/plans", "Create plan in: `plans`"),
+            None,
+        ];
         assert_eq!(actual, expected);
     }
 

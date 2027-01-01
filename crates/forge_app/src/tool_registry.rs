@@ -30,8 +30,8 @@ use crate::mcp_executor::McpExecutor;
 use crate::tool_executor::ToolExecutor;
 use crate::utils::{format_display_path, single_line};
 use crate::{
-    AgentRegistry, EnvironmentInfra, McpConfigManager, McpService, McpWait, PolicyService,
-    ProviderService, Services, ToolResolver,
+    AgentRegistry, EnvironmentInfra, McpConfigManager, McpService, McpWait, PolicyDecision,
+    PolicyService, ProviderService, Services, ToolResolver,
 };
 
 /// Longest text of the arguments of an MCP tool call that is shown to the user.
@@ -67,7 +67,44 @@ async fn denied_output<S: PolicyService + EnvironmentInfra<Config = forge_config
     let decision = services
         .check_operation_permission(&operation, changed.as_ref())
         .await?;
+    denied_decision_output(services, decision, context).await
+}
 
+/// Protects the files of Wissetty in restricted mode from a change that the
+/// permission rules do not cover. Works like [`denied_output`] otherwise.
+///
+/// # Arguments
+/// * `services` - Checks the change
+/// * `operation` - The change that runs
+/// * `context` - Context of the call
+///
+/// # Errors
+/// Returns an error if the configuration cannot be read or the user cannot be
+/// asked.
+async fn denied_uncovered_output<
+    S: PolicyService + EnvironmentInfra<Config = forge_config::ForgeConfig>,
+>(
+    services: &S,
+    operation: Option<PermissionOperation>,
+    context: &ToolCallContext,
+) -> anyhow::Result<Option<ToolOutput>> {
+    let Some(operation) = operation else {
+        return Ok(None);
+    };
+    if !services.get_config()?.restricted {
+        return Ok(None);
+    }
+    let decision = services.check_uncovered_change(&operation).await?;
+    denied_decision_output(services, decision, context).await
+}
+
+/// Tells the user about a decision. Returns the output for the agent if the
+/// operation is denied.
+async fn denied_decision_output<S: EnvironmentInfra>(
+    services: &S,
+    decision: PolicyDecision,
+    context: &ToolCallContext,
+) -> anyhow::Result<Option<ToolOutput>> {
     // Tell the user when the policy file was created or changed
     if let Some(policy_path) = decision.path {
         let cwd = services.get_environment().cwd;
@@ -82,12 +119,17 @@ async fn denied_output<S: PolicyService + EnvironmentInfra<Config = forge_config
         return Ok(None);
     }
 
-    context
-        .send(TitleFormat::error("Permission Denied"))
-        .await?;
+    let mut title = TitleFormat::error("Permission Denied");
+    if let Some(reason) = &decision.reason {
+        title = title.sub_title(reason);
+    }
+    context.send(title).await?;
+    let reason = decision
+        .reason
+        .as_deref()
+        .unwrap_or("User has denied the permission to execute this tool");
     Ok(Some(ToolOutput::text(
-        Element::new("permission_denied")
-            .cdata("User has denied the permission to execute this tool"),
+        Element::new("permission_denied").cdata(reason),
     )))
 }
 
@@ -344,6 +386,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 .as_ref()
                 .and_then(|changed| changed.to_policy_operation(env.cwd.clone()));
             let tool_input = changed.unwrap_or(tool_input);
+            let uncovered = tool_input.to_uncovered_change(env.cwd.clone());
             // Before the permission check, so that the user is not asked about
             // a call that is refused anyway
             if let Err(error) = self.tool_executor.check_worktree(&tool_input, context) {
@@ -378,6 +421,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
 
             if let Some(output) =
                 denied_output(&*self.services, operation, changed_operation, context).await?
+            {
+                return Ok(ToolRun::Denied(output));
+            }
+            if let Some(output) =
+                denied_uncovered_output(&*self.services, uncovered, context).await?
             {
                 return Ok(ToolRun::Denied(output));
             }
@@ -697,8 +745,9 @@ mod tests {
         Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, ConversationId,
         Environment, InputModality, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
         TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog,
-        ToolName,
+        ToolName, ToolOutput,
     };
+    use forge_template::Element;
     use pretty_assertions::assert_eq;
     use serde_json::json;
 
@@ -707,8 +756,8 @@ mod tests {
     use crate::test_services::{Parts, TestServices};
     use crate::tool_registry::{
         ToolRegistry, call_with_timeout, create_test_agents, create_test_model, denied_output,
-        fork_source, mcp_call_limit, mcp_operation, mcp_title, resumed_session,
-        retain_enabled_tools, tool_call_limit,
+        denied_uncovered_output, fork_source, mcp_call_limit, mcp_operation, mcp_title,
+        resumed_session, retain_enabled_tools, tool_call_limit,
     };
     use crate::{EnvironmentInfra, PolicyDecision, PolicyService};
 
@@ -943,7 +992,17 @@ mod tests {
             _changed: Option<&PermissionOperation>,
         ) -> anyhow::Result<PolicyDecision> {
             self.checked.lock().unwrap().push(operation.clone());
-            Ok(PolicyDecision { allowed: self.allowed, path: None })
+            Ok(PolicyDecision::default().allowed(self.allowed))
+        }
+
+        async fn check_uncovered_change(
+            &self,
+            operation: &PermissionOperation,
+        ) -> anyhow::Result<PolicyDecision> {
+            self.checked.lock().unwrap().push(operation.clone());
+            Ok(PolicyDecision::default()
+                .allowed(self.allowed)
+                .reason("Protected"))
         }
     }
 
@@ -997,6 +1056,36 @@ mod tests {
             (false, vec![]),
             (true, vec![checked.clone()]),
             (false, vec![checked]),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_uncovered_change_is_checked_only_in_restricted_mode() {
+        let operation = PermissionOperation::Write {
+            path: PathBuf::from("/p/a"),
+            cwd: PathBuf::from("/p"),
+            message: "Undo".to_string(),
+        };
+
+        let mut actual = vec![];
+        for (restricted, allowed) in [(false, false), (true, false), (true, true)] {
+            let fixture = MockPolicy::new(restricted, allowed);
+            let output = denied_uncovered_output(
+                &fixture,
+                Some(operation.clone()),
+                &ToolCallContext::new(Default::default()),
+            )
+            .await
+            .unwrap();
+            actual.push((output, fixture.checked.into_inner().unwrap()));
+        }
+
+        let denied = ToolOutput::text(Element::new("permission_denied").cdata("Protected"));
+        let expected = vec![
+            (None, vec![]),
+            (Some(denied), vec![operation.clone()]),
+            (None, vec![operation]),
         ];
         assert_eq!(actual, expected);
     }

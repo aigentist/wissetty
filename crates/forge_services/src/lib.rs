@@ -10,6 +10,7 @@ mod forge_services;
 mod image_scale;
 mod instructions;
 mod mcp;
+mod own_files;
 mod policy;
 
 mod provider_auth;

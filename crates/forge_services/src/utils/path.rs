@@ -33,15 +33,24 @@ const MAX_LINKS: usize = 40;
 /// * `path` - An absolute path
 /// * `base` - The current directory
 pub fn follow_links(path: &Path, base: &Path) -> PathBuf {
-    let real = real_path(path, MAX_LINKS);
-    match real.strip_prefix(real_path(base, MAX_LINKS)) {
+    let real = real_path(path);
+    match real.strip_prefix(real_path(base)) {
         Ok(relative) if relative.as_os_str().is_empty() => base.to_path_buf(),
         Ok(relative) => base.join(relative),
         Err(_) => real,
     }
 }
 
-fn real_path(path: &Path, links: usize) -> PathBuf {
+/// Returns the location that `path` leads to after all symbolic links are
+/// followed. Parts that do not exist yet are kept as they are.
+///
+/// # Arguments
+/// * `path` - An absolute path
+pub fn real_path(path: &Path) -> PathBuf {
+    resolve(path, MAX_LINKS)
+}
+
+fn resolve(path: &Path, links: usize) -> PathBuf {
     if let Ok(real) = path.canonicalize() {
         return without_verbatim_prefix(real);
     }
@@ -52,9 +61,9 @@ fn real_path(path: &Path, links: usize) -> PathBuf {
     if links > 0
         && let Ok(target) = path.read_link()
     {
-        return real_path(&parent.join(target), links - 1);
+        return resolve(&parent.join(target), links - 1);
     }
-    let mut real = real_path(parent, links);
+    let mut real = resolve(parent, links);
     match path.components().next_back() {
         Some(Component::ParentDir) => {
             real.pop();
