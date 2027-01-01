@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use chrono::{DateTime, Utc};
 use colored::Colorize;
@@ -193,14 +193,48 @@ pub fn started_title(
     is_fork: bool,
     now: DateTime<Utc>,
 ) -> TitleFormat {
-    let kind = if is_fork { "Fork" } else { "Agent" };
-    TitleFormat::debug(format!("{} [{kind}]", agent_name(agent)))
+    TitleFormat::debug(format!("{} [{}]", agent_name(agent), agent_kind(is_fork)))
         .sub_title(one_line(task))
         .timestamp(now)
 }
 
+fn agent_kind(is_fork: bool) -> &'static str {
+    if is_fork { "Fork" } else { "Agent" }
+}
+
 pub(crate) fn agent_name(agent: &AgentId) -> String {
     one_line(&agent.as_str().to_case(Case::UpperSnake))
+}
+
+/// Returns the name in the header of a subagent in the tool layout.
+pub(crate) fn numbered_title(agent: &AgentId, number: &str, is_fork: bool) -> String {
+    format!("{} {number} [{}]", agent_name(agent), agent_kind(is_fork))
+}
+
+/// Numbers the subagents of a turn like the sections of a text: `#2.1` is the
+/// first one that `#2` has started. The main screen and the panel count on
+/// their own and get the same numbers, because both see each start in the same
+/// order.
+#[derive(Debug, Default)]
+pub(crate) struct AgentNumbers {
+    numbers: HashMap<ThreadId, String>,
+    /// Started subagents of each thread, those of the main agent are `None`.
+    counts: HashMap<Option<ThreadId>, usize>,
+}
+
+impl AgentNumbers {
+    /// Returns the number of a new thread.
+    pub(crate) fn add(&mut self, thread: ThreadId, parent: ThreadId) -> String {
+        let above = self.numbers.get(&parent);
+        let count = self.counts.entry(above.map(|_| parent)).or_default();
+        *count += 1;
+        let number = match above {
+            Some(above) => format!("{above}.{count}"),
+            None => format!("#{count}"),
+        };
+        self.numbers.insert(thread, number.clone());
+        number
+    }
 }
 
 /// A part of the output of a command.
@@ -405,6 +439,8 @@ pub struct AgentThread {
     pub parent: ThreadId,
     /// Name of the agent for display.
     pub agent: String,
+    /// Its place among the subagents, only in the tool layout.
+    pub number: Option<String>,
     /// The task on one line.
     pub task: String,
     /// Whether it is a copy of its caller.
@@ -483,11 +519,13 @@ impl AgentThread {
     /// * `is_selected` - Whether the name and the task stand out
     pub fn summary(&self, width: usize, now: DateTime<Utc>, is_selected: bool) -> String {
         let name = console::truncate_str(&self.agent, MAX_NAME_WIDTH, "…");
-        let name = if self.is_fork {
-            format!("{name} [Fork]")
-        } else {
-            name.into_owned()
-        };
+        let mut name = name.into_owned();
+        if let Some(number) = &self.number {
+            name = format!("{name} {number}");
+        }
+        if self.is_fork {
+            name.push_str(" [Fork]");
+        }
         let (name_tone, task_tone) = match (is_selected, self.state) {
             (true, _) => (Tone::Strong, Tone::Strong),
             (false, ThreadState::Running) => (Tone::Normal, Tone::Muted),
@@ -522,6 +560,7 @@ pub struct AgentThreads {
     next_entry: u64,
     revision: u64,
     has_layout: bool,
+    numbers: AgentNumbers,
 }
 
 impl AgentThreads {
@@ -563,8 +602,9 @@ impl AgentThreads {
                 }
                 let title = started_title(&agent, &task, is_fork, now);
                 let mut nested = title.clone();
-                if self.has_layout {
-                    let name = started_title(&agent, "", is_fork, now).title;
+                let number = self.has_layout.then(|| self.numbers.add(id, parent));
+                if let Some(number) = &number {
+                    let name = numbered_title(&agent, number, is_fork);
                     let header = CallHeader::new(CallKind::Agent, name);
                     nested.header = Some(header.parameters(clean(&task, false)));
                 }
@@ -574,6 +614,7 @@ impl AgentThreads {
                     id,
                     parent,
                     agent: agent_name(&agent),
+                    number,
                     task: one_line(&task),
                     is_fork,
                     state: ThreadState::Running,
@@ -921,6 +962,7 @@ impl AgentThreads {
     /// Removes all threads and the selection at the end of the turn.
     pub fn clear(&mut self) {
         self.threads.clear();
+        self.numbers = AgentNumbers::default();
         self.selected = None;
         self.revision += 1;
     }
@@ -1475,7 +1517,13 @@ mod tests {
 
     /// Starts subagents, each with the index of its parent, nothing for main.
     fn tree_fixture(parents: &[Option<usize>]) -> (AgentThreads, Vec<ThreadId>) {
-        let mut threads = AgentThreads::default();
+        start_tree(AgentThreads::default(), parents)
+    }
+
+    fn start_tree(
+        mut threads: AgentThreads,
+        parents: &[Option<usize>],
+    ) -> (AgentThreads, Vec<ThreadId>) {
         let mut ids: Vec<ThreadId> = Vec::new();
         for (index, parent) in parents.iter().enumerate() {
             let id = ThreadId::generate();
@@ -1511,6 +1559,23 @@ mod tests {
             "  │  └─ ● SAGE task 3",
             "  └─ ● SAGE task 4",
             "  ● SAGE task 1",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_rows_have_numbers_in_the_tool_layout() {
+        let parents = [None, None, Some(1), Some(0), Some(3)];
+        let (fixture, _) = start_tree(AgentThreads::new(true), &parents);
+
+        let actual = tree_rows(&fixture, 80);
+
+        let expected = [
+            "  ● SAGE #1 task 0",
+            "  └─ ● SAGE #1.1 task 3",
+            "     └─ ● SAGE #1.1.1 task 4",
+            "  ● SAGE #2 task 1",
+            "  └─ ● SAGE #2.1 task 2",
         ];
         assert_eq!(actual, expected);
     }

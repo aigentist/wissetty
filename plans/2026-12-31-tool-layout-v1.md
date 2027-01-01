@@ -12,7 +12,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 
 ## Status
 
-- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too; `Search` shows its first hits and that it runs; messages of the user during a turn have their own look
+- **Done:** plan, reviewed in nine rounds; tasks 1 to 10, tried with scripted answers of a model; after the first trial by the user also the live view of the agent view, which first kept its old look; after the second trial reasoning is shown whole; after the third trial an empty line stands above each header; the task of an agent started by a subagent stands below its header in the agent view too; `Search` shows its first hits and that it runs; messages of the user during a turn have their own look; subagents have numbers and the agent view no longer hides their level on the main screen
 - **Next:** fifth trial by the user with a real model, then the pull request and the removal of this plan
 - **Open questions:** none
 
@@ -41,6 +41,7 @@ Implement issue #423 as the experiment `tool_layout`, off by default. Every tool
 - **Subagents use the existing threads,** which already carry start, end, name and nesting. Their commands stay attached without the agent view, because they could not ask for input otherwise.
 - **`Search` shows a summary and six hits** without syntax highlighting, because the highlighter asks the terminal for its colours and the key listener could catch the answer. The status line says `Searching` from the start of the call, not from its title, because a question about permission can follow the title and must not be covered.
 - **A message of the user is inverse, not coloured,** because each colour already means a kind of call, and a background colour does not fit every theme.
+- **Subagents have numbers like `#2.1`.** Parallel subagents start mixed, and printed lines cannot be moved below their parent, so an indent alone would show a wrong parent. The main screen and the panel count on their own from the same events.
 - **The prefix has no colour,** because resetting it would end a colour of the command.
 ## Potential Risks and Mitigations
 

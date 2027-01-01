@@ -77,7 +77,7 @@ fn test_command_of_a_subagent_reads_an_answer() {
   │ two
   ✗ exit code 3
 
-● WISSETTY [Agent] TIME
+● WISSETTY #1 [Agent] TIME
   │ Look around
 
   ● Execute  printf 'name? '; read -r name; printf "\ngot-$name"; false TIME
@@ -113,7 +113,7 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
     fixture.wait_until("the selected subagent", || {
         fixture.key("Down");
         std::thread::sleep(Duration::from_millis(300));
-        fixture.screen().contains("❯ ● WISSETTY · Look around")
+        fixture.screen().contains("❯ ● WISSETTY #1 · Look around")
     });
     fixture.key("Enter");
     fixture.wait_for_text("while [ ! -e go ]");
@@ -129,7 +129,7 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
     let expected = "● Execute  echo one TIME
   │ one
 
-● WISSETTY [Agent] TIME
+● WISSETTY #1 [Agent] TIME
   │ Look around
 
 Answer of main";

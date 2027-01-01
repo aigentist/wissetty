@@ -44,7 +44,7 @@ tool_layout = true
   │ src/lexer.rs:58  let empty = read_token("");
   │ … +1 line
 
-● SAGE [Agent]                                             20:28:02
+● SAGE #1 [Agent]                                          20:28:02
   │ Compare the two parsers
   │ and list the differences.
 
@@ -56,7 +56,8 @@ tool_layout = true
 - Output stands behind `│`. The agent gets it without this sign.
 - `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
 - A [message that you write while the agent works](messages.md) has the sign `❯`, the name `You` in inverse colours and its text in bold: `❯ You · Queued` when you send it, `❯ You · Delivered` where the agent gets it.
-- The calls of a subagent are indented below it. While several subagents run, each header also names its agent.
+- Each subagent has a number that shows who has started it: `MUSE #2` is the second subagent of the main agent, and `SAGE #2.1` is the first one that `MUSE #2` has started. The list of subagents in the [agent view](agent-view.md) has the same numbers. They start again with each turn.
+- The calls of a subagent and the subagents that it starts are indented by its level. While several subagents run, each header also names its agent. When they run at the same time, a header can stand below another agent, so the number counts and not the place.
 - Reasoning is always shown whole, below its own header.
 - The task of a subagent stands below its header, shortened to three lines. Start Wissetty with `--verbose` to see everything.
 
@@ -73,7 +74,7 @@ tool_layout = true
 
 The header is printed before the call runs, so a failure appears below the output and does not change the header. If something else was printed in between, the failure gets its own header.
 
-With the [agent view](agent-view.md), the main output shows only the header and the task of a subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task of the agent at the top. The task of an agent that this agent starts is always shortened there; its own view shows it whole. Without the agent view, commands of subagents can ask you for input as before.
+With the [agent view](agent-view.md), the main output shows only the header and the task of each subagent, and its calls are in its view. The view uses the same layout, but it indents nothing below the agent and shows the whole task of the agent at the top. The task of an agent that this agent starts is always shortened there; its own view shows it whole. Without the agent view, commands of subagents can ask you for input as before.
 
 The variable `NO_COLOR` turns the colours off; the signs stay.
 
@@ -84,7 +85,7 @@ The variable `NO_COLOR` turns the colours off; the signs stay.
 - A program that moves the cursor, such as a full-screen program, can overwrite the `│`.
 - The first frame of a progress bar as wide as the terminal can leave one extra row.
 - When several subagents run commands without the agent view, output can stand below the header of another one, and rests of the status line can stay behind it. This also happens without the tool layout.
-- Subagents of the same kind have the same name in the headers.
+- The header of a failed subagent has its name without the number. The list in the agent view shows which one failed.
 - The output of `:` commands and of commands that you run yourself does not change.
 
 ## Background

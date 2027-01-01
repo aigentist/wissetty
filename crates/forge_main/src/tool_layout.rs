@@ -11,7 +11,9 @@ use forge_domain::{
 };
 use nu_ansi_term::{Color, Style};
 
-use crate::agent_threads::{Cleaner, TextAction, agent_name, clean, one_line, started_title};
+use crate::agent_threads::{
+    AgentNumbers, Cleaner, TextAction, agent_name, clean, numbered_title, one_line,
+};
 use crate::agent_view::{WrapMode, wrap_all};
 
 /// Lines of a prompt that are shown without `--verbose`.
@@ -94,6 +96,8 @@ pub struct ToolLayout {
     has_agent_view: bool,
     #[setters(skip)]
     subagents: HashMap<ThreadId, Subagent>,
+    #[setters(skip)]
+    numbers: AgentNumbers,
     /// Running call of each agent, the main agent is `None`.
     #[setters(skip)]
     calls: HashMap<Option<ThreadId>, CallHeader>,
@@ -115,6 +119,7 @@ impl Default for ToolLayout {
             with_colors: colored::control::SHOULD_COLORIZE.should_colorize(),
             has_agent_view: false,
             subagents: HashMap::new(),
+            numbers: AgentNumbers::default(),
             calls: HashMap::new(),
             last_header: None,
             needs_gap: false,
@@ -146,15 +151,14 @@ impl ToolLayout {
         match event {
             ChatResponse::Subagent { thread, event } => match event {
                 SubagentEvent::Started { parent, agent, task, is_fork } => {
-                    let title = started_title(agent, "", *is_fork, now).title;
+                    let number = self.numbers.add(*thread, *parent);
+                    let title = numbered_title(agent, &number, *is_fork);
                     let depth = self.subagents.get(parent).map_or(0, |parent| parent.depth);
                     let header = CallHeader::new(CallKind::Agent, title);
                     let text = self.start_agent(depth, header, task, width, now);
-                    if !self.has_agent_view {
-                        let name = agent_name(agent);
-                        self.subagents
-                            .insert(*thread, Subagent { depth: depth + 1, name });
-                    }
+                    let name = format!("{} {number}", agent_name(agent));
+                    self.subagents
+                        .insert(*thread, Subagent { depth: depth + 1, name });
                     Some(text)
                 }
                 SubagentEvent::Finished { .. } => {
@@ -707,7 +711,7 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● CODE_REVIEWER [Agent]                             20:26:46
+● CODE_REVIEWER #1 [Agent]                          20:26:46
   │ one
   │ two
   │ three
@@ -715,10 +719,10 @@ mod tests {
 
   ● Read  a.rs                                      20:26:46
 
-  ● HELPER [Agent]                                  20:26:46
+  ● HELPER #1.1 [Agent]                             20:26:46
     │ Look
 
-    ● HELPER · Read  b.rs                           20:26:46
+    ● HELPER #1.1 · Read  b.rs                      20:26:46
 
   ● search                                          20:26:46
     │ found
@@ -743,11 +747,42 @@ mod tests {
         let actual = show(fixture, events);
 
         let expected = "
-  ● A · Execute  make                               20:26:46
+  ● A #1 · Execute  make                            20:26:46
 
-  ● B · Read  b.rs                                  20:26:46
+  ● B #2 · Read  b.rs                               20:26:46
 
-  ✗ A · Execute  exit code 2                        20:26:46";
+  ✗ A #1 · Execute  exit code 2                     20:26:46";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_agent_view_shows_who_has_started_a_subagent() {
+        let [main, a, b, c, d, e] = [(); 6].map(|_| ThreadId::generate());
+        let fixture = [
+            started(a, main, "muse", "Security"),
+            started(b, main, "muse", "Speed"),
+            started(c, b, "sage", "Benchmarks"),
+            started(d, a, "sage", "Network"),
+            started(e, a, "sage", "Secrets"),
+        ];
+
+        let actual = show(plain().has_agent_view(true), fixture);
+
+        let expected = "\
+● MUSE #1 [Agent]                                   20:26:46
+  │ Security
+
+● MUSE #2 [Agent]                                   20:26:46
+  │ Speed
+
+  ● SAGE #2.1 [Agent]                               20:26:46
+    │ Benchmarks
+
+  ● SAGE #1.1 [Agent]                               20:26:46
+    │ Network
+
+  ● SAGE #1.2 [Agent]                               20:26:46
+    │ Secrets";
         assert_eq!(actual, expected);
     }
 
@@ -770,8 +805,8 @@ mod tests {
 
         let actual = actual
             .lines()
-            .map(|line| line.get(..18).unwrap_or(line).trim_end());
-        let expected = ["", "  ● A · search", "    │ found"];
+            .map(|line| line.get(..21).unwrap_or(line).trim_end());
+        let expected = ["", "  ● A #1 · search", "    │ found"];
         assert_eq!(actual.collect::<Vec<_>>(), expected);
     }
 
@@ -887,7 +922,7 @@ mod tests {
 ● ab  cd                                            20:26:46
   │ ef
 
-● A [Agent]                                         20:26:46
+● A #1 [Agent]                                      20:26:46
   │ gh";
         assert_eq!(actual, expected);
     }

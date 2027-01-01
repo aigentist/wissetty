@@ -2,7 +2,7 @@
 source: crates/forge_main/src/agent_view.rs
 expression: actual
 ---
-1/2 ● SAGE · Fix the tests · 00s
+1/2 ● SAGE #1 · Fix the tests · 00s
 ───────────────────────────────────────────────────────────
 Prompt
 Fix the tests
@@ -27,7 +27,7 @@ Fix the tests
 
 ✗ SAGE  no answer                                  TIME
 
-● SAGE [Agent]                                     TIME
+● SAGE #1.1 [Agent]                                TIME
   │ Compare the parsers
   │ Read both
   │ List the differences
