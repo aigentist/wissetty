@@ -12,7 +12,7 @@ use forge_app::{
 };
 use forge_config::ForgeConfig;
 use forge_domain::{Agent, ConsoleWriter, *};
-use forge_infra::{ForgeInfra, Interaction, PermissionRequest};
+use forge_infra::{ClientRequest, ForgeInfra, Interaction};
 use forge_repo::ForgeRepo;
 use forge_services::ForgeServices;
 use forge_stream::MpscStream;
@@ -35,7 +35,9 @@ pub struct SessionOptions {
     /// not saved.
     pub mcp_servers: McpConfig,
     /// Gets the permission questions of the session
-    pub permissions: mpsc::Sender<PermissionRequest>,
+    pub requests: mpsc::Sender<ClientRequest>,
+    /// Whether the client can show questions of the agent
+    pub can_answer: bool,
 }
 
 pub struct ForgeAPI<S, F> {
@@ -80,8 +82,10 @@ impl AppAPI {
     /// # Errors
     /// Returns an error if the conversation database cannot be opened.
     pub fn init_session(options: SessionOptions) -> Result<Self> {
-        let infra = ForgeInfra::new(options.cwd, options.config)
-            .interaction(Interaction::Client(options.permissions));
+        let infra = ForgeInfra::new(options.cwd, options.config).interaction(Interaction::Client {
+            requests: options.requests,
+            can_answer: options.can_answer,
+        });
         Self::with_infra(infra, options.mcp_servers)
     }
 

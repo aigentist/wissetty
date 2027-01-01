@@ -12,10 +12,12 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AuthCapabilities, CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock,
-    HttpHeader, InitializeRequest, McpServer, McpServerHttp, NewSessionRequest,
-    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
-    SessionUpdate, StopReason, TextContent, ToolCallStatus,
+    CreateElicitationRequest, CreateElicitationResponse, ElicitationAcceptAction,
+    ElicitationAction, ElicitationCapabilities, ElicitationContentValue,
+    ElicitationFormCapabilities, HttpHeader, InitializeRequest, McpServer, McpServerHttp,
+    NewSessionRequest, PermissionOptionKind, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
+    SessionNotification, SessionUpdate, StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
@@ -50,6 +52,8 @@ struct Setup {
     provider: Provider,
     root: PathBuf,
     answer: Answer,
+    /// The values for the forms, in their order. Further forms are declined.
+    form_answers: Vec<ElicitationContentValue>,
     _dir: tempfile::TempDir,
 }
 
@@ -58,6 +62,8 @@ struct Setup {
 struct Received {
     updates: Arc<Mutex<Vec<SessionUpdate>>>,
     questions: Arc<Mutex<Vec<Value>>>,
+    /// The forms with questions of the agent
+    forms: Arc<Mutex<Vec<Value>>>,
     stdout: Arc<Mutex<Vec<String>>>,
 }
 
@@ -90,11 +96,16 @@ response_type = "OpenAI"
         )?;
         std::fs::write(root.join(".credentials.json"), CREDENTIALS)?;
         let answer = Answer::Choose(PermissionOptionKind::AllowOnce);
-        Ok(Self { provider, root, answer, _dir: dir })
+        Ok(Self { provider, root, answer, form_answers: Vec::new(), _dir: dir })
     }
 
     fn answer(mut self, answer: Answer) -> Self {
         self.answer = answer;
+        self
+    }
+
+    fn form_answers(mut self, answers: Vec<ElicitationContentValue>) -> Self {
+        self.form_answers = answers;
         self
     }
 
@@ -156,6 +167,8 @@ response_type = "OpenAI"
         });
 
         let (updates, questions) = (received.updates.clone(), received.questions.clone());
+        let forms = received.forms.clone();
+        let form_answers = self.form_answers.clone();
         let answer = self.answer;
         let connection = agent_client_protocol::Client
             .v1()
@@ -185,6 +198,23 @@ response_type = "OpenAI"
                     responder.respond(RequestPermissionResponse::new(
                         RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(id)),
                     ))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
+            .on_receive_request(
+                async move |request: CreateElicitationRequest, responder, _connection| {
+                    let mut forms = forms.lock().unwrap();
+                    let action = match form_answers.get(forms.len()) {
+                        Some(answer) => {
+                            let content = [("answer".to_string(), answer.clone())];
+                            let accepted = ElicitationAcceptAction::new()
+                                .content(std::collections::BTreeMap::from(content));
+                            ElicitationAction::Accept(accepted)
+                        }
+                        None => ElicitationAction::Decline,
+                    };
+                    forms.push(serde_json::to_value(&request).unwrap());
+                    responder.respond(CreateElicitationResponse::new(action))
                 },
                 agent_client_protocol::on_receive_request!(),
             )
@@ -889,5 +919,80 @@ async fn test_commands_are_announced_and_run() {
         vec![true, true],
         to_strings([&format!("text:{compacted}NoneNone{compacted}")]),
     );
+    assert_eq!(actual, expected);
+}
+
+/// Lets the agent ask a question with two options. Returns the forms of the
+/// editor and what the model got as the answer
+async fn ask_user(answers: &[&str], capabilities: ClientCapabilities) -> (Vec<Value>, String) {
+    let answers = answers.iter().map(|it| it.to_string().into()).collect();
+    let fixture = Setup::new("ask_user = true").unwrap().form_answers(answers);
+    let work = fixture.directory("work");
+    fixture.script(vec![
+        Reply::Calls(vec![(
+            "ask_user",
+            json!({
+                "question": "Which color?",
+                "options": [{ "label": "Red" }, { "label": "Blue" }],
+            }),
+        )]),
+        Reply::Text("Done"),
+    ]);
+
+    let (_, received) = fixture
+        .connect(async |connection| {
+            let request =
+                InitializeRequest::new(ProtocolVersion::V1).client_capabilities(capabilities);
+            connection.send_request(request).block_task().await?;
+            let session = open(&connection, &work).await?;
+            prompt(&connection, &session, "Paint it").await
+        })
+        .await;
+
+    let forms = received.forms.lock().unwrap().clone();
+    (forms, received.results())
+}
+
+fn with_forms() -> ClientCapabilities {
+    let form = ElicitationFormCapabilities::new();
+    ClientCapabilities::new().elicitation(ElicitationCapabilities::new().form(form))
+}
+
+#[tokio::test]
+async fn test_question_of_the_agent_is_a_form() {
+    let mut actual = Vec::new();
+    for answers in [vec!["1"], vec!["2", "Green"], vec![]] {
+        let (forms, result) = ask_user(&answers, with_forms()).await;
+        let has = ["Blue", "Green"].map(|answer| result.contains(answer));
+        let forms: Vec<_> = forms
+            .iter()
+            .map(|form| {
+                let field = &form["requestedSchema"]["properties"]["answer"];
+                assert!(form["sessionId"].is_string() && form["toolCallId"].is_string());
+                json!([form["mode"], form["message"], field["oneOf"]])
+            })
+            .collect();
+        actual.push((forms, has));
+    }
+
+    let choice = json!(["form", "Which color?", [
+        { "const": "0", "title": "Red" },
+        { "const": "1", "title": "Blue" },
+        { "const": "2", "title": "Type your own answer…" },
+    ]]);
+    let text = json!(["form", "Which color?", null]);
+    let expected = vec![
+        (vec![choice.clone()], [true, false]),
+        (vec![choice.clone(), text], [false, true]),
+        (vec![choice], [false, false]),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_editor_without_forms_gets_no_question() {
+    let (forms, result) = ask_user(&["1"], ClientCapabilities::new()).await;
+    let actual = (forms, result.contains("nobody_can_answer"));
+    let expected = (Vec::<Value>::new(), true);
     assert_eq!(actual, expected);
 }

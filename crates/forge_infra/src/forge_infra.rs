@@ -31,7 +31,7 @@ use crate::fs_write::ForgeFileWriteService;
 use crate::git::run_git;
 use crate::http::ForgeHttpInfra;
 use crate::inquire::ForgeInquire;
-use crate::interaction::{Interaction, ask_client};
+use crate::interaction::{Interaction, QuestionKind, ask_permission, ask_rows, ask_text};
 use crate::mcp_client::ForgeMcpClient;
 use crate::mcp_server::ForgeMcpServer;
 use crate::walker::ForgeWalkerService;
@@ -257,7 +257,7 @@ impl CommandInfra for ForgeInfra {
                     .execute_command(command, working_dir, display, env_vars, started)
                     .await
             }
-            Interaction::Client(_) => {
+            Interaction::Client { .. } => {
                 // Such a command waits for no other one
                 if let Some(started) = started {
                     let _ = started.send(());
@@ -319,14 +319,17 @@ impl UserInfra for ForgeInfra {
     fn can_prompt(&self) -> bool {
         match self.interaction {
             Interaction::Terminal => self.inquire_service.can_prompt(),
-            Interaction::Client(_) => false,
+            Interaction::Client { can_answer, .. } => can_answer,
         }
     }
 
     async fn prompt_question(&self, question: &str) -> anyhow::Result<Option<String>> {
-        match self.interaction {
+        match &self.interaction {
             Interaction::Terminal => self.inquire_service.prompt_question(question).await,
-            Interaction::Client(_) => Ok(None),
+            Interaction::Client { requests, can_answer: true } => {
+                Ok(ask_text(requests, question).await)
+            }
+            Interaction::Client { .. } => Ok(None),
         }
     }
 
@@ -335,9 +338,13 @@ impl UserInfra for ForgeInfra {
         message: &str,
         options: Vec<T>,
     ) -> anyhow::Result<Option<T>> {
-        match self.interaction {
+        match &self.interaction {
             Interaction::Terminal => self.inquire_service.select_one(message, options).await,
-            Interaction::Client(_) => Ok(None),
+            Interaction::Client { requests, can_answer: true } => {
+                let chosen = ask_rows(requests, message, options, QuestionKind::One).await;
+                Ok(chosen.and_then(|chosen| chosen.into_iter().next()))
+            }
+            Interaction::Client { .. } => Ok(None),
         }
     }
 
@@ -353,7 +360,8 @@ impl UserInfra for ForgeInfra {
                     .select_one_with_details(message, details, options)
                     .await
             }
-            Interaction::Client(_) => Ok(None),
+            // Only questions about the trust in a project use this
+            Interaction::Client { .. } => Ok(None),
         }
     }
 
@@ -363,7 +371,7 @@ impl UserInfra for ForgeInfra {
     ) -> anyhow::Result<Option<PolicyPermission>> {
         match &self.interaction {
             Interaction::Terminal => self.inquire_service.confirm_permission(question).await,
-            Interaction::Client(client) => Ok(ask_client(client, question).await),
+            Interaction::Client { requests, .. } => Ok(ask_permission(requests, question).await),
         }
     }
 
@@ -372,9 +380,12 @@ impl UserInfra for ForgeInfra {
         message: &str,
         options: Vec<T>,
     ) -> anyhow::Result<Option<Vec<T>>> {
-        match self.interaction {
+        match &self.interaction {
             Interaction::Terminal => self.inquire_service.select_many(message, options).await,
-            Interaction::Client(_) => Ok(None),
+            Interaction::Client { requests, can_answer: true } => {
+                Ok(ask_rows(requests, message, options, QuestionKind::Many).await)
+            }
+            Interaction::Client { .. } => Ok(None),
         }
     }
 }
@@ -500,16 +511,30 @@ mod tests {
     use tokio::sync::mpsc::{Receiver, channel};
 
     use super::*;
-    use crate::interaction::PermissionRequest;
+    use crate::interaction::{ClientAnswer, ClientQuestion, ClientRequest};
     #[cfg(unix)]
     use crate::test_process::{is_in_terminal, run_in_terminal};
 
-    fn client_fixture() -> (ForgeInfra, Receiver<PermissionRequest>) {
-        let (client, requests) = channel(1);
+    fn client_fixture(can_answer: bool) -> (ForgeInfra, Receiver<ClientRequest>) {
+        let (requests, received) = channel(1);
         let config = forge_config::ForgeConfig::default();
-        let infra =
-            ForgeInfra::new(std::env::temp_dir(), config).interaction(Interaction::Client(client));
-        (infra, requests)
+        let infra = ForgeInfra::new(std::env::temp_dir(), config)
+            .interaction(Interaction::Client { requests, can_answer });
+        (infra, received)
+    }
+
+    /// Answers the next question of the agent, or drops it without an answer.
+    async fn answer(
+        requests: &mut Receiver<ClientRequest>,
+        answer: Option<ClientAnswer>,
+    ) -> ClientQuestion {
+        let Some(ClientRequest::Question(request)) = requests.recv().await else {
+            panic!("The client should get a question of the agent");
+        };
+        if let Some(answer) = answer {
+            request.answer.send(answer).unwrap();
+        }
+        request.question
     }
 
     fn question_fixture() -> PermissionQuestion {
@@ -520,9 +545,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_client_answers_a_permission_question() {
-        let (fixture, mut requests) = client_fixture();
+        let (fixture, mut requests) = client_fixture(false);
         let client = async {
-            let request = requests.recv().await.unwrap();
+            let Some(ClientRequest::Permission(request)) = requests.recv().await else {
+                panic!("The client should get a permission question");
+            };
             request.answer.send(PolicyPermission::Accept).unwrap();
             request.question
         };
@@ -537,7 +564,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_permission_question_without_an_answer() {
-        let (fixture, mut requests) = client_fixture();
+        let (fixture, mut requests) = client_fixture(false);
         let client = async { drop(requests.recv().await) };
         let (dropped, ()) = tokio::join!(fixture.confirm_permission(question_fixture()), client);
         drop(requests);
@@ -550,8 +577,85 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_client_gets_no_other_question() {
-        let (fixture, _requests) = client_fixture();
+    async fn test_client_answers_questions_of_the_agent() {
+        let (fixture, mut requests) = client_fixture(true);
+        // Two rows with the same text are different options
+        let options = || vec!["a".to_string(), "b".to_string(), "a".to_string()];
+        let text = Some(ClientAnswer::Text("mine".to_string()));
+        let rows = |rows: &[usize]| Some(ClientAnswer::Rows(rows.to_vec()));
+
+        let typed = tokio::join!(
+            fixture.prompt_question("Name?"),
+            answer(&mut requests, text)
+        );
+        let one = tokio::join!(
+            fixture.select_one("Which?", options()),
+            answer(&mut requests, rows(&[1]))
+        );
+        let many = tokio::join!(
+            fixture.select_many("Which?", options()),
+            answer(&mut requests, rows(&[0, 1]))
+        );
+        let actual = (
+            fixture.can_prompt(),
+            (typed.0.unwrap(), typed.1),
+            (one.0.unwrap(), one.1),
+            (many.0.unwrap(), many.1),
+        );
+
+        let question =
+            |text: &str, kind: QuestionKind| ClientQuestion { text: text.to_string(), kind };
+        let expected = (
+            true,
+            (
+                Some("mine".to_string()),
+                question("Name?", QuestionKind::Text),
+            ),
+            (
+                Some("b".to_string()),
+                question("Which?", QuestionKind::One(options())),
+            ),
+            (
+                Some(vec!["a".to_string(), "b".to_string()]),
+                question("Which?", QuestionKind::Many(options())),
+            ),
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_question_of_the_agent_without_a_valid_answer() {
+        let (fixture, mut requests) = client_fixture(true);
+
+        let mut actual = Vec::new();
+        for reply in [None, Some(ClientAnswer::Rows(vec![1]))] {
+            let (selected, _) = tokio::join!(
+                fixture.select_one("Which?", vec!["a".to_string()]),
+                answer(&mut requests, reply)
+            );
+            actual.push(selected.unwrap());
+        }
+
+        let expected = vec![None, None];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_client_gets_no_question_about_trust() {
+        let (fixture, _requests) = client_fixture(true);
+
+        let actual = fixture
+            .select_one_with_details("Trust?", "", vec!["Yes".to_string()])
+            .await
+            .unwrap();
+
+        let expected = None;
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_client_without_support_gets_no_other_question() {
+        let (fixture, _requests) = client_fixture(false);
         let options = || vec!["a".to_string()];
 
         let actual = (
@@ -572,7 +676,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn test_command_of_a_client_tells_its_start() {
-        let (fixture, _requests) = client_fixture();
+        let (fixture, _requests) = client_fixture(false);
         let (started, has_started) = tokio::sync::oneshot::channel();
         let command = fixture.execute_command(
             "sleep 10".to_string(),
@@ -604,7 +708,7 @@ mod tests {
             return;
         }
 
-        let (fixture, _requests) = client_fixture();
+        let (fixture, _requests) = client_fixture(false);
         let command = "cat; head -c 300000 /dev/zero | tr '\\0' x";
 
         let actual = tokio::time::timeout(

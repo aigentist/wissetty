@@ -34,7 +34,10 @@ pub use env::ForgeEnvironmentInfra;
 pub use executor::ForgeCommandExecutorService;
 pub use forge_infra::*;
 pub use http::sanitize_headers;
-pub use interaction::{Interaction, PermissionRequest};
+pub use interaction::{
+    ClientAnswer, ClientQuestion, ClientRequest, Interaction, PermissionRequest, QuestionKind,
+    QuestionRequest,
+};
 pub use kv_storage::CacacheStorage;
 pub use mcp_client::*;
 pub use private_file::replace_private_file;

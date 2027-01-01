@@ -1,7 +1,7 @@
 //! A session of a client: one conversation in one directory.
 
 use agent_client_protocol::v1::schema::StopReason;
-use forge_api::{API, MpscStream, PermissionRequest};
+use forge_api::{API, ClientRequest, MpscStream};
 use forge_domain::{
     AgentThread, ChatRequest, ChatResponseContent, Command, CompactionResult, Conversation,
     ConversationId, Event, EventValue, ThreadId, UserCommand,
@@ -50,7 +50,7 @@ pub struct Session<A> {
     id: ConversationId,
     api: A,
     shows_retries: bool,
-    permissions: Mutex<mpsc::Receiver<PermissionRequest>>,
+    requests: Mutex<mpsc::Receiver<ClientRequest>>,
     /// Cancels the running turn. Only a turn has a receiver.
     cancel: watch::Sender<bool>,
 }
@@ -60,18 +60,14 @@ impl<A> Session<A> {
     ///
     /// # Arguments
     /// * `api` - The application instance of this session
-    /// * `permissions` - Gets the permission questions of this instance
+    /// * `requests` - Gets the questions of this instance
     /// * `shows_retries` - Whether the user sees why a request is repeated
-    pub fn new(
-        api: A,
-        permissions: mpsc::Receiver<PermissionRequest>,
-        shows_retries: bool,
-    ) -> Self {
+    pub fn new(api: A, requests: mpsc::Receiver<ClientRequest>, shows_retries: bool) -> Self {
         Self {
             id: ConversationId::generate(),
             api,
             shows_retries,
-            permissions: Mutex::new(permissions),
+            requests: Mutex::new(requests),
             cancel: watch::Sender::new(false),
         }
     }
@@ -120,15 +116,8 @@ impl<A: API> Session<A> {
         mut turn: watch::Receiver<bool>,
     ) -> anyhow::Result<StopReason> {
         let updates = Updates::new(Uuid::new_v4().to_string(), self.shows_retries);
-        let mut permissions = self.permissions.lock().await;
-        turn::run(
-            client,
-            self.chat(text),
-            &mut permissions,
-            &mut turn,
-            updates,
-        )
-        .await
+        let mut requests = self.requests.lock().await;
+        turn::run(client, self.chat(text), &mut requests, &mut turn, updates).await
     }
 
     /// The custom commands of the user and of the project. Without them if they
@@ -181,8 +170,8 @@ mod tests {
     use super::*;
 
     fn fixture() -> Session<()> {
-        let (_, permissions) = mpsc::channel(1);
-        Session::new((), permissions, true)
+        let (_, requests) = mpsc::channel(1);
+        Session::new((), requests, true)
     }
 
     #[test]

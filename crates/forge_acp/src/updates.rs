@@ -134,6 +134,14 @@ impl Updates {
         }
     }
 
+    /// The tool call that a question of now belongs to. None while a subagent
+    /// works: it does not announce its calls, so the question could belong to
+    /// any of them.
+    pub fn asking_call(&self) -> Option<ToolCallId> {
+        let open = self.call.as_ref().filter(|_| self.subagents.is_empty())?;
+        Some(open.id.clone())
+    }
+
     /// Prepares a permission question. The updates must be sent before it.
     pub fn ask(&mut self, question: &PermissionQuestion) -> (Vec<SessionUpdate>, ShownQuestion) {
         let title = convert::question_title(&question.message);
@@ -141,10 +149,8 @@ impl Updates {
             .title(title.clone())
             .content(convert::operation_content(&question.operation));
 
-        // A subagent does not announce its calls, so the question could belong
-        // to any of them
-        if let Some(open) = self.call.as_ref().filter(|_| self.subagents.is_empty()) {
-            let call = ToolCallUpdate::new(open.id.clone(), fields);
+        if let Some(id) = self.asking_call() {
+            let call = ToolCallUpdate::new(id, fields);
             return (Vec::new(), ShownQuestion { call, is_own_call: false });
         }
 

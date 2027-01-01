@@ -5,29 +5,57 @@ use std::future::Future;
 use std::pin::pin;
 
 use agent_client_protocol::v1::schema::{
-    PermissionOption, PermissionOptionId, SessionUpdate, StopReason, ToolCallUpdate,
+    PermissionOption, PermissionOptionId, SessionUpdate, StopReason, ToolCallId, ToolCallUpdate,
 };
-use forge_api::{MpscStream, PermissionRequest};
-use forge_domain::ChatResponse;
+use forge_api::{
+    ClientAnswer, ClientQuestion, ClientRequest, MpscStream, PermissionRequest, QuestionRequest,
+};
+use forge_domain::{ChatResponse, PolicyPermission};
 use futures::StreamExt;
+use futures::future::Either;
 use futures::stream::FuturesUnordered;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::convert;
-use crate::updates::Updates;
+use crate::updates::{ShownQuestion, Updates};
 
 /// The other side of a session.
 pub trait Client: Sync {
     /// Shows something. Does not wait for the delivery.
     fn update(&self, update: SessionUpdate);
 
-    /// Lets the user choose one of the options. Returns none if there is no
-    /// answer.
-    fn ask(
+    /// Lets the user choose one of the options for a permission. Returns none
+    /// if there is no answer.
+    fn ask_permission(
         &self,
         call: ToolCallUpdate,
         options: Vec<PermissionOption>,
     ) -> impl Future<Output = Option<PermissionOptionId>> + Send;
+
+    /// Lets the user answer a question of the agent. Returns none if there is
+    /// no answer.
+    ///
+    /// # Arguments
+    /// * `call` - The tool call that asks, if it is known
+    /// * `question` - The question with its choices
+    fn ask_question(
+        &self,
+        call: Option<ToolCallId>,
+        question: ClientQuestion,
+    ) -> impl Future<Output = Option<ClientAnswer>> + Send;
+}
+
+/// A question that the user has answered or that was withdrawn.
+enum Answered {
+    Permission {
+        question: ShownQuestion,
+        choice: Option<PermissionOptionId>,
+        answer: oneshot::Sender<PolicyPermission>,
+    },
+    Question {
+        reply: Option<ClientAnswer>,
+        answer: oneshot::Sender<ClientAnswer>,
+    },
 }
 
 /// The events of a turn.
@@ -39,7 +67,7 @@ pub type Events = MpscStream<anyhow::Result<ChatResponse>>;
 /// # Arguments
 /// * `client` - Shows the updates and answers the questions
 /// * `chat` - Starts the agent
-/// * `permissions` - Permission questions of the session
+/// * `requests` - Questions of the session
 /// * `cancel` - Becomes true when the user cancels the turn
 /// * `updates` - State of the conversion for this turn
 ///
@@ -48,7 +76,7 @@ pub type Events = MpscStream<anyhow::Result<ChatResponse>>;
 pub async fn run(
     client: &impl Client,
     chat: impl Future<Output = anyhow::Result<Events>>,
-    permissions: &mut mpsc::Receiver<PermissionRequest>,
+    requests: &mut mpsc::Receiver<ClientRequest>,
     cancel: &mut watch::Receiver<bool>,
     mut updates: Updates,
 ) -> anyhow::Result<StopReason> {
@@ -67,17 +95,24 @@ pub async fn run(
                 // shown, then the answers, which let the agent continue
                 biased;
                 () = cancelled(cancel) => break Ok(StopReason::Cancelled),
-                Some((question, choice, answer)) = questions.next() => {
+                Some(answered) = questions.next() => {
                     // The cancel can arrive while the answer is taken
                     if *cancel.borrow() {
                         break Ok(StopReason::Cancelled);
                     }
-                    let choice: Option<PermissionOptionId> = choice;
-                    let permission = convert::permission_answer(choice.as_ref());
-                    send(updates.answered(&question, &permission));
-                    let answer: tokio::sync::oneshot::Sender<_> = answer;
-                    // The tool may have reached its time limit
-                    let _ = answer.send(permission);
+                    // The tool may have reached its time limit, so nobody has
+                    // to take the answer
+                    match answered {
+                        Answered::Permission { question, choice, answer } => {
+                            let permission = convert::permission_answer(choice.as_ref());
+                            send(updates.answered(&question, &permission));
+                            let _ = answer.send(permission);
+                        }
+                        Answered::Question { reply: Some(reply), answer } => {
+                            let _ = answer.send(reply);
+                        }
+                        Answered::Question { reply: None, .. } => {}
+                    }
                 }
                 started = chat.as_mut(), if events.is_none() => match started {
                     Ok(started) => events = Some(started),
@@ -88,23 +123,27 @@ pub async fn run(
                     Some(Err(error)) => break Err(error),
                     None => break Ok(updates.stop_reason()),
                 },
-                Some(request) = permissions.recv() => {
-                    let PermissionRequest { question, mut answer } = request;
+                Some(request) = requests.recv() => match request {
                     // Left over from a turn that was cancelled
-                    if answer.is_closed() {
-                        continue;
+                    ClientRequest::Permission(request) if request.answer.is_closed() => {}
+                    ClientRequest::Question(request) if request.answer.is_closed() => {}
+                    ClientRequest::Permission(PermissionRequest { question, mut answer }) => {
+                        let (announced, question) = updates.ask(&question);
+                        send(announced);
+                        questions.push(Either::Left(async move {
+                            let asked = client
+                                .ask_permission(question.call.clone(), convert::permission_options());
+                            let choice = until_closed(asked, &mut answer).await;
+                            Answered::Permission { question, choice, answer }
+                        }));
                     }
-                    let (announced, question) = updates.ask(&question);
-                    send(announced);
-                    questions.push(async move {
-                        let asked = client.ask(question.call.clone(), convert::permission_options());
-                        let choice = tokio::select! {
-                            choice = asked => choice,
-                            // Withdraws the question
-                            () = answer.closed() => None,
-                        };
-                        (question, choice, answer)
-                    });
+                    ClientRequest::Question(QuestionRequest { question, mut answer }) => {
+                        let asked = client.ask_question(updates.asking_call(), question);
+                        questions.push(Either::Right(async move {
+                            let reply = until_closed(asked, &mut answer).await;
+                            Answered::Question { reply, answer }
+                        }));
+                    }
                 }
             }
         }
@@ -115,6 +154,18 @@ pub async fn run(
     }
     send(updates.finish());
     result
+}
+
+/// Waits for the answer of the user. Withdraws the question when nobody needs
+/// its answer any longer.
+async fn until_closed<T, A>(
+    asked: impl Future<Output = Option<T>>,
+    answer: &mut oneshot::Sender<A>,
+) -> Option<T> {
+    tokio::select! {
+        reply = asked => reply,
+        () = answer.closed() => None,
+    }
 }
 
 /// Waits until the turn is cancelled, also because its session is gone.
@@ -136,12 +187,13 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use agent_client_protocol::v1::schema::ToolCallStatus;
+    use forge_api::QuestionKind;
     use forge_domain::{
-        ChatResponseContent, PermissionOperation, PermissionQuestion, PolicyPermission,
-        ToolCallFull, ToolOutput, ToolResult,
+        ChatResponseContent, PermissionOperation, PermissionQuestion, ToolCallFull, ToolOutput,
+        ToolResult,
     };
     use pretty_assertions::assert_eq;
-    use tokio::sync::{Notify, oneshot};
+    use tokio::sync::Notify;
 
     use super::*;
 
@@ -183,7 +235,7 @@ mod tests {
             });
         }
 
-        async fn ask(
+        async fn ask_permission(
             &self,
             _call: ToolCallUpdate,
             _options: Vec<PermissionOption>,
@@ -198,18 +250,35 @@ mod tests {
                 None => std::future::pending().await,
             }
         }
+
+        async fn ask_question(
+            &self,
+            call: Option<ToolCallId>,
+            question: ClientQuestion,
+        ) -> Option<ClientAnswer> {
+            let call = call.map(|id| id.to_string()).unwrap_or_default();
+            self.write(format!("{} {call}", question.text));
+            if let Some(cancel) = &self.cancel_on_question {
+                cancel.send_replace(true);
+            }
+            match self.choice {
+                Some("") => None,
+                Some(text) => Some(ClientAnswer::Text(text.to_string())),
+                None => std::future::pending().await,
+            }
+        }
     }
 
     struct Fixture {
-        permissions: mpsc::Receiver<PermissionRequest>,
-        asker: mpsc::Sender<PermissionRequest>,
+        requests: mpsc::Receiver<ClientRequest>,
+        asker: mpsc::Sender<ClientRequest>,
         cancel: watch::Sender<bool>,
     }
 
     impl Fixture {
         fn new() -> Self {
-            let (asker, permissions) = mpsc::channel(4);
-            Self { permissions, asker, cancel: watch::Sender::new(false) }
+            let (asker, requests) = mpsc::channel(4);
+            Self { requests, asker, cancel: watch::Sender::new(false) }
         }
 
         async fn run(
@@ -219,27 +288,36 @@ mod tests {
         ) -> anyhow::Result<StopReason> {
             let mut cancel = self.cancel.subscribe();
             let updates = Updates::new("t", true);
-            run(client, chat, &mut self.permissions, &mut cancel, updates).await
+            run(client, chat, &mut self.requests, &mut cancel, updates).await
         }
     }
 
-    fn request() -> (PermissionRequest, oneshot::Receiver<PolicyPermission>) {
+    fn request() -> (ClientRequest, oneshot::Receiver<PolicyPermission>) {
         let operation =
             PermissionOperation::Execute { command: "ls".to_string(), cwd: PathBuf::from("/work") };
         let (answer, receiver) = oneshot::channel();
         let question = PermissionQuestion::new("Run ls?", operation);
-        (PermissionRequest { question, answer }, receiver)
+        let request = PermissionRequest { question, answer };
+        (ClientRequest::Permission(request), receiver)
+    }
+
+    fn question() -> (ClientRequest, oneshot::Receiver<ClientAnswer>) {
+        let (answer, receiver) = oneshot::channel();
+        let question = ClientQuestion { text: "Name?".to_string(), kind: QuestionKind::Text };
+        let request = QuestionRequest { question, answer };
+        (ClientRequest::Question(request), receiver)
     }
 
     fn text(text: &str) -> ChatResponse {
         ChatResponseContent::Markdown { text: text.to_string(), partial: true }.into()
     }
 
-    /// Runs a tool that needs a permission, as the agent does. The answer goes
+    /// Runs a tool that asks the user, as the agent does. The answer goes
     /// to `answers`.
-    async fn asking_tool(
-        asker: mpsc::Sender<PermissionRequest>,
-        answers: Arc<Mutex<Vec<Option<PolicyPermission>>>>,
+    async fn asking_tool<T: Send + 'static>(
+        asker: mpsc::Sender<ClientRequest>,
+        answers: Arc<Mutex<Vec<Option<T>>>>,
+        (request, answer): (ClientRequest, oneshot::Receiver<T>),
     ) -> anyhow::Result<Events> {
         Ok(MpscStream::spawn(|events| async move {
             let notifier = Arc::new(Notify::new());
@@ -252,7 +330,6 @@ mod tests {
             };
             events.send(Ok(start)).await.unwrap();
             notifier.notified().await;
-            let (request, answer) = request();
             asker.send(request).await.unwrap();
             let answer = answer.await.ok();
             answers.lock().unwrap().push(answer);
@@ -272,7 +349,10 @@ mod tests {
         let answers = Arc::new(Mutex::new(Vec::new()));
 
         let reason = fixture
-            .run(&client, asking_tool(fixture.asker.clone(), answers.clone()))
+            .run(
+                &client,
+                asking_tool(fixture.asker.clone(), answers.clone(), request()),
+            )
             .await
             .unwrap();
 
@@ -295,7 +375,10 @@ mod tests {
             let client = FakeClient::choosing(choice);
             let answers = Arc::new(Mutex::new(Vec::new()));
             fixture
-                .run(&client, asking_tool(fixture.asker.clone(), answers.clone()))
+                .run(
+                    &client,
+                    asking_tool(fixture.asker.clone(), answers.clone(), request()),
+                )
                 .await
                 .unwrap();
             actual.push((client.log(), answers.lock().unwrap().clone()));
@@ -311,6 +394,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_question_of_the_agent_belongs_to_its_call() {
+        let mut actual = Vec::new();
+        for choice in ["Ann", ""] {
+            let mut fixture = Fixture::new();
+            let client = FakeClient::choosing(choice);
+            let answers = Arc::new(Mutex::new(Vec::new()));
+            let chat = asking_tool(fixture.asker.clone(), answers.clone(), question());
+            fixture.run(&client, chat).await.unwrap();
+            actual.push((client.log(), answers.lock().unwrap().clone()));
+        }
+
+        let log = ["call", "Name? t-1", "completed", "text"].map(String::from);
+        let expected = vec![
+            (
+                log.to_vec(),
+                vec![Some(ClientAnswer::Text("Ann".to_string()))],
+            ),
+            (log.to_vec(), vec![None]),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_cancel_during_a_question_of_the_agent() {
+        let mut fixture = Fixture::new();
+        let client = FakeClient {
+            cancel_on_question: Some(fixture.cancel.clone()),
+            ..Default::default()
+        };
+        let answers = Arc::new(Mutex::new(Vec::new()));
+
+        let chat = asking_tool(fixture.asker.clone(), answers.clone(), question());
+        let reason = fixture.run(&client, chat).await.unwrap();
+
+        let actual = (reason, client.log(), answers.lock().unwrap().clone());
+        let expected = (
+            StopReason::Cancelled,
+            ["call", "Name? t-1", "failed"].map(String::from).to_vec(),
+            vec![],
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_question_is_withdrawn_when_its_tool_has_ended() {
+        let mut fixture = Fixture::new();
+        // The user never answers
+        let client = FakeClient::default();
+        let asker = fixture.asker.clone();
+        let chat = async {
+            Ok(MpscStream::spawn(|events| async move {
+                let (request, mut answer) = question();
+                asker.send(request).await.unwrap();
+                tokio::task::yield_now().await;
+                answer.close();
+                drop(answer);
+                events.send(Ok(text("Ready"))).await.unwrap();
+            }))
+        };
+
+        let actual = fixture.run(&client, chat).await.unwrap();
+
+        let expected = StopReason::EndTurn;
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_cancel_during_a_question() {
         let mut fixture = Fixture::new();
         let client = FakeClient {
@@ -320,7 +470,10 @@ mod tests {
         let answers = Arc::new(Mutex::new(Vec::new()));
 
         let reason = fixture
-            .run(&client, asking_tool(fixture.asker.clone(), answers.clone()))
+            .run(
+                &client,
+                asking_tool(fixture.asker.clone(), answers.clone(), request()),
+            )
             .await
             .unwrap();
 
