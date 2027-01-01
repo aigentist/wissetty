@@ -62,8 +62,14 @@ where
     }
 
     async fn read_config(&self, path: &Path) -> anyhow::Result<McpConfig> {
-        let config = self.infra.read_utf8(path).await?;
-        Ok(serde_json::from_str(&config)?)
+        let context = || {
+            format!(
+                "An error occurred while reading config at: {}",
+                path.display()
+            )
+        };
+        let config = self.infra.read_utf8(path).await.with_context(context)?;
+        serde_json::from_str(&config).with_context(context)
     }
 
     async fn config_path(&self, scope: &Scope) -> anyhow::Result<PathBuf> {
@@ -189,11 +195,7 @@ where
                 let mut config = McpConfig::default();
                 for path in paths {
                     if self.infra.is_file(&path).await.unwrap_or_default() {
-                        let new_config = self.read_config(&path).await.context(format!(
-                            "An error occurred while reading config at: {}",
-                            path.display()
-                        ))?;
-                        config.merge(new_config);
+                        config.merge(self.read_config(&path).await?);
                     }
                 }
                 Ok(config)
@@ -534,6 +536,45 @@ mod tests {
                     &config_fixture(&[("github", "project-github"), ("db", "project-db")]),
                 ),
         )
+    }
+
+    /// Returns the error of every way to read the file of the scope, which has
+    /// a comma too many.
+    async fn broken_file_errors(scope: Scope) -> anyhow::Result<[String; 3]> {
+        let infra = MockInfra::new(None);
+        let manager = ForgeMcpManager::new(Arc::new(infra));
+        let path = manager.config_path(&scope).await?;
+        let text = r#"{"mcpServers":{"docs":{"command":"false"},}}"#;
+        manager
+            .infra
+            .files
+            .lock()
+            .unwrap()
+            .insert(path, text.to_string());
+        Ok([
+            manager.read_mcp_config(None).await,
+            manager.read_mcp_config(Some(&scope)).await,
+            manager.read_trusted_mcp_config().await,
+        ]
+        .map(|config| format!("{:#}", config.unwrap_err())))
+    }
+
+    #[tokio::test]
+    async fn test_error_names_the_broken_user_file() {
+        let actual = broken_file_errors(Scope::User).await.unwrap();
+
+        let expected = "An error occurred while reading config at: /base/.mcp.json: \
+                        trailing comma at line 1 column 43";
+        assert_eq!(actual, [expected; 3]);
+    }
+
+    #[tokio::test]
+    async fn test_error_names_the_broken_project_file() {
+        let actual = broken_file_errors(Scope::Local).await.unwrap();
+
+        let expected = "An error occurred while reading config at: /project/.mcp.json: \
+                        trailing comma at line 1 column 43";
+        assert_eq!(actual, [expected; 3]);
     }
 
     #[tokio::test]

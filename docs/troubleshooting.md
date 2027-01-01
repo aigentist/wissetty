@@ -65,6 +65,7 @@ wissetty mcp reload
 ```
 
 - **A project server is ignored:** the project's `.mcp.json` was rejected, or not accepted yet. Without a terminal Wissetty cannot ask. See [Trust a project server](mcp.md#trust-a-project-server).
+- **`An error occurred while reading config at: …`:** the named `.mcp.json` is empty or not valid. Correct it. The line below the message says what is wrong and where.
 - **A local server does not start:** run its `command` with its `args` in the terminal and read the error.
 - **A remote server refuses access:** sign in again with `wissetty mcp logout <name>` and `wissetty mcp login <name>`. If a header uses `{{env.NAME}}`, check that the variable is set.
 - **The browser cannot connect to `127.0.0.1` or `localhost` after an MCP login:** Wissetty runs on another computer, for example over SSH. Forward the port, see [Authenticate with OAuth](mcp.md#authenticate-with-oauth).
