@@ -26,13 +26,14 @@ pub(crate) fn file_url(path: &Path) -> Option<String> {
     url_on(HOST.as_deref()?, path)
 }
 
-/// Wraps a text in a link.
+/// Wraps a text in a link and underlines it, because many terminals show a
+/// link only under the mouse.
 ///
 /// # Arguments
 /// * `text` - Text without control characters except styles
 /// * `url` - Encoded address
 pub(crate) fn hyperlink(text: &str, url: &str) -> String {
-    format!("\x1b]8;;{url}\x1b\\{text}\x1b]8;;\x1b\\")
+    format!("\x1b]8;;{url}\x1b\\\x1b[4m{text}\x1b[24m\x1b]8;;\x1b\\")
 }
 
 /// `Url::set_host` is not used, because it may change the name and Kitty
@@ -95,10 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn test_hyperlink_ends_after_the_text() {
+    fn test_hyperlink_is_underlined_and_ends_after_the_text() {
         let actual = hyperlink("a.rs", "file://pc/a.rs");
 
-        let expected = "\u{1b}]8;;file://pc/a.rs\u{1b}\\a.rs\u{1b}]8;;\u{1b}\\";
+        let expected = "\u{1b}]8;;file://pc/a.rs\u{1b}\\\u{1b}[4ma.rs\u{1b}[24m\u{1b}]8;;\u{1b}\\";
         assert_eq!(actual, expected);
     }
 }

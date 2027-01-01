@@ -6,7 +6,7 @@
 
 ## Decision
 
-The path in the line of a tool is an OSC 8 hyperlink to `file://host/path`. The host is the name that `gethostname` returns, without any change. On macOS outside an SSH session it is `localhost`. The link covers the whole shown text, also a line range such as `:10-20`. Windows gets no links.
+The path in the line of a tool is an OSC 8 hyperlink to `file://host/path`. The host is the name that `gethostname` returns, without any change. On macOS outside an SSH session it is `localhost`. The link covers the whole shown text, also a line range such as `:10-20`. Windows gets no links. Links are underlined, because Kitty otherwise shows them only under the mouse.
 
 ## Reasons
 

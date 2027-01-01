@@ -94,7 +94,7 @@ To keep the session where it is and give only the agent a worktree, try the expe
 
 ### Open a file from the output
 
-When the agent reads, creates, changes, removes or restores a file, the path in that line is a link. Click it to open the file. Some terminals want a key held during the click, for example Ghostty Ctrl, or Cmd on macOS. In Kitty a click is enough, but hold Ctrl+Shift when a program such as tmux uses the mouse. The terminal and your system choose the program that opens the file.
+When the agent reads, creates, changes, removes or restores a file, the path in that line is an underlined link. Paths in the text of an answer are not links. Click it to open the file. Some terminals want a key held during the click, for example Ghostty Ctrl, or Cmd on macOS. In Kitty a click is enough, but hold Ctrl+Shift when a program such as tmux uses the mouse. The terminal and your system choose the program that opens the file.
 
 - The terminal must support hyperlinks (OSC 8). Others show the path as plain text.
 - There are no links on Windows, in redirected output, without colors (`NO_COLOR`) and in the experimental [agent view](experimental/agent-view.md).

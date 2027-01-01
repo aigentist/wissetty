@@ -2,7 +2,7 @@
 
 ## Objective
 
-Issue #389: the user clicks the path in the line of a tool, such as `Read` or `Create`, and the file opens. The visible text stays the same; the path becomes an OSC 8 hyperlink to its absolute `file://` address.
+Issue #389: the user clicks the path in the line of a tool, such as `Read` or `Create`, and the file opens. The words stay the same; the path is underlined and becomes an OSC 8 hyperlink to its absolute `file://` address.
 
 ## Out of Scope
 
@@ -13,7 +13,7 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 
 ## Status
 
-- Done: tasks 1-6. tmux 3.4 passes links on only with `terminal-features` `hyperlinks`; tried with `xterm-256color` and `xterm-kitty`. Nobody has clicked a link in Kitty or Ghostty yet.
+- Done: tasks 1-6. tmux 3.4 passes links on only with `terminal-features` `hyperlinks`; tried with `xterm-256color` and `xterm-kitty`. In Kitty 0.45 over SSH and tmux the links arrive; opening a file there and Ghostty are not confirmed yet.
 - Next: after release 1.3.0, rebase, run the checks, remove this plan and open the pull request
 - Open questions: none
 - The pull request is opened only after release 1.3.0 is published.
@@ -37,6 +37,7 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 
 ## Decisions
 
+- Links are underlined. The first trial by hand in Kitty showed that nobody sees them otherwise, because Kitty underlines only under the mouse.
 - The link covers the whole subtitle, also `:10-20` and `(3 edits)`. Separating them needs another field and has no benefit for the user.
 - The host is written exactly as `gethostname` returns it. Kitty compares it case-sensitively (`kitty/window.py`, `open_url`), so `Url::set_host`, which may change it, is not used. Characters that are not letters, digits, `-`, `.` or `_` are percent-encoded.
 - On macOS outside an SSH session the host is `localhost`. Ghostty 1.4.0 refuses every other host there (`macos/Sources/Helpers/UntrustedURL.swift`), and Kitty accepts `localhost` as well. In an SSH session, detected as in `crates/forge_main/src/clipboard.rs`, the real name is used.
