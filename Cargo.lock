@@ -2750,6 +2750,7 @@ dependencies = [
  "forge_domain",
  "forge_fs",
  "forge_test_kit",
+ "forge_walker",
  "futures",
  "glob",
  "gray_matter",
