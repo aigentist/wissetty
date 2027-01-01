@@ -4,7 +4,7 @@ use std::sync::PoisonError;
 
 use agent_client_protocol::Error;
 use agent_client_protocol::v1::schema::{
-    SessionConfigOption, SetSessionConfigOptionRequest, StopReason,
+    SessionConfigOption, SessionUpdate, SetSessionConfigOptionRequest, StopReason,
 };
 use forge_api::{API, PermissionRequest};
 use forge_domain::{
@@ -14,6 +14,7 @@ use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
 
 use crate::options::{Choice, Options};
+use crate::replay;
 use crate::turn::{self, Client, Events};
 use crate::updates::Updates;
 
@@ -36,21 +37,23 @@ pub struct Turn {
 }
 
 impl<A> Session<A> {
-    /// Creates a session with a new conversation.
+    /// Creates a session for a new or a saved conversation.
     ///
     /// # Arguments
+    /// * `id` - The conversation
     /// * `api` - The application instance of this session
     /// * `permissions` - Gets the permission questions of this instance
     /// * `shows_retries` - Whether the user sees why a request is repeated
     /// * `options` - What the user can choose
     pub fn new(
+        id: ConversationId,
         api: A,
         permissions: mpsc::Receiver<PermissionRequest>,
         shows_retries: bool,
         options: Options,
     ) -> Self {
         Self {
-            id: ConversationId::generate(),
+            id,
             api,
             shows_retries,
             options: std::sync::Mutex::new(options),
@@ -113,6 +116,20 @@ impl<A> Session<A> {
 }
 
 impl<A: API> Session<A> {
+    /// Returns the updates that show the saved conversation again, or none if
+    /// it does not exist.
+    ///
+    /// # Errors
+    /// Returns an error if the conversation cannot be read.
+    pub async fn history(&self) -> anyhow::Result<Option<Vec<SessionUpdate>>> {
+        let Some(conversation) = self.api.conversation(&self.id).await? else {
+            return Ok(None);
+        };
+        let replaced = self.api.replaced_messages(&self.id).await?;
+        let messages = conversation.context.unwrap_or_default().messages;
+        Ok(Some(replay::history(messages, replaced)))
+    }
+
     /// Runs a turn.
     ///
     /// # Arguments
@@ -164,7 +181,8 @@ mod tests {
 
     fn fixture() -> Session<()> {
         let (_, permissions) = mpsc::channel(1);
-        Session::new((), permissions, true, Options::default())
+        let id = ConversationId::generate();
+        Session::new(id, (), permissions, true, Options::default())
     }
 
     #[test]

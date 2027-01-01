@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use forge_app::AllProviderModels;
 use forge_app::dto::ToolsOverview;
-use forge_domain::{AgentId, AgentOverride, Effort, ModelId};
+use forge_domain::{AgentId, AgentOverride, Effort, MessageEntry, ModelId};
 use forge_stream::MpscStream;
 use futures::stream::BoxStream;
 use url::Url;
@@ -105,6 +105,19 @@ pub trait API: Sync + Send {
         &self,
         limit: usize,
     ) -> Result<Vec<(PathBuf, Conversation)>>;
+
+    /// Reads the messages of a conversation that compactions replaced, oldest
+    /// first
+    ///
+    /// # Arguments
+    /// * `conversation_id` - The conversation
+    ///
+    /// # Errors
+    /// Returns an error if the messages cannot be read
+    async fn replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Vec<MessageEntry>>;
 
     /// Finds the last active conversation for the current workspace
     async fn last_conversation(&self) -> Result<Option<Conversation>>;

@@ -20,8 +20,8 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 
 ## Status
 
-- Done: analysis, six reviews, tasks 1-5
-- Next: task 6
+- Done: analysis, six reviews, tasks 1-6
+- Next: task 7
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
@@ -52,7 +52,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - With `cwd`: the conversations of that directory, on Windows without the prefix `\\?\`, which a terminal does not have. Without it, as the import of Zed asks: those of all directories in the table `workspaces` that still exist, through one new repository method
   - One page, at most `max_conversations`, newest first, with title and time. An unreadable record is skipped in the list of all directories
   - Tests: repository test for the directories; integration test with a conversation started by `wissetty -p`
-- [ ] 6. Load a conversation (`session/load`, advertised as `loadSession`) (depends on 1, 4)
+- [x] 6. Load a conversation (`session/load`, advertised as `loadSession`) (depends on 1, 4)
   - `Session::new` (`crates/forge_acp/src/session.rs:33`) takes the conversation ID. An unknown ID is "session not found"
   - If the session is open, it is closed first, which cancels its turn
   - New module `crates/forge_acp/src/replay.rs` turns the history into updates, all sent before the answer: messages before the summary, the archived ones, the rest. It shows what the user typed (`raw_content`), images, answers, reasoning, and tool calls with result and status. Other messages stay hidden

@@ -2,6 +2,7 @@
 
 mod convert;
 mod options;
+mod replay;
 mod server;
 mod session;
 mod turn;

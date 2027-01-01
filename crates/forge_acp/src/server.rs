@@ -10,16 +10,17 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     self, AgentCapabilities, AuthMethod, AuthMethodTerminal, CancelNotification,
     CloseSessionRequest, CloseSessionResponse, Implementation, InitializeRequest,
-    InitializeResponse, ListSessionsRequest, ListSessionsResponse, McpCapabilities,
-    NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionId, PromptRequest,
-    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, SessionCapabilities,
-    SessionCloseCapabilities, SessionId, SessionInfo, SessionListCapabilities, SessionNotification,
-    SessionUpdate, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, ToolCallUpdate,
+    InitializeResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
+    LoadSessionResponse, McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption,
+    PermissionOptionId, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, SessionCapabilities, SessionCloseCapabilities, SessionId,
+    SessionInfo, SessionListCapabilities, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, Client as ClientRole, Error, Stdio};
 use anyhow::Context;
 use forge_api::{API, AppAPI, ForgeConfig, PermissionRequest, SessionOptions};
-use forge_domain::{Conversation, McpConfig};
+use forge_domain::{Conversation, ConversationId, McpConfig};
 use tokio::sync::mpsc;
 
 use crate::convert;
@@ -50,6 +51,7 @@ pub async fn serve(version: String) -> anyhow::Result<()> {
 
 async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error> {
     let created = sessions.clone();
+    let loaded = sessions.clone();
     let prompted = sessions.clone();
     let cancelled = sessions.clone();
     let closed = sessions.clone();
@@ -72,6 +74,24 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
                 let sessions = created.clone();
                 tokio::spawn(async move {
                     let _ = responder.respond_with_result(sessions.create(request).await);
+                });
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: LoadSessionRequest, responder, connection| {
+                let sessions = loaded.clone();
+                let open = sessions.remove(&request.session_id);
+                if let Some(session) = &open {
+                    session.cancel();
+                }
+                let client = ConnectedClient { connection, session: request.session_id.clone() };
+                tokio::spawn(async move {
+                    if let Some(session) = open {
+                        session.close().await;
+                    }
+                    let _ = responder.respond_with_result(sessions.load(request, &client).await);
                 });
                 Ok(())
             },
@@ -156,6 +176,7 @@ fn initialize_response(version: &str, request: &InitializeRequest) -> Initialize
         .agent_info(Implementation::new("wissetty", version).title("Wissetty".to_string()))
         .agent_capabilities(
             AgentCapabilities::new()
+                .load_session(true)
                 .mcp_capabilities(McpCapabilities::new().http(true))
                 .session_capabilities(
                     SessionCapabilities::new()
@@ -212,13 +233,39 @@ impl Sessions {
     async fn create(&self, request: NewSessionRequest) -> Result<NewSessionResponse, Error> {
         let cwd = session_directory(&request.cwd)?;
         let mcp_servers = convert::mcp_config(request.mcp_servers)?;
-        let session = open_session(cwd, mcp_servers)
+        let session = open_session(ConversationId::generate(), cwd, mcp_servers)
             .await
             .map_err(convert::session_error)?;
         let id = SessionId::from(session.id().into_string());
         let config = session.config();
         self.lock().insert(id.clone(), Arc::new(session));
         Ok(NewSessionResponse::new(id).config_options(config))
+    }
+
+    /// Opens a saved conversation and shows all of it to the client.
+    async fn load(
+        &self,
+        request: LoadSessionRequest,
+        client: &impl Client,
+    ) -> Result<LoadSessionResponse, Error> {
+        let id = ConversationId::parse(&*request.session_id.0)
+            .map_err(|_| unknown_session(&request.session_id))?;
+        let cwd = session_directory(&request.cwd)?;
+        let mcp_servers = convert::mcp_config(request.mcp_servers)?;
+        let session = open_session(id, cwd, mcp_servers)
+            .await
+            .map_err(convert::session_error)?;
+        let history = session
+            .history()
+            .await
+            .map_err(convert::internal_error)?
+            .ok_or_else(|| unknown_session(&request.session_id))?;
+        for update in history {
+            client.update(update);
+        }
+        let config = session.config();
+        self.lock().insert(request.session_id, Arc::new(session));
+        Ok(LoadSessionResponse::new().config_options(config))
     }
 
     async fn close_all(&self) {
@@ -315,7 +362,11 @@ async fn open_api(
     .await?
 }
 
-async fn open_session(cwd: PathBuf, mcp_servers: McpConfig) -> anyhow::Result<Session<AppAPI>> {
+async fn open_session(
+    id: ConversationId,
+    cwd: PathBuf,
+    mcp_servers: McpConfig,
+) -> anyhow::Result<Session<AppAPI>> {
     let (permissions, questions) = mpsc::channel(MAX_WAITING_QUESTIONS);
     let (api, config) = open_api(cwd, mcp_servers, permissions).await?;
     let shows_retries = !config
@@ -331,7 +382,7 @@ async fn open_session(cwd: PathBuf, mcp_servers: McpConfig) -> anyhow::Result<Se
         api.get_known_provider_models(MODELS_LIMIT)
     );
     let options = Options::new(agents?, models, agent);
-    Ok(Session::new(api, questions, shows_retries, options))
+    Ok(Session::new(id, api, questions, shows_retries, options))
 }
 
 /// Reaches the client for one session.

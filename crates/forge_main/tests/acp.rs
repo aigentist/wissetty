@@ -12,11 +12,11 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AuthCapabilities, CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock,
-    HttpHeader, InitializeRequest, ListSessionsRequest, McpServer, McpServerHttp,
-    NewSessionRequest, PermissionOptionKind, PromptRequest, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent,
-    ToolCallStatus,
+    HttpHeader, InitializeRequest, ListSessionsRequest, LoadSessionRequest, McpServer,
+    McpServerHttp, NewSessionRequest, PermissionOptionKind, PromptRequest,
+    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
@@ -222,6 +222,7 @@ impl Received {
         let mut log: Vec<String> = Vec::new();
         for update in self.updates.lock().unwrap().iter() {
             let (kind, text) = match update {
+                SessionUpdate::UserMessageChunk(chunk) => ("user", block(&chunk.content)),
                 SessionUpdate::AgentThoughtChunk(chunk) => ("thought", block(&chunk.content)),
                 SessionUpdate::AgentMessageChunk(chunk) => ("text", block(&chunk.content)),
                 SessionUpdate::ToolCall(_) => ("call", String::new()),
@@ -517,7 +518,7 @@ async fn test_initialize_offers_only_what_works() {
     );
     let expected = (
         "wissetty".to_string(),
-        json!(false),
+        json!(true),
         json!(true),
         json!(false),
         json!(false),
@@ -632,6 +633,92 @@ async fn test_saved_conversations_are_listed() {
     let [one, two, _] = directories;
     let one = (one, true, true);
     let expected = vec![vec![one.clone()], vec![(two, true, true), one]];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_loaded_conversation_shows_all_and_continues() {
+    let fixture = Setup::new("[compact]\nretention_window = 1").unwrap();
+    let work = fixture.directory("work");
+    let terminal = |arguments: &[&str]| {
+        let mut command = fixture.command(arguments);
+        let output = command.current_dir(&work).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let id = terminal(&["conversation", "new"]).trim().to_string();
+    for (text, replies) in [
+        ("First", vec![shell("echo printed"), Reply::Text("One")]),
+        ("Second", vec![Reply::Text("Two")]),
+        ("Third", vec![Reply::Text("Three")]),
+    ] {
+        fixture.script(replies);
+        terminal(&["--conversation-id", &id, "-p", text]);
+        terminal(&["conversation", "compact", &id]);
+    }
+
+    fixture.script(vec![Reply::Text("Four")]);
+    fixture.provider.take_requests();
+    let (options, received) = fixture
+        .run(async |connection| {
+            let request = LoadSessionRequest::new(id.clone(), &work);
+            let response = connection.send_request(request).block_task().await?;
+            prompt(&connection, &id.clone().into(), "Fourth").await?;
+            Ok(response.config_options.map(|options| options.len()))
+        })
+        .await;
+    let in_editor = json!(fixture.provider.take_requests()).to_string();
+
+    fixture.script(vec![Reply::Text("Five")]);
+    terminal(&["--conversation-id", &id, "-p", "Fifth"]);
+    let in_terminal = json!(fixture.provider.take_requests()).to_string();
+
+    let actual = (
+        options,
+        received.log(),
+        received.results().contains("printed"),
+        in_editor.contains("summary of our earlier work") && !in_editor.contains("\"One\""),
+        in_editor.contains("First") && in_editor.contains("Fourth"),
+        in_terminal.contains("Fourth") && in_terminal.contains("Fifth"),
+    );
+    let expected = (
+        Some(3),
+        to_strings([
+            "user:First",
+            "call:",
+            "completed:",
+            "text:One",
+            "user:Second",
+            "text:Two",
+            "user:Third",
+            // The editor shows the new prompt itself
+            "text:ThreeFour",
+        ]),
+        true,
+        true,
+        true,
+        true,
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_unknown_conversation_is_not_loaded() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+
+    let (actual, _) = fixture
+        .run(async |connection| {
+            let mut codes = Vec::new();
+            for id in ["no-id", "00000000-0000-4000-8000-000000000000"] {
+                let request = LoadSessionRequest::new(id, &work);
+                let result = connection.send_request(request).block_task().await;
+                codes.push(result.err().map(|error| error.code));
+            }
+            Ok(codes)
+        })
+        .await;
+    let expected = vec![Some(Error::new(-32002, "").code); 2];
     assert_eq!(actual, expected);
 }
 

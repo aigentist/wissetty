@@ -237,6 +237,13 @@ impl<
             .await
     }
 
+    async fn replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> anyhow::Result<Vec<MessageEntry>> {
+        self.services.replaced_messages(conversation_id).await
+    }
+
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
         self.services.last_conversation().await
     }
