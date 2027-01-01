@@ -161,6 +161,8 @@ Then run `wissetty provider login groq`.
 
 If you override `vertex_ai` with `response_type = "OpenAI"`, set `models` to a list of models or to the address of a compatible model list. Wissetty no longer adds a list of its own in this case, and a list that you had already set, which used to be ignored, now takes effect.
 
+In a list of models, `input_modalities = ["text"]` or `["text", "image"]` says whether a model accepts [images](tools.md#read).
+
 An existing `provider.json` in the data directory is read too. Entries in the configuration file win.
 
 ### Extra HTTP headers

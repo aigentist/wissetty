@@ -75,6 +75,18 @@ struct ConversationDump {
     related_conversations: Vec<Conversation>,
 }
 
+/// Returns the marker for image support of a model in lists. An empty list of
+/// modalities means that they are not known.
+fn image_support(model: &forge_domain::Model) -> &'static str {
+    if model.input_modalities.is_empty() {
+        markers::EMPTY
+    } else if model.is_text_only() {
+        status::NO
+    } else {
+        status::YES
+    }
+}
+
 /// Selects the skills to list. With `custom`, the skills that are embedded in
 /// the application are left out; a skill from the disk that replaces one of
 /// them stays.
@@ -1947,17 +1959,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 }
 
                 // Add image modality support indicator
-                let supports_image = model
-                    .input_modalities
-                    .contains(&forge_domain::InputModality::Image);
-                info = info.add_key_value(
-                    "Image",
-                    if supports_image {
-                        status::YES
-                    } else {
-                        status::NO
-                    },
-                );
+                info = info.add_key_value("Image", image_support(model));
             }
         }
 
@@ -3841,17 +3843,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     info = info.add_key_value("Tools", markers::EMPTY);
                 }
 
-                let supports_image = model
-                    .input_modalities
-                    .contains(&forge_domain::InputModality::Image);
-                info = info.add_key_value(
-                    "Image",
-                    if supports_image {
-                        status::YES
-                    } else {
-                        status::NO
-                    },
-                );
+                info = info.add_key_value("Image", image_support(model));
             }
         }
 
@@ -5875,6 +5867,19 @@ fn title_line(conversation: &Conversation) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn test_image_support_tells_unknown_from_unsupported() {
+        use forge_domain::InputModality::{Image, Text};
+        let fixture = [vec![Text, Image], vec![Text], vec![]];
+
+        let actual = fixture.map(|modalities| {
+            image_support(&forge_domain::Model::new("model").input_modalities(modalities))
+        });
+
+        let expected = ["[yes]", "[no]", "[empty]"];
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn test_escape_control_characters_gives_one_plain_line() {
         let fixture = "a\u{1b}[2Jb\nc żółw";

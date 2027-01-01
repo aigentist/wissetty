@@ -523,6 +523,7 @@ impl<S> ToolRegistry<S> {
         // Create template data with environment nested under "env"
         let ctx = SystemContext {
             env: Some(env.clone()),
+            text_only_model: model.as_ref().is_some_and(Model::is_text_only),
             model,
             tool_names,
             agents,
@@ -577,55 +578,35 @@ impl<S> ToolRegistry<S> {
         IMAGE_EXTENSIONS.iter().any(|ext| path_lower.ends_with(ext))
     }
 
-    /// Validates if a tool's modality requirements are supported by the current
-    /// model.
+    /// Refuses a tool call that returns an image when the current model is
+    /// known to accept only text. Only the `read` tool can require the image
+    /// modality. A model that is missing or has no known modalities is allowed.
     ///
-    /// # Validation Process
-    /// Checks if the tool requires image input support and if the model
-    /// supports it. Currently, only the `read` tool can potentially require
-    /// image modality.
+    /// # Errors
+    /// Returns `Error::UnsupportedModality` for an image and a text-only model.
     fn validate_tool_modality(
         tool_input: &ToolCatalog,
         model: Option<&Model>,
     ) -> Result<(), Error> {
-        // Check if this tool might require image support
-        // Currently, only the read tool can return image content
-        if let ToolCatalog::Read(input) = tool_input {
-            // Check if the file extension suggests it's an image
-            if Self::has_image_extension(&input.file_path) {
-                // Check if the model supports image input
-                let supports_image = model
-                    .and_then(|m| {
-                        m.input_modalities
-                            .iter()
-                            .find(|im| matches!(im, InputModality::Image))
-                    })
-                    .is_some();
+        if let ToolCatalog::Read(input) = tool_input
+            && Self::has_image_extension(&input.file_path)
+            && let Some(model) = model.filter(|model| model.is_text_only())
+        {
+            let supported_modalities = model
+                .input_modalities
+                .iter()
+                .map(|modality| match modality {
+                    InputModality::Text => "text",
+                    InputModality::Image => "image",
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
 
-                if !supports_image {
-                    let tool_name = ToolKind::Read.name();
-                    let required_modality = "image".to_string();
-                    let supported_modalities = model
-                        .filter(|m| !m.input_modalities.is_empty())
-                        .map(|m| {
-                            m.input_modalities
-                                .iter()
-                                .map(|im| match im {
-                                    InputModality::Text => "text".to_string(),
-                                    InputModality::Image => "image".to_string(),
-                                })
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        })
-                        .unwrap_or_else(|| "unknown".to_string());
-
-                    return Err(Error::UnsupportedModality {
-                        tool_name,
-                        required_modality,
-                        supported_modalities,
-                    });
-                }
-            }
+            return Err(Error::UnsupportedModality {
+                tool_name: ToolKind::Read.name(),
+                required_modality: "image".to_string(),
+                supported_modalities,
+            });
         }
 
         Ok(())
@@ -1459,11 +1440,27 @@ fn test_validate_tool_modality_with_no_model() {
     });
 
     let result = ToolRegistry::<()>::validate_tool_modality(&tool_input, None);
-    assert!(result.is_err(), "Should error when no model is available");
+    assert!(
+        result.is_ok(),
+        "A missing model is not known to reject images"
+    );
+}
 
-    let error = result.unwrap_err();
-    assert!(error.to_string().contains("requires image modality"));
-    assert!(error.to_string().contains("unknown"));
+#[test]
+fn test_validate_tool_modality_with_unknown_modalities() {
+    use forge_domain::ToolCatalog;
+
+    let unknown_model = create_test_model("local-model", vec![]);
+    let tool_input = ToolCatalog::Read(forge_domain::FSRead {
+        file_path: "/home/user/test.png".to_string(),
+        ..Default::default()
+    });
+
+    let result = ToolRegistry::<()>::validate_tool_modality(&tool_input, Some(&unknown_model));
+    assert!(
+        result.is_ok(),
+        "An empty list means that the modalities are not known"
+    );
 }
 
 #[test]
@@ -1538,7 +1535,6 @@ fn test_dynamic_tool_description_without_model() {
         ..Default::default()
     };
 
-    // When no model is provided, should default to showing minimal capabilities
     let tools_no_model =
         ToolRegistry::<()>::get_system_tools(&env, None, create_test_agents(), &template_config);
     let read_tool = tools_no_model
@@ -1546,8 +1542,29 @@ fn test_dynamic_tool_description_without_model() {
         .find(|t| t.name.as_str() == "read")
         .unwrap();
 
-    // Without model info, should show basic text file support
+    // Only a model that is known to accept only text hides images and PDFs
     insta::assert_snapshot!(read_tool.description);
+}
+
+#[test]
+fn test_dynamic_tool_description_with_unknown_modalities() {
+    use fake::{Fake, Faker};
+    use forge_domain::InputModality;
+
+    let env: Environment = Faker.fake();
+    let fixture = |modalities| {
+        ToolRegistry::<()>::get_system_tools(
+            &env,
+            Some(create_test_model("local-model", modalities)),
+            create_test_agents(),
+            &TemplateConfig::default(),
+        )
+    };
+
+    let actual = fixture(vec![]);
+
+    let expected = fixture(vec![InputModality::Text, InputModality::Image]);
+    assert_eq!(actual, expected);
 }
 
 #[test]

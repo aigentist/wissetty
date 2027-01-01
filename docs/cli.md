@@ -104,7 +104,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `agent show <id> [--builtin]` | Print the definition of an agent, or with `--builtin` the built-in one even if a file replaces it. See [Change a built-in agent](customization.md#change-a-built-in-agent). |
 | `list agent [--custom]` | List agents |
 | `list provider [--type <type>]` | List providers |
-| `list model` | List models of the providers you are signed in to |
+| `list model` | List models of the providers you are signed in to. `[empty]` means that the provider does not report the value. |
 | `list config`, `list mcp`, `list cmd` | The same as `config list`, `mcp list` and `cmd list` |
 | `list conversation [--parent <id>]` | List conversations, or those started by sub-agents of the given one |
 | `list tool <agent>` | List the tools of an agent. See [Tools](tools.md). |
