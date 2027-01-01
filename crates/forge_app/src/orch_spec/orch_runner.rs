@@ -4,8 +4,8 @@ use std::sync::{Arc, Weak};
 use forge_domain::{
     ActiveWorktree, Attachment, ChatCompletionMessage, ChatResponse, CommandHookEvent,
     CommandHookInput, CommandHookOutcome, Context, Conversation, ConversationId, Environment,
-    Event, EventHandleExt, Hook, MessageQueue, ProviderId, ToolCallFull, ToolErrorTracker,
-    ToolResult,
+    Event, EventHandleExt, Hook, MessageEntry, MessageQueue, ProviderId, ToolCallFull,
+    ToolErrorTracker, ToolResult,
 };
 use handlebars::{Handlebars, no_escape};
 use include_dir::{Dir, include_dir};
@@ -152,7 +152,7 @@ impl Runner {
             .await?;
 
         // Render user prompt into context.
-        let conversation = UserPromptGenerator::new(
+        let (conversation, _) = UserPromptGenerator::new(
             services.clone(),
             agent.clone(),
             event.clone(),
@@ -172,7 +172,8 @@ impl Runner {
             ApplyTunableParameters::new(agent.clone(), system_tools.clone()).apply(conversation);
         let conversation = SetConversationId.apply(conversation);
 
-        let compaction_handler = CompactionHandler::new(agent.clone(), setup.env.clone());
+        let compaction_handler =
+            CompactionHandler::new(services.clone(), agent.clone(), setup.env.clone());
         let orch = Orchestrator::new(services.clone(), conversation, agent, setup.config.clone())
             .error_tracker(ToolErrorTracker::new(3))
             .tool_definitions(system_tools)
@@ -281,6 +282,14 @@ impl AgentService for Runner {
     async fn update(&self, conversation: Conversation) -> anyhow::Result<()> {
         self.conversation_history.lock().await.push(conversation);
         Ok(())
+    }
+
+    async fn save_compacted(
+        &self,
+        conversation: Conversation,
+        _replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.update(conversation).await
     }
 
     async fn add_message(

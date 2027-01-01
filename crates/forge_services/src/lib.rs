@@ -7,6 +7,7 @@ mod conversation;
 mod discovery;
 mod error;
 mod forge_services;
+mod image_scale;
 mod instructions;
 mod mcp;
 mod policy;

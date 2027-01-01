@@ -12,10 +12,13 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AuthCapabilities, CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock,
-    HttpHeader, InitializeRequest, McpServer, McpServerHttp, NewSessionRequest,
-    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
-    SessionUpdate, StopReason, TextContent, ToolCallStatus,
+    CreateElicitationRequest, CreateElicitationResponse, ElicitationAcceptAction,
+    ElicitationAction, ElicitationCapabilities, ElicitationContentValue,
+    ElicitationFormCapabilities, HttpHeader, InitializeRequest, ListSessionsRequest,
+    LoadSessionRequest, McpServer, McpServerHttp, NewSessionRequest, PermissionOptionKind,
+    PromptRequest, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    SelectedPermissionOutcome, SessionId, SessionNotification, SessionUpdate,
+    SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
@@ -27,7 +30,10 @@ const SESSION: &str = "[session]
 provider_id = \"scripted\"
 model_id = \"scripted\"
 ";
-const CREDENTIALS: &str = r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#;
+const CREDENTIALS: &str = r#"[
+    {"id":"scripted","auth_details":{"api_key":"test"}},
+    {"id":"deepseek","auth_details":{"api_key":"test"}}
+]"#;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_wissetty");
 
@@ -50,6 +56,8 @@ struct Setup {
     provider: Provider,
     root: PathBuf,
     answer: Answer,
+    /// The values for the forms, in their order. Further forms are declined.
+    form_answers: Vec<ElicitationContentValue>,
     _dir: tempfile::TempDir,
 }
 
@@ -58,6 +66,8 @@ struct Setup {
 struct Received {
     updates: Arc<Mutex<Vec<SessionUpdate>>>,
     questions: Arc<Mutex<Vec<Value>>>,
+    /// The forms with questions of the agent
+    forms: Arc<Mutex<Vec<Value>>>,
     stdout: Arc<Mutex<Vec<String>>>,
 }
 
@@ -65,7 +75,7 @@ impl Setup {
     fn new(settings: &str) -> anyhow::Result<Self> {
         let provider = Provider::start()?;
         let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
+        let root = dunce::canonicalize(dir.path())?;
         std::fs::write(
             root.join(".wissetty.toml"),
             format!(
@@ -84,17 +94,29 @@ id = "scripted"
 url = "{}"
 models = [{{ id = "scripted", context_length = 200000, tools_supported = true }}]
 response_type = "OpenAI"
+
+# Gets the reasoning level, other than the provider above
+[[providers]]
+id = "deepseek"
+url = "{}"
+models = [{{ id = "other", context_length = 200000, tools_supported = true }}]
+response_type = "OpenAI"
 "#,
-                provider.url
+                provider.url, provider.url
             ),
         )?;
         std::fs::write(root.join(".credentials.json"), CREDENTIALS)?;
         let answer = Answer::Choose(PermissionOptionKind::AllowOnce);
-        Ok(Self { provider, root, answer, _dir: dir })
+        Ok(Self { provider, root, answer, form_answers: Vec::new(), _dir: dir })
     }
 
     fn answer(mut self, answer: Answer) -> Self {
         self.answer = answer;
+        self
+    }
+
+    fn form_answers(mut self, answers: Vec<ElicitationContentValue>) -> Self {
+        self.form_answers = answers;
         self
     }
 
@@ -156,6 +178,8 @@ response_type = "OpenAI"
         });
 
         let (updates, questions) = (received.updates.clone(), received.questions.clone());
+        let forms = received.forms.clone();
+        let form_answers = self.form_answers.clone();
         let answer = self.answer;
         let connection = agent_client_protocol::Client
             .v1()
@@ -188,6 +212,23 @@ response_type = "OpenAI"
                 },
                 agent_client_protocol::on_receive_request!(),
             )
+            .on_receive_request(
+                async move |request: CreateElicitationRequest, responder, _connection| {
+                    let mut forms = forms.lock().unwrap();
+                    let action = match form_answers.get(forms.len()) {
+                        Some(answer) => {
+                            let content = [("answer".to_string(), answer.clone())];
+                            let accepted = ElicitationAcceptAction::new()
+                                .content(std::collections::BTreeMap::from(content));
+                            ElicitationAction::Accept(accepted)
+                        }
+                        None => ElicitationAction::Decline,
+                    };
+                    forms.push(serde_json::to_value(&request).unwrap());
+                    responder.respond(CreateElicitationResponse::new(action))
+                },
+                agent_client_protocol::on_receive_request!(),
+            )
             .connect_with(agent, work);
         let result = tokio::time::timeout(Duration::from_secs(60), connection)
             .await
@@ -211,6 +252,7 @@ impl Received {
         let mut log: Vec<String> = Vec::new();
         for update in self.updates.lock().unwrap().iter() {
             let (kind, text) = match update {
+                SessionUpdate::UserMessageChunk(chunk) => ("user", block(&chunk.content)),
                 SessionUpdate::AgentThoughtChunk(chunk) => ("thought", block(&chunk.content)),
                 SessionUpdate::AgentMessageChunk(chunk) => ("text", block(&chunk.content)),
                 SessionUpdate::ToolCall(_) => ("call", String::new()),
@@ -228,6 +270,20 @@ impl Received {
             }
         }
         log.iter().map(|line| line.trim().to_string()).collect()
+    }
+
+    /// The names of the commands that were announced.
+    fn commands(&self) -> Vec<String> {
+        let updates = self.updates.lock().unwrap();
+        updates
+            .iter()
+            .filter_map(|update| match update {
+                SessionUpdate::AvailableCommandsUpdate(update) => Some(&update.available_commands),
+                _ => None,
+            })
+            .flatten()
+            .map(|command| command.name.clone())
+            .collect()
     }
 
     /// The updates that end a tool call, as JSON
@@ -270,6 +326,21 @@ async fn prompt(
     let request = prompt_request(session, text);
     let response = connection.send_request(request).block_task().await?;
     Ok(response.stop_reason)
+}
+
+/// Chooses a value and returns the chosen values of all options
+async fn choose(
+    connection: &ConnectionTo<Agent>,
+    session: &SessionId,
+    option: &'static str,
+    value: &str,
+) -> Result<Vec<Value>, Error> {
+    let request = SetSessionConfigOptionRequest::new(session.clone(), option, value);
+    let response = connection.send_request(request).block_task().await?;
+    let options = response.config_options.iter();
+    Ok(options
+        .map(|option| serde_json::to_value(option).unwrap()["currentValue"].clone())
+        .collect())
 }
 
 fn shell(command: &str) -> Reply {
@@ -487,15 +558,213 @@ async fn test_initialize_offers_only_what_works() {
         capabilities["mcpCapabilities"]["sse"].clone(),
         capabilities["promptCapabilities"]["image"].clone(),
         capabilities["sessionCapabilities"]["close"].is_object(),
+        capabilities["sessionCapabilities"]["list"].is_object(),
     );
     let expected = (
         "wissetty".to_string(),
-        json!(false),
+        json!(true),
         json!(true),
         json!(false),
         json!(false),
         true,
+        true,
     );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_choices_apply_to_one_session() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let config = || std::fs::read_to_string(fixture.root.join(".wissetty.toml")).unwrap();
+    let config_before = config();
+    fixture.script(vec![Reply::Text("One"), Reply::Text("Two")]);
+
+    let ((values, unknown), _) = fixture
+        .run(async |connection| {
+            let first = open(&connection, &work).await?;
+            let second = open(&connection, &work).await?;
+            choose(&connection, &first, "agent", "sage").await?;
+            choose(&connection, &first, "reasoning", "high").await?;
+            let values = choose(&connection, &first, "model", "deepseek/other").await?;
+            let unknown = choose(&connection, &first, "model", "deepseek/else").await;
+            prompt(&connection, &first, "First").await?;
+            prompt(&connection, &second, "Second").await?;
+            Ok((values, unknown.unwrap_err().code))
+        })
+        .await;
+
+    let actual = (
+        values,
+        unknown,
+        fixture.provider.models.lock().unwrap().clone(),
+        config(),
+    );
+    let expected = (
+        vec![json!("sage"), json!("deepseek/other"), json!("high")],
+        Error::invalid_params().code,
+        vec![
+            ("other".to_string(), Some("high".to_string())),
+            ("scripted".to_string(), None),
+        ],
+        config_before,
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_choice_during_a_turn_waits_for_the_next_prompt() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let marker = work.join("started");
+    fixture.script(vec![
+        shell(&format!("echo 1 > started && {WAIT}")),
+        Reply::Text("One"),
+        Reply::Text("Two"),
+    ]);
+
+    fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            let turn = connection.send_request(prompt_request(&session, "First"));
+            wait_for(&marker).await;
+            choose(&connection, &session, "model", "deepseek/other").await?;
+            turn.block_task().await?;
+            prompt(&connection, &session, "Second").await
+        })
+        .await;
+
+    let models = fixture.provider.models.lock().unwrap().clone();
+    let actual: Vec<_> = models.into_iter().map(|(model, _)| model).collect();
+    let expected = to_strings(["scripted", "scripted", "other"]);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_saved_conversations_are_listed() {
+    let fixture = Setup::new("").unwrap();
+    let directories = ["one", "two", "gone"].map(|name| fixture.directory(name));
+    for directory in &directories {
+        fixture.script(vec![Reply::Text("Done")]);
+        let name = directory.file_name().unwrap().to_str().unwrap();
+        let mut command = fixture.command(&["-p", name]);
+        assert!(command.current_dir(directory).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(&directories[2]).unwrap();
+    // The list needs no login
+    std::fs::remove_file(fixture.root.join(".credentials.json")).unwrap();
+
+    let (lists, _) = fixture
+        .run(async |connection| {
+            let mut lists = Vec::new();
+            for cwd in [Some(directories[0].clone()), None] {
+                let request = ListSessionsRequest::new().cwd(cwd);
+                lists.push(connection.send_request(request).block_task().await?);
+            }
+            Ok(lists)
+        })
+        .await;
+
+    let actual: Vec<Vec<_>> = lists
+        .into_iter()
+        .map(|list| {
+            let sessions = list.sessions.into_iter();
+            sessions
+                .map(|it| (it.cwd, it.title.is_some(), it.updated_at.is_some()))
+                .collect()
+        })
+        .collect();
+    let [one, two, _] = directories;
+    let one = (one, true, true);
+    let expected = vec![vec![one.clone()], vec![(two, true, true), one]];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_loaded_conversation_shows_all_and_continues() {
+    let fixture = Setup::new("[compact]\nretention_window = 1").unwrap();
+    let work = fixture.directory("work");
+    let terminal = |arguments: &[&str]| {
+        let mut command = fixture.command(arguments);
+        let output = command.current_dir(&work).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let id = terminal(&["conversation", "new"]).trim().to_string();
+    for (text, replies) in [
+        ("First", vec![shell("echo printed"), Reply::Text("One")]),
+        ("Second", vec![Reply::Text("Two")]),
+        ("Third", vec![Reply::Text("Three")]),
+    ] {
+        fixture.script(replies);
+        terminal(&["--conversation-id", &id, "-p", text]);
+        terminal(&["conversation", "compact", &id]);
+    }
+
+    fixture.script(vec![Reply::Text("Four")]);
+    fixture.provider.take_requests();
+    let (options, received) = fixture
+        .run(async |connection| {
+            let request = LoadSessionRequest::new(id.clone(), &work);
+            let response = connection.send_request(request).block_task().await?;
+            prompt(&connection, &id.clone().into(), "Fourth").await?;
+            Ok(response.config_options.map(|options| options.len()))
+        })
+        .await;
+    let in_editor = json!(fixture.provider.take_requests()).to_string();
+
+    fixture.script(vec![Reply::Text("Five")]);
+    terminal(&["--conversation-id", &id, "-p", "Fifth"]);
+    let in_terminal = json!(fixture.provider.take_requests()).to_string();
+
+    let actual = (
+        options,
+        received.commands(),
+        received.log(),
+        received.results().contains("printed"),
+        in_editor.contains("summary of our earlier work") && !in_editor.contains("\"One\""),
+        in_editor.contains("First") && in_editor.contains("Fourth"),
+        in_terminal.contains("Fourth") && in_terminal.contains("Fifth"),
+    );
+    let expected = (
+        Some(3),
+        to_strings(["compact"]),
+        to_strings([
+            "user:First",
+            "call:",
+            "completed:",
+            "text:One",
+            "user:Second",
+            "text:Two",
+            "user:Third",
+            // The editor shows the new prompt itself
+            "text:ThreeFour",
+        ]),
+        true,
+        true,
+        true,
+        true,
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_unknown_conversation_is_not_loaded() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+
+    let (actual, _) = fixture
+        .run(async |connection| {
+            let mut codes = Vec::new();
+            for id in ["no-id", "00000000-0000-4000-8000-000000000000"] {
+                let request = LoadSessionRequest::new(id, &work);
+                let result = connection.send_request(request).block_task().await;
+                codes.push(result.err().map(|error| error.code));
+            }
+            Ok(codes)
+        })
+        .await;
+    let expected = vec![Some(Error::new(-32002, "").code); 2];
     assert_eq!(actual, expected);
 }
 
@@ -767,5 +1036,193 @@ async fn test_mcp_server_of_the_editor_works_and_is_not_stored() {
         files_with(&fixture.root, &url),
     );
     let expected = (true, true, Vec::new(), Vec::new());
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_edits_arrive_as_diffs_and_the_task_list_as_plan() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let file = work.join("notes.txt");
+    let todos = |status: &str| {
+        let todo = json!({ "content": "Write the notes", "status": status });
+        Reply::Calls(vec![("todo_write", json!({ "todos": [todo] }))])
+    };
+    fixture.script(vec![
+        todos("in_progress"),
+        Reply::Calls(vec![(
+            "write",
+            json!({ "file_path": file, "content": "one\ntwo\n" }),
+        )]),
+        Reply::Calls(vec![("read", json!({ "file_path": file }))]),
+        Reply::Calls(vec![(
+            "patch",
+            json!({ "file_path": file, "old_string": "two", "new_string": "three" }),
+        )]),
+        todos("completed"),
+        Reply::Text("Done"),
+    ]);
+
+    let (_, received) = fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            prompt(&connection, &session, "Write notes").await
+        })
+        .await;
+
+    let updates = received.updates.lock().unwrap();
+    let actual: Vec<_> = updates
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::Plan(plan) => Some(serde_json::to_value(&plan.entries).unwrap()),
+            SessionUpdate::ToolCallUpdate(update) => {
+                let content = serde_json::to_value(update.fields.content.as_ref()?).unwrap();
+                (content[0]["type"] == "diff").then_some(content)
+            }
+            _ => None,
+        })
+        .collect();
+    let plan = |status: &str| json!([{ "content": "Write the notes", "priority": "medium", "status": status }]);
+    // A new file gets the line endings of the system
+    let end = if cfg!(windows) { "\r\n" } else { "\n" };
+    let lines = |lines: [&str; 2]| lines.map(|line| format!("{line}{end}")).concat();
+    let expected = vec![
+        plan("in_progress"),
+        json!([{ "type": "diff", "path": file, "newText": lines(["one", "two"]) }]),
+        json!([{
+            "type": "diff",
+            "path": file,
+            "oldText": lines(["one", "two"]),
+            "newText": lines(["one", "three"]),
+        }]),
+        plan("completed"),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_commands_are_announced_and_run() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let commands = work.join(".wissetty/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(
+        commands.join("review.md"),
+        "---\nname: review\ndescription: Review the code\n---\nFind the mistakes",
+    )
+    .unwrap();
+    fixture.script(vec![Reply::Text("None"), Reply::Text("None")]);
+
+    let (_, received) = fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            // The first one finds no context yet
+            for text in [
+                "/compact",
+                "/review in src",
+                "/etc/hosts is wrong",
+                "/compact",
+            ] {
+                prompt(&connection, &session, text).await?;
+            }
+            Ok(())
+        })
+        .await;
+
+    let requests = fixture.provider.take_requests();
+    let prompts = requests.iter().map(|messages| {
+        let last = messages.iter().rfind(|message| message["role"] == "user");
+        last.unwrap()["content"].to_string()
+    });
+    let expected_parts = ["Find the mistakes\\n\\nin src", "/etc/hosts is wrong"];
+    let actual = (
+        received.commands(),
+        prompts
+            .zip(expected_parts)
+            .map(|(prompt, part)| prompt.contains(part))
+            .collect::<Vec<_>>(),
+        received.log(),
+    );
+    let compacted = "Context size reduced by 0.0% (tokens), 0.0% (messages)";
+    let expected = (
+        to_strings(["compact", "review"]),
+        vec![true, true],
+        to_strings([&format!("text:{compacted}NoneNone{compacted}")]),
+    );
+    assert_eq!(actual, expected);
+}
+
+/// Lets the agent ask a question with two options. Returns the forms of the
+/// editor and what the model got as the answer
+async fn ask_user(answers: &[&str], capabilities: ClientCapabilities) -> (Vec<Value>, String) {
+    let answers = answers.iter().map(|it| it.to_string().into()).collect();
+    let fixture = Setup::new("ask_user = true").unwrap().form_answers(answers);
+    let work = fixture.directory("work");
+    fixture.script(vec![
+        Reply::Calls(vec![(
+            "ask_user",
+            json!({
+                "question": "Which color?",
+                "options": [{ "label": "Red" }, { "label": "Blue" }],
+            }),
+        )]),
+        Reply::Text("Done"),
+    ]);
+
+    let (_, received) = fixture
+        .connect(async |connection| {
+            let request =
+                InitializeRequest::new(ProtocolVersion::V1).client_capabilities(capabilities);
+            connection.send_request(request).block_task().await?;
+            let session = open(&connection, &work).await?;
+            prompt(&connection, &session, "Paint it").await
+        })
+        .await;
+
+    let forms = received.forms.lock().unwrap().clone();
+    (forms, received.results())
+}
+
+fn with_forms() -> ClientCapabilities {
+    let form = ElicitationFormCapabilities::new();
+    ClientCapabilities::new().elicitation(ElicitationCapabilities::new().form(form))
+}
+
+#[tokio::test]
+async fn test_question_of_the_agent_is_a_form() {
+    let mut actual = Vec::new();
+    for answers in [vec!["1"], vec!["2", "Green"], vec![]] {
+        let (forms, result) = ask_user(&answers, with_forms()).await;
+        let has = ["Blue", "Green"].map(|answer| result.contains(answer));
+        let forms: Vec<_> = forms
+            .iter()
+            .map(|form| {
+                let field = &form["requestedSchema"]["properties"]["answer"];
+                assert!(form["sessionId"].is_string() && form["toolCallId"].is_string());
+                json!([form["mode"], form["message"], field["oneOf"]])
+            })
+            .collect();
+        actual.push((forms, has));
+    }
+
+    let choice = json!(["form", "Which color?", [
+        { "const": "0", "title": "Red" },
+        { "const": "1", "title": "Blue" },
+        { "const": "2", "title": "Type your own answer…" },
+    ]]);
+    let text = json!(["form", "Which color?", null]);
+    let expected = vec![
+        (vec![choice.clone()], [true, false]),
+        (vec![choice.clone(), text], [false, true]),
+        (vec![choice], [false, false]),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_editor_without_forms_gets_no_question() {
+    let (forms, result) = ask_user(&["1"], ClientCapabilities::new()).await;
+    let actual = (forms, result.contains("nobody_can_answer"));
+    let expected = (Vec::<Value>::new(), true);
     assert_eq!(actual, expected);
 }

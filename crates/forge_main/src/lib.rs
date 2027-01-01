@@ -14,6 +14,7 @@ mod display_constants;
 mod editor;
 mod error;
 mod experiments;
+mod file_link;
 mod highlighter;
 mod info;
 mod inline_image;

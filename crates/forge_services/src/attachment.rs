@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::ensure;
+use anyhow::{Context, ensure};
 use forge_app::domain::{
     Attachment, AttachmentContent, DirectoryEntry, FileTag, Image, LineNumbers,
 };
@@ -10,8 +10,9 @@ use forge_app::{
     AttachmentService, DirectoryReaderInfra, EnvironmentInfra, FileInfoInfra, FileReaderInfra,
 };
 
+use crate::image_scale::{can_scale, fit_image};
 use crate::range::resolve_range;
-use crate::visual_file::{detect_visual_type, max_loaded_size, max_pdf_size};
+use crate::visual_file::{PROBE_BYTES, detect_visual_type, max_loaded_size, max_pdf_size};
 
 /// Attached paths that do not exist, in the order they appear in the prompt.
 #[derive(Debug, thiserror::Error)]
@@ -98,15 +99,27 @@ impl<
     }
 
     /// Returns an image or a PDF, or nothing if the file is attached as text. A
-    /// file that is too large for any type is not loaded.
+    /// file that is too large for any type is not loaded. A large image is
+    /// reduced to the limit for images, except for a GIF.
     async fn read_visual_file(&self, path: &Path) -> anyhow::Result<Option<Image>> {
         let config = self.infra.get_config()?;
-        if self.infra.file_size(path).await? > max_loaded_size(&config) {
+        let size = self.infra.file_size(path).await?;
+        if size > max_loaded_size(&config) {
             return Ok(None);
         }
+        let probe = self.infra.read_prefix(path, PROBE_BYTES).await?;
+        let Some(mime_type) = detect_visual_type(path, &probe, size, max_pdf_size(&config))? else {
+            return Ok(None);
+        };
+
         let content = self.infra.read(path).await?;
-        let mime_type = detect_visual_type(path, &content, max_pdf_size(&config))?;
-        Ok(mime_type.map(|mime_type| Image::new_bytes(content, mime_type)))
+        if !can_scale(mime_type) {
+            return Ok(Some(Image::new_bytes(content, mime_type)));
+        }
+        let image = fit_image(content, mime_type, config.max_image_size_bytes)
+            .await
+            .with_context(|| format!("Failed to attach {}", path.display()))?;
+        Ok(Some(image))
     }
 
     async fn populate_attachments(
@@ -202,35 +215,36 @@ pub mod tests {
     use std::sync::{Arc, Mutex};
 
     use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
     use bytes::Bytes;
-    use forge_app::domain::{AttachmentContent, Environment};
+    use forge_app::domain::{Attachment, AttachmentContent, Environment, Image};
     use forge_app::utils::compute_hash;
     use forge_app::{
         AttachmentService, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
         FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra,
     };
-    use forge_domain::{ConfigOperation, FileInfo};
+    use forge_domain::{ConfigOperation, FileInfo, LineText, ReadLinesOutput};
     use futures::stream;
+    use image::ImageFormat;
     use pretty_assertions::assert_eq;
 
     use crate::attachment::ForgeChatRequest;
+    use crate::image_scale::tests::{file, noise};
 
     #[derive(Debug)]
     pub struct MockEnvironmentInfra {
-        config: forge_config::ForgeConfig,
+        config: Option<forge_config::ForgeConfig>,
     }
 
     impl MockEnvironmentInfra {
-        fn new() -> Self {
-            Self {
-                config: forge_config::ForgeConfig {
-                    max_read_lines: 2000,
-                    max_line_chars: 2000,
-                    max_file_size_bytes: 104_857_600,
-                    max_image_size_bytes: 262_144,
-                    ..Default::default()
-                },
-            }
+        fn config(&self) -> forge_config::ForgeConfig {
+            self.config.clone().unwrap_or(forge_config::ForgeConfig {
+                max_read_lines: 2000,
+                max_line_chars: 2000,
+                max_file_size_bytes: 104_857_600,
+                max_image_size_bytes: 262_144,
+                ..Default::default()
+            })
         }
     }
 
@@ -252,7 +266,7 @@ pub mod tests {
         }
 
         fn get_config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
-            Ok(self.config.clone())
+            Ok(self.config())
         }
 
         async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
@@ -296,15 +310,48 @@ pub mod tests {
             }
         }
 
-        pub fn add_file(&self, path: PathBuf, content: String) {
+        pub fn add_file(&self, path: PathBuf, content: impl Into<Vec<u8>>) {
             let mut files = self.files.lock().unwrap();
-            files.push((path, Bytes::from_owner(content)));
+            files.push((path, Bytes::from(content.into())));
         }
 
         pub fn add_dir(&self, path: PathBuf) {
             let mut files = self.files.lock().unwrap();
             files.push((path, Bytes::new()));
         }
+    }
+
+    /// In-memory mirror of the streaming line reader semantics: strict UTF-8,
+    /// `str::lines` line splitting, start clamped to the last line, per-line
+    /// byte cap with a truncation flag, hash over the full content
+    fn mock_read_lines(
+        content: &[u8],
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<ReadLinesOutput> {
+        let text = String::from_utf8(content.to_vec())
+            .map_err(|error| anyhow::anyhow!("Failed to read file as UTF-8: {error}"))?;
+        let all_lines: Vec<&str> = text.lines().collect();
+        let total_lines = all_lines.len() as u64;
+        let mut lines = Vec::new();
+        if total_lines > 0 {
+            let start_pos = start_line.saturating_sub(1).min(total_lines - 1);
+            let end_pos = end_line.saturating_sub(1).min(total_lines - 1);
+            for line in &all_lines[start_pos as usize..=end_pos as usize] {
+                let mut end = line.len().min(max_line_bytes);
+                if end < line.len() {
+                    while end > 0 && !line.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                }
+                lines.push(LineText {
+                    text: line[..end].to_string(),
+                    truncated: line.len() > max_line_bytes,
+                });
+            }
+        }
+        Ok(ReadLinesOutput { lines, total_lines, content_hash: compute_hash(&text) })
     }
 
     #[async_trait::async_trait]
@@ -386,6 +433,23 @@ pub mod tests {
                     content_hash,
                 ),
             ))
+        }
+
+        async fn read_lines_utf8(
+            &self,
+            path: &Path,
+            start_line: u64,
+            end_line: u64,
+            max_line_bytes: usize,
+        ) -> anyhow::Result<ReadLinesOutput> {
+            let content = self.read(path).await?;
+            mock_read_lines(&content, start_line, end_line, max_line_bytes)
+        }
+
+        async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+            let mut content = self.read(path).await?;
+            content.truncate(len as usize);
+            Ok(content)
         }
     }
 
@@ -547,16 +611,18 @@ pub mod tests {
         pub fn new() -> Self {
             Self {
                 file_service: Arc::new(MockFileService::new()),
-                env_service: Arc::new(MockEnvironmentInfra::new()),
+                env_service: Arc::new(MockEnvironmentInfra { config: None }),
             }
         }
 
-        pub fn config(mut self, config: forge_config::ForgeConfig) -> Self {
-            self.env_service = Arc::new(MockEnvironmentInfra { config });
+        /// Overrides the configuration the mock reports, for tests that need
+        /// non-default limits
+        pub fn with_config(mut self, config: forge_config::ForgeConfig) -> Self {
+            self.env_service = Arc::new(MockEnvironmentInfra { config: Some(config) });
             self
         }
 
-        pub fn add_file(&self, path: PathBuf, content: String) {
+        pub fn add_file(&self, path: PathBuf, content: impl Into<Vec<u8>>) {
             self.file_service.add_file(path, content);
         }
     }
@@ -588,6 +654,22 @@ pub mod tests {
             self.file_service
                 .range_read_utf8(path, start_line, end_line)
                 .await
+        }
+
+        async fn read_lines_utf8(
+            &self,
+            path: &Path,
+            start_line: u64,
+            end_line: u64,
+            max_line_bytes: usize,
+        ) -> anyhow::Result<ReadLinesOutput> {
+            self.file_service
+                .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+                .await
+        }
+
+        async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+            self.file_service.read_prefix(path, len).await
         }
     }
 
@@ -675,6 +757,43 @@ pub mod tests {
     }
 
     #[tokio::test]
+    async fn test_large_image_is_reduced() {
+        let content = file(&noise(400, 300), ImageFormat::Png);
+        let before = content.len() as u64;
+        let infra = Arc::new(MockCompositeService::new());
+        infra.add_file(PathBuf::from("/test/large.png"), content);
+        let fixture = ForgeChatRequest::new(infra);
+
+        let attachments = fixture
+            .attachments("@[large.png]", Path::new("/test"))
+            .await
+            .unwrap();
+
+        let image = attachments[0].content.as_image().unwrap();
+        let after = BASE64_STANDARD.decode(image.data()).unwrap().len() as u64;
+        assert!(after <= 262_144, "{after} bytes");
+        let actual = *image.reduction();
+        let expected = Some((before, after));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_damaged_large_image_is_not_attached() {
+        let infra = Arc::new(MockCompositeService::new());
+        infra.add_file(PathBuf::from("/test/bad.png"), vec![0; 300_000]);
+        let fixture = ForgeChatRequest::new(infra);
+
+        let actual = fixture
+            .attachments("@[bad.png]", Path::new("/test"))
+            .await
+            .unwrap_err()
+            .to_string();
+
+        let expected = "Failed to attach /test/bad.png";
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_add_url_with_text_file() {
         // Setup
         let infra = Arc::new(MockCompositeService::new());
@@ -741,7 +860,7 @@ pub mod tests {
         content: String,
         max_file_size_bytes: u64,
     ) -> Result<Option<String>, String> {
-        let infra = MockCompositeService::new().config(forge_config::ForgeConfig {
+        let infra = MockCompositeService::new().with_config(forge_config::ForgeConfig {
             max_read_lines: 2000,
             max_line_chars: 2000,
             max_file_size_bytes,
@@ -831,6 +950,38 @@ pub mod tests {
             attachment.content.as_image().unwrap().url().as_str(),
             format!("data:image/jpeg;base64,{expected_base64}")
         );
+    }
+
+    #[tokio::test]
+    async fn test_image_extension_ignores_case() {
+        let infra = Arc::new(MockCompositeService::new());
+        for name in ["a.PNG", "b.Jpg", "c.JPEG", "d.WEBP"] {
+            infra.add_file(PathBuf::from("/test").join(name), "image".to_string());
+        }
+        let fixture = ForgeChatRequest::new(infra);
+
+        let actual = fixture
+            .attachments(
+                "@[/test/a.PNG] @[/test/b.Jpg] @[/test/c.JPEG] @[/test/d.WEBP]",
+                Path::new("/test"),
+            )
+            .await
+            .unwrap();
+
+        let image = |path: &str, mime_type: &str| Attachment {
+            content: AttachmentContent::Image(Image::new_bytes(
+                b"image".to_vec(),
+                mime_type.to_string(),
+            )),
+            path: path.to_string(),
+        };
+        let expected = vec![
+            image("/test/a.PNG", "image/png"),
+            image("/test/b.Jpg", "image/jpeg"),
+            image("/test/c.JPEG", "image/jpeg"),
+            image("/test/d.WEBP", "image/webp"),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

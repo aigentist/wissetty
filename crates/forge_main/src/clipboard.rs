@@ -29,7 +29,8 @@ pub fn copy(text: &str) -> CopyOutcome {
     copy_with(text, copy_native(text), is_ssh(), terminal)
 }
 
-fn is_ssh() -> bool {
+/// Returns whether this session runs over SSH.
+pub(crate) fn is_ssh() -> bool {
     ["SSH_CONNECTION", "SSH_TTY"]
         .iter()
         .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))

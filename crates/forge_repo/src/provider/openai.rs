@@ -127,10 +127,15 @@ impl<H: HttpInfra> OpenAIProvider<H> {
         headers
     }
 
-    /// Creates headers including Session-Id for zai and zai_coding providers
-    /// and GitHub Copilot optimization headers (x-initiator, Openai-Intent,
-    /// Copilot-Vision-Request, anthropic-beta)
-    fn get_headers_with_request(&self, request: &Request) -> Vec<(String, String)> {
+    /// Creates headers including Session-Id for zai and zai_coding providers,
+    /// x-opencode-session for OpenCode Go and GitHub Copilot optimization
+    /// headers (x-initiator, Openai-Intent, Copilot-Vision-Request,
+    /// anthropic-beta)
+    fn get_headers_with_request(
+        &self,
+        request: &Request,
+        conversation_id: Option<&str>,
+    ) -> Vec<(String, String)> {
         let mut headers = self.get_headers();
         // Add Session-Id header for zai and zai_coding providers
         if let Some(session_id) = &request.session_id
@@ -141,6 +146,20 @@ impl<H: HttpInfra> OpenAIProvider<H> {
                 provider = %self.provider.url,
                 session_id = %session_id,
                 "Added Session-Id header for zai provider"
+            );
+        }
+
+        if let Some(conversation_id) = conversation_id
+            && self.provider.id == ProviderId::OPENCODE_GO
+        {
+            headers.push((
+                "x-opencode-session".to_string(),
+                conversation_id.to_string(),
+            ));
+            debug!(
+                provider = %self.provider.url,
+                session_id = %conversation_id,
+                "Added x-opencode-session header for OpenCode Go provider"
             );
         }
 
@@ -221,6 +240,7 @@ impl<H: HttpInfra> OpenAIProvider<H> {
         context: ChatContext,
         merge_system_messages: bool,
     ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
+        let conversation_id = context.conversation_id.map(|id| id.to_string());
         let mut request = Request::from(context).model(model.clone());
         let mut pipeline = ProviderPipeline::new(&self.provider, merge_system_messages);
         request = pipeline.transform(request);
@@ -231,7 +251,8 @@ impl<H: HttpInfra> OpenAIProvider<H> {
         }
 
         let url = self.provider.url.clone();
-        let headers = create_headers(self.get_headers_with_request(&request))?;
+        let headers =
+            create_headers(self.get_headers_with_request(&request, conversation_id.as_deref()))?;
 
         info!(
             url = %url,
@@ -507,6 +528,65 @@ mod tests {
         }
     }
 
+    fn opencode_go(key: &str) -> Provider<Url> {
+        Provider {
+            id: ProviderId::OPENCODE_GO,
+            provider_type: forge_domain::ProviderType::Llm,
+            response: Some(ProviderResponse::OpenAI),
+            url: Url::parse("https://opencode.ai/zen/go/v1/chat/completions").unwrap(),
+            credential: make_credential(ProviderId::OPENCODE_GO, key),
+            custom_headers: None,
+            auth_methods: vec![forge_domain::AuthMethod::ApiKey],
+            url_params: vec![],
+            models: Some(forge_domain::ModelSource::Hardcoded(vec![])),
+        }
+    }
+
+    #[derive(Clone)]
+    struct CaptureHeadersHttpClient {
+        headers: Arc<std::sync::Mutex<Option<HeaderMap>>>,
+    }
+
+    impl CaptureHeadersHttpClient {
+        fn new() -> Self {
+            Self { headers: Arc::new(std::sync::Mutex::new(None)) }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HttpInfra for CaptureHeadersHttpClient {
+        async fn http_get(
+            &self,
+            _url: &Url,
+            _headers: Option<HeaderMap>,
+        ) -> anyhow::Result<reqwest::Response> {
+            unimplemented!()
+        }
+
+        async fn http_post(
+            &self,
+            _url: &Url,
+            _headers: Option<HeaderMap>,
+            _body: Bytes,
+        ) -> anyhow::Result<reqwest::Response> {
+            unimplemented!()
+        }
+
+        async fn http_delete(&self, _url: &Url) -> anyhow::Result<reqwest::Response> {
+            unimplemented!()
+        }
+
+        async fn http_eventsource(
+            &self,
+            _url: &Url,
+            headers: Option<HeaderMap>,
+            _body: Bytes,
+        ) -> anyhow::Result<EventSource> {
+            *self.headers.lock().unwrap() = headers;
+            anyhow::bail!("headers captured before the stream")
+        }
+    }
+
     // Mock implementation of HttpInfra for testing
     #[derive(Clone)]
     struct MockHttpClient {
@@ -753,7 +833,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should have Authorization and Session-Id headers
         assert_eq!(headers.len(), 2);
@@ -782,7 +862,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should have Authorization and Session-Id headers
         assert_eq!(headers.len(), 2);
@@ -811,7 +891,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should only have Authorization header (no Session-Id for non-zai
         // providers)
@@ -834,7 +914,7 @@ mod tests {
         // Create a request without session_id
         let request = Request::default();
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should only have Authorization header (no Session-Id when session_id
         // is None)
@@ -860,7 +940,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should only have Authorization header (no Session-Id for Anthropic
         // providers)
@@ -871,6 +951,50 @@ mod tests {
                 .any(|(k, v)| k == "authorization" && v == "Bearer test-key")
         );
         assert!(!headers.iter().any(|(k, _)| k == "Session-Id"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_opencode_go_chat_sends_session_id_header() -> anyhow::Result<()> {
+        let http = Arc::new(CaptureHeadersHttpClient::new());
+        let fixture = OpenAIProvider::new(opencode_go("test-key"), http.clone());
+        let conversation_id =
+            forge_domain::ConversationId::parse("123e4567-e89b-12d3-a456-426614174000")?;
+        let context = ChatContext::default().conversation_id(conversation_id);
+
+        let actual = fixture
+            .chat(&ModelId::new("deepseek-v4-flash"), context, false)
+            .await;
+
+        assert!(actual.is_err());
+        let headers = http.headers.lock().unwrap().clone().unwrap();
+        let expected = conversation_id.to_string();
+        assert_eq!(
+            headers
+                .get("x-opencode-session")
+                .and_then(|value| value.to_str().ok()),
+            Some(expected.as_str())
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_opencode_go_chat_without_conversation_id_omits_session_id_header()
+    -> anyhow::Result<()> {
+        let http = Arc::new(CaptureHeadersHttpClient::new());
+        let fixture = OpenAIProvider::new(opencode_go("test-key"), http.clone());
+
+        let actual = fixture
+            .chat(
+                &ModelId::new("deepseek-v4-flash"),
+                ChatContext::default(),
+                false,
+            )
+            .await;
+
+        assert!(actual.is_err());
+        let headers = http.headers.lock().unwrap().clone().unwrap();
+        assert!(!headers.contains_key("x-opencode-session"));
         Ok(())
     }
 
@@ -1025,7 +1149,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should have Authorization, x-initiator (user), and Openai-Intent
         // headers
@@ -1090,7 +1214,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should have Authorization and x-initiator (agent) headers
         assert!(
@@ -1142,7 +1266,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should have all GitHub Copilot headers including vision
         assert!(
@@ -1176,7 +1300,7 @@ mod tests {
         let fixture =
             OpenAIProvider::new(github_copilot("test-key"), Arc::new(MockHttpClient::new()));
         let actual = fixture
-            .get_headers_with_request(&Request::from(context))
+            .get_headers_with_request(&Request::from(context), None)
             .into_iter()
             .find(|(name, _)| name == "Copilot-Vision-Request");
         let expected = Some(("Copilot-Vision-Request".to_string(), "true".to_string()));
@@ -1210,7 +1334,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // Should only have Authorization header (no GitHub Copilot headers)
         assert_eq!(headers.len(), 1);
@@ -1252,7 +1376,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // anthropic-beta must be present for Claude models via Copilot
         assert!(
@@ -1301,7 +1425,7 @@ mod tests {
             ..Default::default()
         };
 
-        let headers = openai_provider.get_headers_with_request(&request);
+        let headers = openai_provider.get_headers_with_request(&request, None);
 
         // anthropic-beta must NOT be present for non-Claude models
         assert!(!headers.iter().any(|(k, _)| k == "anthropic-beta"));

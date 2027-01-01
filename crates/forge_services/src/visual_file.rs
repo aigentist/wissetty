@@ -7,6 +7,9 @@ use forge_fs::has_text_extension;
 /// that a provider documents for one document (Amazon Bedrock).
 const DEFAULT_MAX_PDF_SIZE_BYTES: u64 = 4_500_000;
 
+/// Number of bytes at the start of a file that are enough to find out its type.
+pub const PROBE_BYTES: u64 = 64 * 1024;
+
 /// Reasons why an image or a PDF is not sent to a model.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum VisualFileError {
@@ -37,8 +40,8 @@ pub fn max_pdf_size(config: &ForgeConfig) -> u64 {
     DEFAULT_MAX_PDF_SIZE_BYTES.max(config.max_image_size_bytes)
 }
 
-/// Returns the largest size in bytes of a file whose content is loaded to find
-/// out its type. It is the highest of the limits for text, images and PDFs.
+/// Returns the largest size in bytes of an image or a PDF that is loaded. It is
+/// the highest of the limits for files, images and PDFs.
 ///
 /// # Arguments
 /// * `config` - The configuration with the size limits
@@ -51,7 +54,8 @@ pub fn max_loaded_size(config: &ForgeConfig) -> u64 {
 ///
 /// # Arguments
 /// * `path` - The path of the file
-/// * `content` - The whole content of the file
+/// * `content` - The content of the file or at least its first `PROBE_BYTES`
+/// * `size` - The size of the whole file in bytes
 /// * `max_pdf_size` - The largest size of a PDF in bytes
 ///
 /// # Errors
@@ -59,9 +63,9 @@ pub fn max_loaded_size(config: &ForgeConfig) -> u64 {
 pub fn detect_visual_type(
     path: &Path,
     content: &[u8],
+    size: u64,
     max_pdf_size: u64,
 ) -> Result<Option<&'static str>, VisualFileError> {
-    let size = content.len() as u64;
     match detect_mime_type(path, content) {
         "application/pdf" if size > max_pdf_size => Err(VisualFileError::PdfTooLarge {
             path: path.to_path_buf(),
@@ -115,7 +119,10 @@ mod tests {
 
     use super::*;
 
-    const LIMIT: u64 = 1000;
+    /// Detects the type of a complete file that is within the limit for PDFs.
+    fn detect(path: &str, content: &[u8]) -> Result<Option<&'static str>, VisualFileError> {
+        detect_visual_type(Path::new(path), content, content.len() as u64, 1000)
+    }
 
     #[test]
     fn test_detect_visual_type_by_content() {
@@ -127,8 +134,7 @@ mod tests {
             ("animation.png", b"GIF89a".as_slice()),
             ("picture", b"RIFF\0\0\0\0WEBPVP8 ".as_slice()),
         ];
-        let actual =
-            fixture.map(|(path, content)| detect_visual_type(Path::new(path), content, LIMIT));
+        let actual = fixture.map(|(path, content)| detect(path, content));
         let expected = [
             Ok(Some("application/pdf")),
             Ok(Some("application/pdf")),
@@ -150,8 +156,7 @@ mod tests {
             "animation.Gif",
             "picture.WEBP",
         ];
-        let actual =
-            fixture.map(|path| detect_visual_type(Path::new(path), b"not magic bytes", LIMIT));
+        let actual = fixture.map(|path| detect(path, b"not magic bytes"));
         let expected = [
             Ok(Some("application/pdf")),
             Ok(Some("image/png")),
@@ -170,10 +175,8 @@ mod tests {
             "ipynb", "txt", "md", "rs", "toml", "yaml", "yml", "json", "js", "ts", "py", "sh",
             "tsx", "jsx", "go", "java", "c", "h", "cpp", "html", "css", "sql", "TSX",
         ];
-        let actual = fixture.map(|extension| {
-            let path = PathBuf::from(format!("source.{extension}"));
-            detect_visual_type(&path, content.as_bytes(), LIMIT)
-        });
+        let actual =
+            fixture.map(|extension| detect(&format!("source.{extension}"), content.as_bytes()));
         let expected = fixture.map(|_| Ok(None));
         assert_eq!(actual, expected);
     }
@@ -181,17 +184,14 @@ mod tests {
     #[test]
     fn test_detect_visual_type_ignores_text_and_archives() {
         let fixture = [("README", "Hello, world!"), ("archive", "PK\x03\x04")];
-        let actual = fixture
-            .map(|(path, content)| detect_visual_type(Path::new(path), content.as_bytes(), LIMIT));
+        let actual = fixture.map(|(path, content)| detect(path, content.as_bytes()));
         let expected = [Ok(None), Ok(None)];
         assert_eq!(actual, expected);
     }
 
     #[test]
     fn test_detect_visual_type_rejects_other_images() {
-        let actual = detect_visual_type(Path::new("/test/old.bmp"), b"BM\0\0", LIMIT)
-            .unwrap_err()
-            .to_string();
+        let actual = detect("/test/old.bmp", b"BM\0\0").unwrap_err().to_string();
         let expected = "Images of type image/bmp are not supported: `/test/old.bmp`. Use a PNG, JPEG, WebP or GIF image or a PDF.";
         assert_eq!(actual, expected);
     }
@@ -200,14 +200,14 @@ mod tests {
     fn test_detect_visual_type_limits_only_pdfs() {
         let path = Path::new("/test/file");
         let fixture = [
-            b"%PDF-1.4".as_slice(),
-            b"%PDF-1.45".as_slice(),
-            b"\x89PNG\r\n\x1a\n more".as_slice(),
+            (b"%PDF-1.4".as_slice(), 100),
+            (b"%PDF-1.4".as_slice(), 101),
+            (b"\x89PNG\r\n\x1a\n".as_slice(), 101),
         ];
-        let actual = fixture.map(|content| detect_visual_type(path, content, 8));
+        let actual = fixture.map(|(content, size)| detect_visual_type(path, content, size, 100));
         let expected = [
             Ok(Some("application/pdf")),
-            Err(VisualFileError::PdfTooLarge { path: path.to_path_buf(), size: 9, limit: 8 }),
+            Err(VisualFileError::PdfTooLarge { path: path.to_path_buf(), size: 101, limit: 100 }),
             Ok(Some("image/png")),
         ];
         assert_eq!(actual, expected);

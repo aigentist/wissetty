@@ -28,6 +28,11 @@ pub(crate) type Reply = std::result::Result<Vec<ChatCompletionMessage>, &'static
 #[setters(into)]
 pub(crate) struct Parts {
     agents: Vec<Agent>,
+    /// Agent of the session
+    #[setters(strip_option)]
+    active_agent: Option<AgentId>,
+    /// Models of every provider
+    models: Vec<Model>,
     config: ForgeConfig,
     /// Output of each command
     pieces: Vec<&'static str>,
@@ -40,8 +45,16 @@ pub(crate) struct Parts {
     command_time: Duration,
     #[setters(skip)]
     replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
+    /// Content of each file that can be read, by its path
+    #[setters(skip)]
+    contents: HashMap<PathBuf, &'static str>,
     #[setters(skip)]
     conversations: Mutex<HashMap<ConversationId, Conversation>>,
+    /// No compacted conversation can be saved
+    is_read_only: bool,
+    /// Messages that compactions replaced
+    #[setters(skip)]
+    replaced: Mutex<Vec<MessageEntry>>,
     /// Whether each command got a sender for its output
     #[setters(skip)]
     has_sender: Mutex<Vec<bool>>,
@@ -70,6 +83,12 @@ impl Parts {
             .lock()
             .unwrap()
             .insert(text, replies.into_iter().collect());
+        self
+    }
+
+    /// Adds a file that can be read.
+    pub(crate) fn content(mut self, path: &'static str, content: &'static str) -> Self {
+        self.contents.insert(path.into(), content);
         self
     }
 
@@ -131,6 +150,11 @@ impl TestServices {
     /// Returns the number of saved conversations.
     pub(crate) fn saved_count(&self) -> usize {
         self.0.conversations.lock().unwrap().len()
+    }
+
+    /// Returns the messages that compactions replaced.
+    pub(crate) fn replaced(&self) -> Vec<MessageEntry> {
+        self.0.replaced.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -339,7 +363,7 @@ impl ProviderService for Parts {
     }
 
     async fn models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
-        Ok(Vec::new())
+        Ok(self.models.clone())
     }
 
     async fn latest_models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
@@ -385,11 +409,14 @@ impl ProviderService for Parts {
 #[async_trait::async_trait]
 impl AppConfigService for Parts {
     async fn get_session_config(&self) -> Option<ModelConfig> {
-        unimplemented!()
+        Some(ModelConfig::new(
+            ProviderId::ANTHROPIC,
+            ModelId::new("test-model"),
+        ))
     }
 
     async fn get_commit_config(&self) -> anyhow::Result<Option<ModelConfig>> {
-        unimplemented!()
+        Ok(None)
     }
 
     async fn get_suggest_config(&self) -> anyhow::Result<Option<ModelConfig>> {
@@ -463,6 +490,20 @@ impl ConversationService for Parts {
         Ok(())
     }
 
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.is_read_only, "The conversations are read-only");
+        self.replaced.lock().unwrap().extend(replaced);
+        self.upsert_conversation(conversation).await
+    }
+
+    async fn replaced_messages(&self, _id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>> {
+        unimplemented!()
+    }
+
     async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Conversation) -> T + Send,
@@ -477,6 +518,13 @@ impl ConversationService for Parts {
         &self,
         _limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>> {
+        unimplemented!()
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        _limit: usize,
+    ) -> anyhow::Result<Vec<(std::path::PathBuf, Conversation)>> {
         unimplemented!()
     }
 
@@ -579,11 +627,20 @@ impl FsPatchService for Parts {
 impl FsReadService for Parts {
     async fn read(
         &self,
-        _path: String,
+        path: String,
         _start_line: Option<u64>,
         _end_line: Option<u64>,
     ) -> anyhow::Result<ReadOutput> {
-        unimplemented!()
+        let content = if path.ends_with(".png") {
+            crate::Content::image(Image::new_bytes(vec![1], "image/png"))
+        } else {
+            let content = self
+                .contents
+                .get(Path::new(&path))
+                .context("No such file")?;
+            crate::Content::file(*content)
+        };
+        Ok(ReadOutput { content, info: FileInfo::new(1, 1, 1, String::new()) })
     }
 }
 
@@ -688,7 +745,7 @@ impl ShellService for Parts {
 #[async_trait::async_trait]
 impl AgentRegistry for Parts {
     async fn get_active_agent_id(&self) -> anyhow::Result<Option<AgentId>> {
-        Ok(None)
+        Ok(self.active_agent.clone())
     }
 
     async fn set_active_agent_id(&self, _agent_id: AgentId) -> anyhow::Result<()> {
@@ -721,6 +778,10 @@ impl AgentRegistry for Parts {
             .iter()
             .find(|agent| agent.id == *agent_id)
             .cloned())
+    }
+
+    async fn set_agent_override(&self, _agent_override: forge_domain::AgentOverride) {
+        unimplemented!()
     }
 
     async fn reload_agents(&self) -> anyhow::Result<()> {

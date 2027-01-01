@@ -92,6 +92,15 @@ Your [custom commands](customization.md#create-and-run-a-custom-command) are ava
 
 To keep the session where it is and give only the agent a worktree, try the experimental [worktree for the agent](experimental/agent-worktree.md).
 
+### Open a file from the output
+
+When the agent reads, creates, changes, removes or restores a file, the path in that line is an underlined link. Click it to open the file. Paths in the text of an answer are not links. Some terminals want a key held during the click, for example Ghostty Ctrl, or Cmd on macOS. In Kitty a click is enough, but hold Ctrl+Shift when a program such as tmux uses the mouse. The terminal and your system choose the program that opens the file.
+
+- The terminal must support hyperlinks (OSC 8). Others show the path as plain text.
+- There are no links on Windows, in redirected output, when colors are off, for example with `NO_COLOR`, and in the experimental [agent view](experimental/agent-view.md).
+- tmux hides links from many terminals. If a click does nothing, add `set -as terminal-features ",*:hyperlinks"` to `~/.tmux.conf`, load it with `tmux source-file ~/.tmux.conf`, then detach from the session and attach again. Your sessions keep running. This needs tmux 3.4 or later.
+- The link contains the name of the computer, so that a terminal can recognize a file on another one, for example over SSH. Some programs ignore this name and look for the same path on your computer.
+
 ## One-shot prompts and stdin
 
 `-p` runs one prompt, prints the answer and exits:
@@ -182,7 +191,8 @@ Review @[app/[locale]/page.tsx]
 - A directory adds the names of its entries, not their contents.
 - PNG, JPEG, WebP and GIF files are sent as images, and PDF files as documents. Wissetty recognizes them by their content, or else by their extension. A model that is known to accept only text gets a short note instead.
 - Other image types, such as BMP or TIFF, are an error. Convert the file first. An SVG file is attached as text.
-- Claude sees only the first picture of an animated GIF. OpenAI accepts only GIFs without animation.
+- A PNG, JPEG or WebP above 256 KiB (`max_image_size_bytes`) is made smaller before it is sent, and a line shows the old and the new size. Your file does not change. The model gets a JPEG with the same proportions, so transparent parts are white and an animated WebP is only its first picture. If small text becomes hard to read, attach the important part of the image or raise the [limit](configuration.md#limits-for-files-search-and-commands). An image that cannot be made small enough, for example a damaged one or one with a side of more than 20000 pixels, is an error and the prompt is not sent.
+- An attached GIF is never made smaller. Claude sees only the first picture of an animated GIF. OpenAI accepts only GIFs without animation.
 - A PDF can have up to 4,500,000 bytes. A higher [`max_image_size_bytes`](configuration.md#limits-for-files-search-and-commands) raises this limit. Providers have limits of their own, for example for the number of pages, and show their own error.
 - A PDF is sent again with the later requests of the conversation, sometimes even after it was compacted, and can use many tokens. For a large document, attach only the pages that you need as a separate file.
 - To attach a screenshot without saving it first, turn on the experiment [images from the clipboard](experimental/paste-image.md).

@@ -4,20 +4,43 @@ use chrono::Local;
 use colored::Colorize;
 use forge_domain::{Category, TitleFormat};
 
+use crate::file_link::{file_url, has_links, hyperlink};
+use crate::ui::escape_control_characters;
+
 /// Implementation of Display for TitleFormat in the presentation layer
 pub struct TitleDisplay {
     inner: TitleFormat,
     with_colors: bool,
+    with_links: bool,
 }
 
 impl TitleDisplay {
     pub fn new(title: TitleFormat) -> Self {
-        Self { inner: title, with_colors: true }
+        Self { inner: title, with_colors: true, with_links: has_links() }
     }
 
     pub fn with_colors(mut self, with_colors: bool) -> Self {
         self.with_colors = with_colors;
         self
+    }
+
+    /// Sets whether the subtitle links to its file when colors are on.
+    ///
+    /// # Arguments
+    /// * `with_links` - Whether links are allowed, by default only in a
+    ///   terminal
+    pub fn with_links(mut self, with_links: bool) -> Self {
+        self.with_links = with_links;
+        self
+    }
+
+    /// A file name with control characters could end the link.
+    fn sub_title(&self) -> Option<String> {
+        let sub_title = self.inner.sub_title.as_deref()?;
+        Some(match self.inner.path {
+            Some(_) => escape_control_characters(sub_title),
+            None => sub_title.to_string(),
+        })
     }
 
     fn format_with_colors(&self) -> String {
@@ -53,8 +76,14 @@ impl TitleDisplay {
 
         buf.push_str(title.to_string().as_str());
 
-        if let Some(ref sub_title) = self.inner.sub_title {
-            buf.push_str(&format!(" {}", sub_title.dimmed()).to_string());
+        if let Some(sub_title) = self.sub_title() {
+            let sub_title = sub_title.dimmed().to_string();
+            let path = self.inner.path.as_deref().filter(|_| self.with_links);
+            let sub_title = match path.and_then(file_url) {
+                Some(url) => hyperlink(&sub_title, &url),
+                None => sub_title,
+            };
+            buf.push_str(&format!(" {sub_title}"));
         }
 
         buf
@@ -71,7 +100,7 @@ impl TitleDisplay {
 
         buf.push_str(&self.inner.title);
 
-        if let Some(ref sub_title) = self.inner.sub_title {
+        if let Some(sub_title) = self.sub_title() {
             buf.push_str(&format!(" {sub_title}"));
         }
 
@@ -134,5 +163,33 @@ mod tests {
 
         let expected = fixture.display().to_string();
         assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_path_is_a_link_only_when_links_are_on() {
+        let fixture = TitleFormat::debug("Read")
+            .sub_title("a\u{1b}]8;;b.rs:1-2")
+            .path("/w/a\u{1b}]8;;b.rs");
+
+        let actual = [true, false].map(|with_links| {
+            let text = fixture.clone().display().with_links(with_links).to_string();
+            text.matches("\u{1b}]8;;").count()
+        });
+
+        let expected = [2, 0];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_plain_display_has_no_link() {
+        let fixture = TitleFormat::debug("Read").sub_title("a.rs").path("/w/a.rs");
+
+        let actual = fixture
+            .display_with_colors(false)
+            .with_links(true)
+            .to_string();
+
+        assert!(!actual.contains('\u{1b}'));
     }
 }

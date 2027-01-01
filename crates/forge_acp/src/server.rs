@@ -2,29 +2,41 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     self, AgentCapabilities, AuthMethod, AuthMethodTerminal, CancelNotification,
-    CloseSessionRequest, CloseSessionResponse, Implementation, InitializeRequest,
-    InitializeResponse, McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption,
-    PermissionOptionId, PromptRequest, PromptResponse, RequestPermissionOutcome,
-    RequestPermissionRequest, SessionCapabilities, SessionCloseCapabilities, SessionId,
-    SessionNotification, SessionUpdate, ToolCallUpdate,
+    CloseSessionRequest, CloseSessionResponse, CreateElicitationRequest, ElicitationFormMode,
+    ElicitationSessionScope, Implementation, InitializeRequest, InitializeResponse,
+    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
+    McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption, PermissionOptionId,
+    PromptRequest, PromptResponse, RequestPermissionOutcome, RequestPermissionRequest,
+    SessionCapabilities, SessionCloseCapabilities, SessionId, SessionInfo, SessionListCapabilities,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, ToolCallId, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, Client as ClientRole, Error, Stdio};
 use anyhow::Context;
-use forge_api::{API, AppAPI, ForgeConfig, SessionOptions};
+use forge_api::{
+    API, AppAPI, ClientAnswer, ClientQuestion, ClientRequest, ForgeConfig, SessionOptions,
+};
+use forge_domain::{Conversation, ConversationId, McpConfig};
 use tokio::sync::mpsc;
 
 use crate::convert;
+use crate::options::Options;
 use crate::session::Session;
 use crate::turn::Client;
 
-/// Most permission questions of a session that wait to be shown.
+/// Most questions of a session that wait to be shown.
 const MAX_WAITING_QUESTIONS: usize = 16;
+
+/// Longest time that a new session waits for the lists of models.
+const MODELS_LIMIT: Duration = Duration::from_secs(10);
 
 /// Works as an agent for the client on stdin and stdout until it closes stdin.
 /// Then all turns are cancelled, and their conversations stay saved.
@@ -42,10 +54,13 @@ pub async fn serve(version: String) -> anyhow::Result<()> {
 }
 
 async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error> {
+    let initialized = sessions.clone();
     let created = sessions.clone();
+    let loaded = sessions.clone();
     let prompted = sessions.clone();
     let cancelled = sessions.clone();
     let closed = sessions.clone();
+    let configured = sessions.clone();
 
     // The connection waits for each handler before it reads on, so they only
     // start the work. This keeps the order of the messages: a cancel right
@@ -55,15 +70,57 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .name("wissetty")
         .on_receive_request(
             async move |request: InitializeRequest, responder, _connection| {
+                initialized
+                    .shows_forms
+                    .store(shows_forms(&request), Ordering::Relaxed);
                 responder.respond(initialize_response(&version, &request))
             },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: NewSessionRequest, responder, _connection| {
+            async move |request: NewSessionRequest, responder, connection| {
                 let sessions = created.clone();
                 tokio::spawn(async move {
-                    let _ = responder.respond_with_result(sessions.create(request).await);
+                    let result = sessions.create(request).await;
+                    let session = result.as_ref().ok().map(|it| it.session_id.clone());
+                    let _ = responder.respond_with_result(result);
+                    // Only now does the client know the session
+                    if let Some(session) = session {
+                        let client = ConnectedClient { connection, session };
+                        sessions.announce_commands(&client).await;
+                    }
+                });
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: LoadSessionRequest, responder, connection| {
+                let sessions = loaded.clone();
+                let open = sessions.remove(&request.session_id);
+                if let Some(session) = &open {
+                    session.cancel();
+                }
+                let client = ConnectedClient { connection, session: request.session_id.clone() };
+                tokio::spawn(async move {
+                    if let Some(session) = open {
+                        session.close().await;
+                    }
+                    let result = sessions.load(request, &client).await;
+                    let is_loaded = result.is_ok();
+                    let _ = responder.respond_with_result(result);
+                    if is_loaded {
+                        sessions.announce_commands(&client).await;
+                    }
+                });
+                Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: ListSessionsRequest, responder, _connection| {
+                tokio::spawn(async move {
+                    let _ = responder.respond_with_result(list_sessions(request).await);
                 });
                 Ok(())
             },
@@ -90,6 +147,16 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
                     );
                 });
                 Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: SetSessionConfigOptionRequest, responder, _connection| {
+                let result = match configured.get(&request.session_id) {
+                    Some(session) => session.choose(&request),
+                    None => Err(unknown_session(&request.session_id)),
+                };
+                responder.respond_with_result(result.map(SetSessionConfigOptionResponse::new))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -123,15 +190,24 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .await
 }
 
+/// Whether the client can show a question of the agent as a form.
+fn shows_forms(request: &InitializeRequest) -> bool {
+    let elicitation = request.client_capabilities.elicitation.as_ref();
+    elicitation.is_some_and(|elicitation| elicitation.supports_form())
+}
+
 fn initialize_response(version: &str, request: &InitializeRequest) -> InitializeResponse {
     let has_terminal = request.client_capabilities.auth.terminal;
     InitializeResponse::new(ProtocolVersion::V1)
         .agent_info(Implementation::new("wissetty", version).title("Wissetty".to_string()))
         .agent_capabilities(
             AgentCapabilities::new()
+                .load_session(true)
                 .mcp_capabilities(McpCapabilities::new().http(true))
                 .session_capabilities(
-                    SessionCapabilities::new().close(SessionCloseCapabilities::new()),
+                    SessionCapabilities::new()
+                        .close(SessionCloseCapabilities::new())
+                        .list(SessionListCapabilities::new()),
                 ),
         )
         .auth_methods(
@@ -158,11 +234,15 @@ fn setup_method() -> AuthMethod {
 
 /// The open sessions of the connection.
 #[derive(Default)]
-struct Sessions(Mutex<HashMap<SessionId, Arc<Session<AppAPI>>>>);
+struct Sessions {
+    open: Mutex<HashMap<SessionId, Arc<Session<AppAPI>>>>,
+    /// Whether the client can show a question of the agent as a form
+    shows_forms: AtomicBool,
+}
 
 impl Sessions {
     fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Session<AppAPI>>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn get(&self, id: &SessionId) -> Option<Arc<Session<AppAPI>>> {
@@ -183,12 +263,49 @@ impl Sessions {
     async fn create(&self, request: NewSessionRequest) -> Result<NewSessionResponse, Error> {
         let cwd = session_directory(&request.cwd)?;
         let mcp_servers = convert::mcp_config(request.mcp_servers)?;
-        let session = open_session(cwd, mcp_servers)
+        let can_answer = self.shows_forms.load(Ordering::Relaxed);
+        let session = open_session(ConversationId::generate(), cwd, mcp_servers, can_answer)
             .await
             .map_err(convert::session_error)?;
         let id = SessionId::from(session.id().into_string());
+        let config = session.config();
         self.lock().insert(id.clone(), Arc::new(session));
-        Ok(NewSessionResponse::new(id))
+        Ok(NewSessionResponse::new(id).config_options(config))
+    }
+
+    /// Opens a saved conversation and shows all of it to the client.
+    async fn load(
+        &self,
+        request: LoadSessionRequest,
+        client: &impl Client,
+    ) -> Result<LoadSessionResponse, Error> {
+        let id = ConversationId::parse(&*request.session_id.0)
+            .map_err(|_| unknown_session(&request.session_id))?;
+        let cwd = session_directory(&request.cwd)?;
+        let mcp_servers = convert::mcp_config(request.mcp_servers)?;
+        let can_answer = self.shows_forms.load(Ordering::Relaxed);
+        let session = open_session(id, cwd, mcp_servers, can_answer)
+            .await
+            .map_err(convert::session_error)?;
+        let history = session
+            .history()
+            .await
+            .map_err(convert::internal_error)?
+            .ok_or_else(|| unknown_session(&request.session_id))?;
+        for update in history {
+            client.update(update);
+        }
+        let config = session.config();
+        self.lock().insert(request.session_id, Arc::new(session));
+        Ok(LoadSessionResponse::new().config_options(config))
+    }
+
+    /// Tells the client which commands its session has.
+    async fn announce_commands(&self, client: &ConnectedClient) {
+        if let Some(session) = self.get(&client.session) {
+            let commands = convert::available_commands(session.commands().await);
+            client.update(SessionUpdate::AvailableCommandsUpdate(commands));
+        }
     }
 
     async fn close_all(&self) {
@@ -201,40 +318,114 @@ fn unknown_session(id: &SessionId) -> Error {
     schema::Error::session_not_found(id.clone()).into()
 }
 
-/// Returns the real path of the directory for a session.
+/// Returns the real path of the directory for a session, on Windows without the
+/// prefix `\\?\`. A terminal does not have it, and the saved conversations
+/// belong to the exact path.
 fn session_directory(cwd: &Path) -> Result<PathBuf, Error> {
     if !cwd.is_absolute() {
         return Err(convert::invalid_params(
             "The working directory must be an absolute path",
         ));
     }
-    cwd.canonicalize()
+    dunce::canonicalize(cwd)
         .ok()
         .filter(|cwd| cwd.is_dir())
         .ok_or_else(|| convert::invalid_params("The working directory does not exist"))
 }
 
-async fn open_session(
+/// Lists the saved conversations of a directory, or of all directories, newest
+/// first and in one page.
+async fn list_sessions(request: ListSessionsRequest) -> Result<ListSessionsResponse, Error> {
+    let cwd = request.cwd.as_deref().map(session_directory).transpose()?;
+    let conversations = saved_conversations(cwd)
+        .await
+        .map_err(convert::internal_error)?;
+    Ok(ListSessionsResponse::new(
+        conversations
+            .into_iter()
+            .map(|(cwd, conversation)| session_info(cwd, conversation))
+            .collect::<Vec<_>>(),
+    ))
+}
+
+async fn saved_conversations(cwd: Option<PathBuf>) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+    // The list of all directories is the same in each of them
+    let directory = cwd.clone().unwrap_or_else(std::env::temp_dir);
+    let (requests, _) = mpsc::channel(1);
+    let (api, config) = open_api(directory, McpConfig::default(), requests, false).await?;
+    let limit = config.max_conversations;
+    let Some(cwd) = cwd else {
+        let (directories, conversations): (Vec<_>, Vec<_>) = api
+            .get_conversations_of_all_workspaces(limit)
+            .await?
+            .into_iter()
+            .map(|(directory, conversation)| ((conversation.id, directory), conversation))
+            .unzip();
+        let mut directories: HashMap<_, _> = directories.into_iter().collect();
+        return Ok(Conversation::user_initiated(conversations)
+            .into_iter()
+            .filter_map(|it| Some((directories.remove(&it.id)?, it)))
+            .collect());
+    };
+    let conversations = api.get_conversations(Some(limit)).await?;
+    Ok(Conversation::user_initiated(conversations)
+        .into_iter()
+        .map(|conversation| (cwd.clone(), conversation))
+        .collect())
+}
+
+fn session_info(cwd: PathBuf, conversation: Conversation) -> SessionInfo {
+    let metadata = conversation.metadata;
+    let updated_at = metadata.updated_at.unwrap_or(metadata.created_at);
+    SessionInfo::new(conversation.id.into_string(), cwd)
+        .title(conversation.title)
+        .updated_at(updated_at.to_rfc3339())
+}
+
+/// Starts the application for one directory with the configuration of now.
+async fn open_api(
     cwd: PathBuf,
-    mcp_servers: forge_domain::McpConfig,
-) -> anyhow::Result<Session<AppAPI>> {
-    let (permissions, questions) = mpsc::channel(MAX_WAITING_QUESTIONS);
+    mcp_servers: McpConfig,
+    requests: mpsc::Sender<ClientRequest>,
+    can_answer: bool,
+) -> anyhow::Result<(AppAPI, ForgeConfig)> {
     // Reads files and opens the database
-    let (api, shows_retries) = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let config = ForgeConfig::read().context("Failed to read the Wissetty configuration")?;
-        let shows_retries = !config
-            .retry
-            .as_ref()
-            .is_some_and(|retry| retry.suppress_errors);
-        let api = AppAPI::init_session(SessionOptions { cwd, config, mcp_servers, permissions })?;
-        anyhow::Ok((api, shows_retries))
+        let api = AppAPI::init_session(SessionOptions {
+            cwd,
+            config: config.clone(),
+            mcp_servers,
+            requests,
+            can_answer,
+        })?;
+        Ok((api, config))
     })
-    .await??;
+    .await?
+}
+
+async fn open_session(
+    id: ConversationId,
+    cwd: PathBuf,
+    mcp_servers: McpConfig,
+    can_answer: bool,
+) -> anyhow::Result<Session<AppAPI>> {
+    let (requests, questions) = mpsc::channel(MAX_WAITING_QUESTIONS);
+    let (api, config) = open_api(cwd, mcp_servers, requests, can_answer).await?;
+    let shows_retries = !config
+        .retry
+        .as_ref()
+        .is_some_and(|retry| retry.suppress_errors);
     let agent = api.get_active_agent().await.unwrap_or_default();
     // Fails here without a login, and not only with the first message
     api.get_agent_provider(agent.clone()).await?;
-    api.set_active_agent(agent).await?;
-    Ok(Session::new(api, questions, shows_retries))
+    api.set_active_agent(agent.clone()).await?;
+    let (agents, models) = tokio::join!(
+        api.get_agents(),
+        api.get_known_provider_models(MODELS_LIMIT)
+    );
+    let options = Options::new(agents?, models, agent);
+    Ok(Session::new(id, api, questions, shows_retries, options))
 }
 
 /// Reaches the client for one session.
@@ -252,7 +443,7 @@ impl Client for ConnectedClient {
         }
     }
 
-    async fn ask(
+    async fn ask_permission(
         &self,
         call: ToolCallUpdate,
         options: Vec<PermissionOption>,
@@ -266,6 +457,24 @@ impl Client for ConnectedClient {
             Err(error) => {
                 // Only the code, because the text comes from the editor
                 tracing::warn!(code = ?error.code, "The editor did not answer a permission question");
+                None
+            }
+        }
+    }
+
+    async fn ask_question(
+        &self,
+        call: Option<ToolCallId>,
+        question: ClientQuestion,
+    ) -> Option<ClientAnswer> {
+        let scope = ElicitationSessionScope::new(self.session.clone()).tool_call_id(call);
+        let form = ElicitationFormMode::new(scope, convert::question_form(&question.kind));
+        let request = CreateElicitationRequest::new(form, question.text);
+        match self.connection.send_request(request).block_task().await {
+            Ok(response) => convert::question_answer(&question.kind, response.action),
+            Err(error) => {
+                // Only the code, because the text comes from the editor
+                tracing::warn!(code = ?error.code, "The editor did not answer a question");
                 None
             }
         }
@@ -286,7 +495,7 @@ mod tests {
             session_directory(Path::new("src")).ok(),
             session_directory(&fixture.join("wissetty-does-not-exist")).ok(),
         ];
-        let expected = [fixture.canonicalize().ok(), None, None];
+        let expected = [dunce::canonicalize(&fixture).ok(), None, None];
         assert_eq!(actual, expected);
     }
 }

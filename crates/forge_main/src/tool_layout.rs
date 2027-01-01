@@ -15,6 +15,7 @@ use crate::agent_threads::{
     AgentNumbers, Cleaner, TextAction, agent_name, clean, numbered_title, one_line,
 };
 use crate::agent_view::{WrapMode, wrap_all};
+use crate::file_link::{file_url, has_links, hyperlink};
 use crate::utils::format_period;
 
 /// Lines of a prompt that are shown without `--verbose`.
@@ -114,6 +115,8 @@ pub struct ToolLayout {
     /// Whether nothing is shortened.
     is_verbose: bool,
     with_colors: bool,
+    /// Whether paths link to their files.
+    with_links: bool,
     /// Whether the agent view shows the calls of the subagents.
     has_agent_view: bool,
     /// When the turn has started.
@@ -141,6 +144,7 @@ impl Default for ToolLayout {
         Self {
             is_verbose: false,
             with_colors: colored::control::SHOULD_COLORIZE.should_colorize(),
+            with_links: has_links(),
             has_agent_view: false,
             started_at: Utc::now(),
             subagents: HashMap::new(),
@@ -223,7 +227,7 @@ impl ToolLayout {
         };
         let header =
             CallHeader::new(CallKind::Read, name).parameters(format_period(self.started_at, now));
-        let (mut text, mut rest) = self.header_line(0, look, &header, None, width);
+        let (mut text, mut rest) = self.header_line(0, look, &header, None, None, width);
         rest.extend(id.map(str::to_string));
         self.push_parameters(&mut text, 0, &rest, look.text);
         text
@@ -270,7 +274,7 @@ impl ToolLayout {
         self.follows_call = true;
         let look = Look::of(header.kind);
         let mut text = self.gap().to_string();
-        text.push_str(&self.header_line(depth, look, &header, None, width).0);
+        text.push_str(&self.header_line(depth, look, &header, None, None, width).0);
 
         let task = clean(task, false);
         let mut rows = wrap_all(task.trim(), detail_width(depth, width), WrapMode::Words);
@@ -341,7 +345,9 @@ impl ToolLayout {
         }
         let mut text = self.gap().to_string();
         let agent = self.agent_label(source);
-        let (line, rest) = self.header_line(depth, look, &header, agent, width);
+        let path = title.path.as_deref().filter(|_| self.with_links);
+        let url = path.and_then(file_url);
+        let (line, rest) = self.header_line(depth, look, &header, url.as_deref(), agent, width);
         text.push_str(&line);
         self.push_parameters(&mut text, depth, &rest, look.text);
 
@@ -381,7 +387,7 @@ impl ToolLayout {
             if let Some(header) = header {
                 let agent = name.filter(|name| *name != header.name);
                 let look = Look::of(header.kind);
-                let (line, _) = self.header_line(depth, look, &header, agent, width);
+                let (line, _) = self.header_line(depth, look, &header, None, agent, width);
                 text = format!("{}{line}\n", self.gap());
                 self.last_header = Some(source);
             }
@@ -428,6 +434,7 @@ impl ToolLayout {
         depth: usize,
         look: Look,
         header: &CallHeader,
+        url: Option<&str>,
         agent: Option<String>,
         width: usize,
     ) -> (String, Vec<String>) {
@@ -441,10 +448,15 @@ impl ToolLayout {
         let parameters = header.parameters.as_deref().unwrap_or_default();
         let (first, rest) = split_parameters(parameters, free, detail_width(depth, width));
 
+        let link = |text: String| match url {
+            Some(url) if !text.is_empty() => hyperlink(&text, url),
+            _ => text,
+        };
+        let rest = rest.into_iter().map(link).collect();
         let first = if first.is_empty() {
             first
         } else {
-            format!("  {}", self.paint(&first, look.text))
+            format!("  {}", link(self.paint(&first, look.text)))
         };
         let line = format!(
             "{indent}{} {agent}{}{first}",
@@ -684,6 +696,35 @@ mod tests {
   │   second
 
 ● Read  src/lib.rs";
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_each_row_of_a_path_is_a_link() {
+        let path = "src/a directory with a long name/another one/and a file.rs";
+        let fixture: ChatResponse = TitleFormat::debug("Read")
+            .sub_title(path)
+            .path(format!("/w/{path}"))
+            .kind(CallKind::Read)
+            .into();
+
+        let actual = [true, false].map(|with_links| {
+            let text = show(plain().with_links(with_links), [fixture.clone()]);
+            let rows: Vec<_> = text
+                .lines()
+                .map(|row| row.matches("\u{1b}]8;;").count())
+                .collect();
+            (rows, console::strip_ansi_codes(&text).to_string())
+        });
+
+        let text = "\
+● Read  src/a directory with a long name/another one/and a …
+  │ file.rs";
+        let expected = [
+            (vec![2, 2], text.to_string()),
+            (vec![0, 0], text.to_string()),
+        ];
         assert_eq!(actual, expected);
     }
 

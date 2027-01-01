@@ -13,6 +13,7 @@ mod error;
 mod file_size;
 mod meta;
 mod read;
+mod read_lines;
 mod read_range;
 mod write;
 

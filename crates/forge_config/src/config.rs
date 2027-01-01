@@ -158,7 +158,8 @@ pub struct ForgeConfig {
     /// Maximum file size in bytes permitted for read operations.
     #[serde(default)]
     pub max_file_size_bytes: u64,
-    /// Maximum image file size in bytes permitted for read operations.
+    /// Maximum size in bytes of an image or PDF that is sent to the model. A
+    /// larger PNG, JPEG or WebP is scaled down, other files are refused.
     #[serde(default)]
     pub max_image_size_bytes: u64,
     /// Maximum time in seconds a single tool call may run before being

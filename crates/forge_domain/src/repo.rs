@@ -1,12 +1,12 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use url::Url;
 
 use crate::{
     AnyProvider, AuthCredential, ChatCompletionMessage, Context, Conversation, ConversationId,
-    MigrationResult, Model, ModelId, Provider, ProviderId, ProviderTemplate, ResultStream, Skill,
-    Snapshot,
+    MessageEntry, MigrationResult, Model, ModelId, Provider, ProviderId, ProviderTemplate,
+    ResultStream, Skill, Snapshot,
 };
 
 /// Repository for managing file snapshots
@@ -49,6 +49,33 @@ pub trait ConversationRepository: Send + Sync {
     /// Returns an error if the operation fails
     async fn upsert_conversation(&self, conversation: Conversation) -> Result<()>;
 
+    /// Saves a conversation after a compaction together with the messages that
+    /// its summary replaced. Either both are saved or none.
+    ///
+    /// # Arguments
+    /// * `conversation` - The compacted conversation
+    /// * `replaced` - The messages that are no longer part of its context
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> Result<()>;
+
+    /// Retrieves the messages that compactions replaced, oldest first
+    ///
+    /// # Arguments
+    /// * `conversation_id` - The ID of the conversation
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn get_replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Vec<MessageEntry>>;
+
     /// Retrieves a conversation by its ID
     ///
     /// # Arguments
@@ -72,6 +99,20 @@ pub trait ConversationRepository: Send + Sync {
         &self,
         limit: Option<usize>,
     ) -> Result<Option<Vec<Conversation>>>;
+
+    /// Retrieves the newest conversations of all workspaces whose
+    /// directory is known and still exists. Records that cannot be read are
+    /// left out
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations to retrieve
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(PathBuf, Conversation)>>;
 
     /// Retrieves the most recent conversation
     ///

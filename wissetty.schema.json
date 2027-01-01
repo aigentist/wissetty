@@ -97,7 +97,7 @@
       "default": 0
     },
     "max_image_size_bytes": {
-      "description": "Maximum image file size in bytes permitted for read operations.",
+      "description": "Maximum size in bytes of an image or PDF that is sent to the model. A\nlarger PNG, JPEG or WebP is scaled down, other files are refused.",
       "type": "integer",
       "format": "uint64",
       "minimum": 0,

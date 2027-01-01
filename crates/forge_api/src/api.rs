@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
 use forge_app::AllProviderModels;
 use forge_app::dto::ToolsOverview;
-use forge_domain::{AgentId, Effort, ModelId};
+use forge_domain::{AgentId, AgentOverride, Effort, MessageEntry, ModelId};
 use forge_stream::MpscStream;
 use futures::stream::BoxStream;
 use url::Url;
@@ -28,6 +29,14 @@ pub trait API: Sync + Send {
     /// an invalid API key), the first error is returned so the caller sees the
     /// real underlying cause rather than an empty list.
     async fn get_all_provider_models(&self) -> Result<AllProviderModels>;
+
+    /// Provides the models of all configured providers that are known within a
+    /// time limit, possibly from saved lists. No login is refreshed, and
+    /// providers that fail are left out
+    ///
+    /// # Arguments
+    /// * `limit` - Longest time to wait
+    async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels>;
 
     /// Provides models of a single configured provider without contacting any
     /// other provider's model endpoint
@@ -82,6 +91,33 @@ pub trait API: Sync + Send {
 
     /// Lists all conversations for the active workspace
     async fn get_conversations(&self, limit: Option<usize>) -> Result<Vec<Conversation>>;
+
+    /// Retrieves the newest conversations of all workspaces whose
+    /// directory is known and still exists. Records that cannot be read are
+    /// left out
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations to retrieve
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(PathBuf, Conversation)>>;
+
+    /// Reads the messages of a conversation that compactions replaced, oldest
+    /// first
+    ///
+    /// # Arguments
+    /// * `conversation_id` - The conversation
+    ///
+    /// # Errors
+    /// Returns an error if the messages cannot be read
+    async fn replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> Result<Vec<MessageEntry>>;
 
     /// Finds the last active conversation for the current workspace
     async fn last_conversation(&self) -> Result<Option<Conversation>>;
@@ -224,6 +260,13 @@ pub trait API: Sync + Send {
 
     /// Sets the active agent
     async fn set_active_agent(&self, agent_id: AgentId) -> anyhow::Result<()>;
+
+    /// Replaces the model and the reasoning level of the agents in this
+    /// application instance, without changing the configuration
+    ///
+    /// # Arguments
+    /// * `agent_override` - The new settings, which replace the earlier ones
+    async fn set_agent_override(&self, agent_override: AgentOverride);
 
     /// Gets the model for the specified agent
     async fn get_agent_model(&self, agent_id: AgentId) -> Option<ModelId>;
