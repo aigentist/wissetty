@@ -1,11 +1,12 @@
 //! Converts a saved conversation to the updates that show it again.
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, ImageContent, SessionUpdate, ToolCallId, ToolCallStatus,
-    ToolCallUpdate, ToolCallUpdateFields,
+    ContentBlock, ContentChunk, ImageContent, SessionUpdate, ToolCallContent, ToolCallId,
+    ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use forge_domain::{
     ContextMessage, EventValue, Image, MessageEntry, Role, TextMessage, ToolCallFull, ToolResult,
+    ToolValue,
 };
 
 use crate::convert;
@@ -45,6 +46,10 @@ pub fn history(messages: Vec<MessageEntry>, replaced: Vec<MessageEntry>) -> Vec<
 
 fn is_summary(entry: &MessageEntry) -> bool {
     matches!(&entry.message, ContextMessage::Text(text) if text.summary.is_some())
+}
+
+fn image_block(image: &Image) -> ContentBlock {
+    ContentBlock::Image(ImageContent::new(image.data(), image.mime_type().as_str()))
 }
 
 /// The updates so far, and the tool calls that still have no result.
@@ -110,9 +115,14 @@ impl Replay {
         let Some(position) = position else { return };
         let (id, _) = self.open.remove(position);
         let output = result.output.joined_text().unwrap_or_default();
+        let mut content = text_content(&convert::plain_text(&output));
+        content.extend(result.output.values.iter().filter_map(|value| match value {
+            ToolValue::Image(image) => Some(ToolCallContent::from(image_block(image))),
+            _ => None,
+        }));
         let fields = ToolCallUpdateFields::new()
             .status(end_status(!result.is_error()))
-            .content(text_content(&convert::plain_text(&output)));
+            .content(content);
         self.updates
             .push(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
                 id, fields,
@@ -120,10 +130,9 @@ impl Replay {
     }
 
     fn image(&mut self, image: &Image) {
-        let content = ImageContent::new(image.data(), image.mime_type().as_str());
         self.updates
             .push(SessionUpdate::UserMessageChunk(ContentChunk::new(
-                ContentBlock::Image(content),
+                image_block(image),
             )));
     }
 
@@ -162,7 +171,7 @@ impl Replay {
 
 #[cfg(test)]
 mod tests {
-    use agent_client_protocol::v1::schema::{ToolCall, ToolCallContent, ToolKind};
+    use agent_client_protocol::v1::schema::{ToolCall, ToolKind};
     use forge_domain::{ContextSummary, ReasoningFull, ToolCallArguments, ToolOutput, UserCommand};
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -261,6 +270,29 @@ mod tests {
             answered("One"),
             answered("\n\nTwo"),
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_image_of_a_tool_result_is_shown() {
+        let call = ToolCallFull::new("read").call_id("1");
+        let image = Image::new_base64("QUJD".to_string(), "image/png");
+        let result = ToolResult::new("read")
+            .call_id(forge_domain::ToolCallId::new("1"))
+            .output(Ok(ToolOutput::image(image)));
+        let fixture = vec![
+            ContextMessage::assistant("", None, None, Some(vec![call])).into(),
+            ContextMessage::Tool(result).into(),
+        ];
+        let actual = history(fixture, vec![]).pop();
+        let image = ContentBlock::Image(ImageContent::new("QUJD", "image/png"));
+        let fields = ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .content(vec![ToolCallContent::from(image)]);
+        let expected = Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "history-1",
+            fields,
+        )));
         assert_eq!(actual, expected);
     }
 

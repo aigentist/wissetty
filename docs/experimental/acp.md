@@ -172,13 +172,14 @@ To continue a conversation from the editor in a terminal, use [`wissetty convers
 - An opened conversation starts with the default agent and your configured model, not with those it used last.
 - Messages that a compaction replaced before this feature existed are not saved. A note stands in their place. The same applies to a copy of a compacted conversation.
 - An opened conversation shows what you typed, but not attached files or piped input.
-- If the model list of a provider cannot be loaded within 10 seconds or its login has expired, a new chat offers only the models that your agents use from it.
+- If a provider has no saved model list and a new one cannot be loaded within 10 seconds, or only after a new sign-in, a chat offers only the models that your agents use from it.
+- On Windows, conversations that you started with `wissetty -C <directory>` are not in the list of the project, only in the list of all directories.
 - The editor cannot ask whether you trust the [`.mcp.json`](../mcp.md#trust-a-project-server) or the [hooks](../customization.md#trust-and-changes) of a project. Until you have answered that question once in a terminal, they are not used.
 - A login that ends during a chat shows as an error of the message. Sign in again and send the message once more.
 - If a variable or the definition of the agent sets another provider than the one you chose in the sign-in, a new chat still asks for a login. The message names the provider that needs it.
 - You cannot fork, rename or delete a conversation in the editor.
 - File changes are shown as text, not as a diff. The editor gets no task list and no Wissetty commands.
-- Messages can contain text and links to files, but no images or embedded files.
+- Messages that you send from the editor can contain text and links to files, but no images or embedded files.
 - The tool [`ask_user`](questions.md) cannot ask you anything. With `followup` the question appears as text, and your next message is the answer.
 - A chat works on one message at a time. A message sent during the work is refused, unless the editor keeps it until the end.
 - The output of a command appears when the command has ended, in the form that the model gets.
