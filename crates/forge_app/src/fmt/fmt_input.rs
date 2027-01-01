@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use forge_domain::{
-    CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat, ToolCatalog,
+    CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat, ToolCatalog, absolute_path,
 };
 
 use crate::fmt::content::FormatContent;
@@ -10,6 +10,7 @@ use crate::utils::{format_display_path, single_line};
 impl FormatContent for ToolCatalog {
     fn to_content(&self, env: &Environment) -> Option<ChatResponseContent> {
         let display_path_for = |path: &str| format_display_path(Path::new(path), env.cwd.as_path());
+        let file_path_for = |path: &str| absolute_path(Path::new(path), env.cwd.as_path());
 
         match self {
             ToolCatalog::Read(input) => {
@@ -33,6 +34,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug("Read")
                         .sub_title(subtitle)
+                        .path(file_path_for(&input.file_path))
                         .kind(CallKind::Read)
                         .into(),
                 )
@@ -53,6 +55,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug(title)
                         .sub_title(display_path)
+                        .path(file_path_for(&input.file_path))
                         .kind(CallKind::Change)
                         .into(),
                 )
@@ -89,6 +92,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug("Remove")
                         .sub_title(display_path)
+                        .path(file_path_for(&input.path))
                         .kind(CallKind::Remove)
                         .into(),
                 )
@@ -103,6 +107,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug(operation_name)
                         .sub_title(display_path)
+                        .path(file_path_for(&input.file_path))
                         .kind(CallKind::Change)
                         .into(),
                 )
@@ -112,6 +117,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug("Replace")
                         .sub_title(format!("{} ({} edits)", display_path, input.edits.len()))
+                        .path(file_path_for(&input.file_path))
                         .kind(CallKind::Change)
                         .into(),
                 )
@@ -121,6 +127,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug("Undo")
                         .sub_title(display_path)
+                        .path(file_path_for(&input.path))
                         .kind(CallKind::Change)
                         .into(),
                 )
@@ -184,7 +191,9 @@ impl FormatContent for ToolCatalog {
 #[cfg(test)]
 mod tests {
     use fake::{Fake, Faker};
-    use forge_domain::{AskUser, FSRemove, FSSearch, Shell};
+    use forge_domain::{
+        AskUser, FSMultiPatch, FSPatch, FSRead, FSRemove, FSSearch, FSUndo, FSWrite, Shell,
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -231,6 +240,42 @@ mod tests {
             CallHeader::new(CallKind::Remove, "Remove").parameters("old.rs"),
         ]
         .map(Some);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_path_is_the_absolute_path_of_the_file() {
+        let env = Environment { cwd: PathBuf::from("/project"), ..Faker.fake() };
+        let fixture = ["/project/src/a.rs", "src/a.rs", "docs/../src/a.rs"]
+            .map(|path| ToolCatalog::Remove(FSRemove { path: path.to_string() }));
+
+        let actual = fixture.map(|tool| match tool.to_content(&env) {
+            Some(ChatResponseContent::ToolInput(title)) => title.path,
+            other => panic!("Expected a title, got {other:?}"),
+        });
+
+        let expected = [(); 3].map(|_| Some(PathBuf::from("/project/src/a.rs")));
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_calls_that_name_a_file_have_its_path() {
+        let env = Environment { cwd: PathBuf::from("/project"), ..Faker.fake() };
+        let file = "/project/a.rs".to_string();
+        let fixture = [
+            ToolCatalog::Read(FSRead { file_path: file.clone(), ..Default::default() }),
+            ToolCatalog::Write(FSWrite { file_path: file.clone(), ..Default::default() }),
+            ToolCatalog::Patch(FSPatch { file_path: file.clone(), ..Default::default() }),
+            ToolCatalog::MultiPatch(FSMultiPatch { file_path: file.clone(), ..Default::default() }),
+            ToolCatalog::Undo(FSUndo { path: file }),
+        ];
+
+        let actual = fixture.map(|tool| match tool.to_content(&env) {
+            Some(ChatResponseContent::ToolInput(title)) => title.path,
+            other => panic!("Expected a title, got {other:?}"),
+        });
+
+        let expected = [(); 5].map(|_| Some(PathBuf::from("/project/a.rs")));
         assert_eq!(actual, expected);
     }
 }

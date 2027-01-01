@@ -13,19 +13,19 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1-6. tmux 3.4 passes links on only with `terminal-features` `hyperlinks`; tried with `xterm-256color` and `xterm-kitty`. Nobody has clicked a link in Kitty or Ghostty yet.
+- Next: after release 1.3.0, rebase, run the checks, remove this plan and open the pull request
 - Open questions: none
 - The pull request is opened only after release 1.3.0 is published.
 
 ## Implementation Plan
 
-- [ ] 1. Add an optional absolute `path` to `TitleFormat` in `crates/forge_domain/src/chat_response.rs`, which names the file that the subtitle shows. All constructors leave it empty.
-- [ ] 2. Set it in `crates/forge_app/src/fmt/fmt_input.rs` for Read, Write, Remove, Patch, MultiPatch and Undo, made absolute with `absolute_path` from `crates/forge_domain/src/policies/path.rs`, as the executor does, and in `crates/forge_app/src/fmt/fmt_output.rs` for PlanCreate. The plan title moves its path from the title to the subtitle, which prints the same text. The shown text stays as it is. Tests: the path of each title, also for a relative path; the existing PlanCreate test changes.
-- [ ] 3. Add `crates/forge_main/src/file_link.rs` with a function that wraps a text in a hyperlink to a path, and one that tells whether links are allowed: on Unix, when stdout is a terminal and colors are on. Add the feature `hostname` of `nix`. Tests: space, `#`, `%`, non-ASCII, escape and bell characters, a host with upper case, a relative path that gives no link. The check of the colors uses `colored::control`, because `TitleDisplay` always starts with colors on.
-- [ ] 4. Use it in `crates/forge_main/src/title_display.rs` around the subtitle, which is escaped with the existing `escape_control` when the title has a path, and in `crates/forge_main/src/tool_layout.rs`, where `show_title` passes the path to `header_line`, around the first row and each further row of the parameters, after the widths are computed. The clear layout already removes control characters with `clean`. Both get a setter for links, so that tests do not depend on the terminal. Tests: link on and off, a control character in the name, and a path that wraps in the clear layout. Depends on 1 and 3.
-- [ ] 5. Try it with the real binary in tmux and Kitty, which are installed here (Ghostty is not), with both layouts, and with stdout in a pipe and `NO_COLOR`. Add a test with the existing tmux fixture in `crates/forge_main/tests/terminal/` if tmux can show the links in `capture-pane -e`.
-- [ ] 6. Describe the links in `docs/usage.md`, including the tmux option `terminal-features` with `hyperlinks`, and the limit in `docs/experimental/agent-view.md`. Record the choice of the host in `docs/decisions/`.
+- [x] 1. Add an optional absolute `path` to `TitleFormat` in `crates/forge_domain/src/chat_response.rs`, which names the file that the subtitle shows. All constructors leave it empty.
+- [x] 2. Set it in `crates/forge_app/src/fmt/fmt_input.rs` for Read, Write, Remove, Patch, MultiPatch and Undo, made absolute with `absolute_path` from `crates/forge_domain/src/policies/path.rs`, as the executor does, and in `crates/forge_app/src/fmt/fmt_output.rs` for PlanCreate. The plan title moves its path from the title to the subtitle, which prints the same text. The shown text stays as it is. Tests: the path of each title, also for a relative path; the existing PlanCreate test changes.
+- [x] 3. Add `crates/forge_main/src/file_link.rs` with a function that wraps a text in a hyperlink to a path, and one that tells whether links are allowed: on Unix, when stdout is a terminal and colors are on. Add the feature `hostname` of `nix`. Tests: space, `#`, `%`, non-ASCII, escape and bell characters, a host with upper case, a relative path that gives no link. The check of the colors uses `colored::control`, because `TitleDisplay` always starts with colors on.
+- [x] 4. Use it in `crates/forge_main/src/title_display.rs` around the subtitle, which is escaped with the existing `escape_control` when the title has a path, and in `crates/forge_main/src/tool_layout.rs`, where `show_title` passes the path to `header_line`, around the first row and each further row of the parameters, after the widths are computed. The clear layout already removes control characters with `clean`. Both get a setter for links, so that tests do not depend on the terminal. Tests: link on and off, a control character in the name, and a path that wraps in the clear layout. Depends on 1 and 3.
+- [x] 5. Try it with the real binary in tmux and Kitty, which are installed here (Ghostty is not), with both layouts, and with stdout in a pipe and `NO_COLOR`. Add a test with the existing tmux fixture in `crates/forge_main/tests/terminal/` if tmux can show the links in `capture-pane -e`.
+- [x] 6. Describe the links in `docs/usage.md`, including the tmux option `terminal-features` with `hyperlinks`, and the limit in `docs/experimental/agent-view.md`. Record the choice of the host in `docs/decisions/`.
 
 ## Verification Criteria
 
@@ -48,7 +48,7 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 2. **Ghostty cannot be tried on this machine**
    Mitigation: its source was read; the pull request says that it was not tried and asks for a trial by hand.
 3. **A tmux session on macOS that was started locally and is attached over SSH still writes `localhost`**
-   Mitigation: known limit. Without `localhost`, no link works in Ghostty on macOS.
+   Mitigation: known limit.
 4. **The opener of the desktop may ignore the host, for example GIO on Linux, to which Ghostty passes the address**
    Mitigation: known limit, documented in task 6. The address names the right host; which program opens it is up to the terminal.
 

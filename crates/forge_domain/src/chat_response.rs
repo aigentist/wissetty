@@ -331,6 +331,8 @@ pub struct TitleFormat {
     pub timestamp: chrono::DateTime<chrono::Utc>,
     /// Header in the experimental layout, ignored by the default one
     pub header: Option<CallHeader>,
+    /// Absolute path of the file that the subtitle names
+    pub path: Option<PathBuf>,
 }
 
 impl TitleFormat {
@@ -360,6 +362,7 @@ impl TitleFormat {
             category: Category::Info,
             timestamp: Local::now().into(),
             header: None,
+            path: None,
         }
     }
 
@@ -371,6 +374,7 @@ impl TitleFormat {
             category: Category::Action,
             timestamp: Local::now().into(),
             header: None,
+            path: None,
         }
     }
 
@@ -386,6 +390,7 @@ impl TitleFormat {
             category: Category::Error,
             timestamp: Local::now().into(),
             header: None,
+            path: None,
         }
     }
 
@@ -396,6 +401,7 @@ impl TitleFormat {
             category: Category::Debug,
             timestamp: Local::now().into(),
             header: None,
+            path: None,
         }
     }
 
@@ -406,6 +412,7 @@ impl TitleFormat {
             category: Category::Warning,
             timestamp: Local::now().into(),
             header: None,
+            path: None,
         }
     }
 }
@@ -429,6 +436,7 @@ mod tests {
             category: Category::Action,
             timestamp,
             header: None,
+            path: None,
         };
 
         assert_eq!(title.title, "Test Action");
