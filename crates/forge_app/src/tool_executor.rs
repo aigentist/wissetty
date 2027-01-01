@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +6,7 @@ use anyhow::{Context, anyhow};
 use forge_domain::{
     ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
     OutputDisplay, SubagentEvent, ThreadId, TitleFormat, ToolCallContext, ToolCatalog, ToolOutput,
-    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, format_duration,
+    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, absolute_path, format_duration,
 };
 use tokio::sync::mpsc::{Receiver, channel};
 use tokio::sync::{Notify, oneshot};
@@ -333,17 +333,13 @@ impl<
         }
     }
 
-    /// Converts a path to absolute by joining it with the current working
-    /// directory if it's relative
+    /// Returns the absolute path without `.` and `..`, in the form in which
+    /// [`ToolCatalog::to_policy_operation`] names it.
     fn normalize_path(&self, path: String) -> String {
         let env = self.services.get_environment();
-        let path_buf = PathBuf::from(&path);
-
-        if path_buf.is_absolute() {
-            path
-        } else {
-            PathBuf::from(&env.cwd).join(path_buf).display().to_string()
-        }
+        absolute_path(Path::new(&path), &env.cwd)
+            .display()
+            .to_string()
     }
 
     async fn create_temp_file(

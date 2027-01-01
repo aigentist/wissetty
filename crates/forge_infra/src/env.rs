@@ -137,14 +137,14 @@ impl EnvironmentInfra for ForgeEnvironmentInfra {
             .read_global()
             .build()?;
 
-        debug!(config = ?fc, ?ops, "applying app config operations");
+        debug!(?ops, "applying app config operations");
 
         for op in ops {
             apply_config_op(&mut fc, op);
         }
 
         fc.write()?;
-        debug!(config = ?fc, "written config file");
+        debug!("written config file");
 
         // Reset cache so next get_config() re-reads the updated values from
         // disk

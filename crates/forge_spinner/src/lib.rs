@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use colored::Colorize;
 use forge_domain::ConsoleWriter;
+use forge_select::Screen;
 use rand::RngExt;
 
 const TICK_DURATION_MS: u64 = 60;
@@ -15,9 +16,6 @@ const MIN_TERMINAL_WIDTH: usize = 12;
 const WRAP_GUARD_COLUMNS: usize = 8;
 const STATUS_INDENT: &str = "  ";
 const STATUS_SEPARATOR: &str = " · ";
-/// Moves to the start of the row and erases from there to the end of the
-/// screen, so that the status row and rows wrapped by the terminal go too.
-const CLEAR_ROWS: &str = "\r\x1b[J";
 const WRAP_OFF: &str = "\x1b[?7l";
 const WRAP_ON: &str = "\x1b[?7h";
 const RESET_STYLE: &str = "\x1b[0m";
@@ -120,6 +118,11 @@ impl StatusPart {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+fn write_err(printer: &impl ConsoleWriter, text: &str) {
+    let _ = printer.write_err(text.as_bytes());
+    let _ = printer.flush_err();
 }
 
 /// Returns the columns and lines of the terminal.
@@ -248,9 +251,9 @@ fn truncate_texts(texts: Vec<(String, Tone)>, max_width: usize) -> Vec<(String, 
 fn frame(line: &str, status: Option<&str>) -> String {
     match status {
         Some(status) => {
-            format!("{CLEAR_ROWS}{line}\r\n{STATUS_INDENT}{status}\x1b[1A\r")
+            format!("{line}\r\n{STATUS_INDENT}{status}\x1b[1A\r")
         }
-        None => format!("{CLEAR_ROWS}{line}"),
+        None => line.to_string(),
     }
 }
 
@@ -270,7 +273,7 @@ fn frame_with_rows(
         return frame(line, status);
     }
 
-    let mut output = format!("{CLEAR_ROWS}{line}");
+    let mut output = line.to_string();
     if let Some(status) = status {
         output.push_str(&format!("\r\n{STATUS_INDENT}{status}"));
     }
@@ -334,28 +337,24 @@ struct ActiveSpinner<P: ConsoleWriter> {
     started_at: Instant,
     accumulated_elapsed: Duration,
     printer: Arc<P>,
-    /// Held while the rows are drawn or cleared, so that a tick cannot draw
-    /// after `pause` has cleared them.
-    draw: Arc<Mutex<()>>,
+    screen: &'static Screen,
 }
 
 impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
     fn start(
         printer: Arc<P>,
+        screen: &'static Screen,
         accumulated_elapsed: Duration,
         message: String,
         hint: Arc<Mutex<Option<String>>>,
         status: Arc<Mutex<Vec<StatusPart>>>,
-        first_rows: Arc<Mutex<Vec<String>>>,
-        rows: Arc<Mutex<Vec<String>>>,
+        rows: [Arc<Mutex<Vec<String>>>; 2],
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         let stop_signal = Arc::clone(&stop);
         let paused_signal = Arc::clone(&paused);
         let thread_printer = Arc::clone(&printer);
-        let draw = Arc::new(Mutex::new(()));
-        let thread_draw = Arc::clone(&draw);
         let started_at = Instant::now();
 
         let handle = thread::spawn(move || {
@@ -377,18 +376,18 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
                 let hint = lock(&hint).clone();
                 let line = styled_loader_line(tick, &message, hint.as_deref(), elapsed, size.0);
 
-                {
-                    let _draw = lock(&thread_draw);
-                    if !stop_signal.load(Ordering::Acquire)
-                        && !paused_signal.load(Ordering::Acquire)
-                    {
+                let draw = || {
+                    // Checked again, so that nothing is drawn after `pause` has
+                    // cleared the rows
+                    let is_active = !stop_signal.load(Ordering::Acquire)
+                        && !paused_signal.load(Ordering::Acquire);
+                    is_active.then(|| {
                         let status = status_text(&lock(&status), size.0);
-                        let rows = [lock(&first_rows).as_slice(), lock(&rows).as_slice()].concat();
-                        let frame = frame_with_rows(&line, status.as_deref(), &rows, size);
-                        let _ = thread_printer.write_err(frame.as_bytes());
-                        let _ = thread_printer.flush_err();
-                    }
-                }
+                        let rows = rows.each_ref().map(|rows| lock(rows).clone()).concat();
+                        frame_with_rows(&line, status.as_deref(), &rows, size)
+                    })
+                };
+                screen.draw_spinner(draw, |text| write_err(thread_printer.as_ref(), text));
 
                 thread::park_timeout(Duration::from_millis(TICK_DURATION_MS));
             }
@@ -401,7 +400,7 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
             started_at,
             accumulated_elapsed,
             printer,
-            draw,
+            screen,
         }
     }
 }
@@ -412,13 +411,8 @@ impl<P: ConsoleWriter> ActiveSpinner<P> {
     }
 
     fn pause(&self) {
-        {
-            let _draw = lock(&self.draw);
-            let was_paused = self.paused.swap(true, Ordering::AcqRel);
-            if !was_paused {
-                self.clear_rows();
-            }
-        }
+        self.paused.store(true, Ordering::Release);
+        self.clear_rows();
         if let Some(handle) = &self.handle {
             handle.thread().unpark();
         }
@@ -432,8 +426,8 @@ impl<P: ConsoleWriter> ActiveSpinner<P> {
     }
 
     fn clear_rows(&self) {
-        let _ = self.printer.write_err(CLEAR_ROWS.as_bytes());
-        let _ = self.printer.flush_err();
+        self.screen
+            .clear_spinner(|text| write_err(self.printer.as_ref(), text));
     }
 
     fn finish(&mut self) -> Duration {
@@ -452,14 +446,7 @@ impl<P: ConsoleWriter> ActiveSpinner<P> {
 
 impl<P: ConsoleWriter> Drop for ActiveSpinner<P> {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Release);
-        if let Some(handle) = &self.handle {
-            handle.thread().unpark();
-        }
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-        self.clear_rows();
+        self.finish();
     }
 }
 
@@ -511,6 +498,7 @@ pub struct SpinnerManager<P: ConsoleWriter> {
     /// Rows below them, read by the render thread on every tick.
     rows: Arc<Mutex<Vec<String>>>,
     printer: Arc<P>,
+    screen: &'static Screen,
     /// Whether the spinner can be shown, at first if stderr is a terminal. When
     /// false, the spinner thread is never started and no ANSI escape codes are
     /// emitted, keeping piped output clean.
@@ -532,6 +520,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             first_rows: Default::default(),
             rows: Default::default(),
             printer,
+            screen: Screen::shared(),
             is_enabled: std::io::stderr().is_terminal(),
             is_stdout_pipe: is_stdout_pipe(),
         }
@@ -572,12 +561,12 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
 
         let spinner = ActiveSpinner::start(
             self.printer.clone(),
+            self.screen,
             self.accumulated_elapsed,
             word,
             self.hint.clone(),
             self.status.clone(),
-            self.first_rows.clone(),
-            self.rows.clone(),
+            [self.first_rows.clone(), self.rows.clone()],
         );
         self.spinner = Some(spinner);
 
@@ -740,6 +729,14 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         let _ = self.printer.flush_err();
     }
 
+    /// Uses its own screen, so that tests do not affect each other.
+    #[cfg(test)]
+    fn test(printer: Arc<P>) -> Self {
+        let mut spinner = Self::new(printer);
+        spinner.screen = Box::leak(Box::default());
+        spinner
+    }
+
     /// Force terminal detection for testing purposes.
     #[cfg(test)]
     fn set_terminal_for_testing(&mut self, is_terminal: bool) {
@@ -766,7 +763,7 @@ mod tests {
     use std::io::Write;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use forge_domain::ConsoleWriter;
     use pretty_assertions::assert_eq;
@@ -834,7 +831,7 @@ mod tests {
     }
 
     fn fixture_spinner() -> SpinnerManager<DirectPrinter> {
-        SpinnerManager::new(Arc::new(DirectPrinter))
+        SpinnerManager::test(Arc::new(DirectPrinter))
     }
 
     #[test]
@@ -904,7 +901,7 @@ mod tests {
     #[test]
     fn test_spinner_writes_only_messages_when_not_a_terminal() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(false);
 
         fixture_spinner.set_status(fixture_status());
@@ -923,7 +920,7 @@ mod tests {
     #[test]
     fn test_spinner_stays_away_after_output_to_a_pipe() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(true);
         fixture_spinner.is_stdout_pipe = true;
         let wait = || std::thread::sleep(Duration::from_millis(200));
@@ -1076,10 +1073,7 @@ mod tests {
 
         let actual = (frame("line", Some("status")), frame("line", None));
 
-        let expected = (
-            "\r\x1b[Jline\r\n  status\x1b[1A\r".to_string(),
-            "\r\x1b[Jline".to_string(),
-        );
+        let expected = ("line\r\n  status\x1b[1A\r".to_string(), "line".to_string());
         assert_eq!(actual, expected);
     }
 
@@ -1102,9 +1096,9 @@ mod tests {
         ];
 
         let expected = [
-            "\r^[Jline\r\n  status^[?7l\r\none\r\ntwo\r\nthree^[?7h^[4A\r",
-            "\r^[Jline\r\n  status^[?7l\r\none^[?7h^[2A\r",
-            "\r^[Jline^[?7l\r\none\r\ntwo^[?7h^[2A\r",
+            "line\r\n  status^[?7l\r\none\r\ntwo\r\nthree^[?7h^[4A\r",
+            "line\r\n  status^[?7l\r\none^[?7h^[2A\r",
+            "line^[?7l\r\none\r\ntwo^[?7h^[2A\r",
         ]
         .map(String::from);
         assert_eq!(actual, expected);
@@ -1141,14 +1135,14 @@ mod tests {
         let actual = frame_with_rows("line", None, &fixture, (20, 24)).replace('\x1b', "^");
 
         let expected =
-            "\r^[Jline^[?7l\r\n^[2m漢字漢字漢字^[0m^[0m\r\nxxxxxxxxxxxx^[?7h^[2A\r".to_string();
+            "line^[?7l\r\n^[2m漢字漢字漢字^[0m^[0m\r\nxxxxxxxxxxxx^[?7h^[2A\r".to_string();
         assert_eq!(actual, expected);
     }
 
     #[test]
     fn test_spinner_draws_changed_rows_and_removes_them() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(true);
         fixture_spinner.set_rows(fixture_rows());
 
@@ -1176,7 +1170,7 @@ mod tests {
     #[test]
     fn test_spinner_draws_the_first_rows_above_the_others() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(true);
         fixture_spinner.set_rows(vec!["agent".to_string()]);
         fixture_spinner.set_first_rows(vec!["message".to_string()]);
@@ -1193,7 +1187,7 @@ mod tests {
     #[test]
     fn test_spinner_writes_no_rows_while_paused_or_after_reset() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(true);
         fixture_spinner.start(Some("Thinking")).unwrap();
         fixture_spinner.pause();
@@ -1211,15 +1205,23 @@ mod tests {
         assert!(!fixture_printer.output().1.contains("two"));
     }
 
+    /// Waits until the thread of the spinner has drawn, for at most 5 seconds.
+    fn wait_for_frame(printer: &RecordingPrinter) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while printer.output().1.is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn test_spinner_draws_status_and_clears_it_on_pause() {
         let fixture_printer = Arc::new(RecordingPrinter::default());
-        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
         fixture_spinner.set_terminal_for_testing(true);
         fixture_spinner.set_status(fixture_status());
 
         fixture_spinner.start(Some("Thinking")).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
+        wait_for_frame(&fixture_printer);
         fixture_spinner.pause();
         let paused = fixture_printer.output().1;
         std::thread::sleep(Duration::from_millis(200));
@@ -1228,6 +1230,32 @@ mod tests {
         assert!(paused.contains("agent · directory · context"));
         assert!(paused.ends_with("\r\x1b[J"));
         assert_eq!(later, paused);
+    }
+
+    #[test]
+    fn test_spinner_writes_nothing_while_a_question_is_open() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = SpinnerManager::test(fixture_printer.clone());
+        fixture_spinner.set_terminal_for_testing(true);
+        let question = fixture_spinner.screen.open_question();
+
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.pause();
+        fixture_spinner.resume();
+        fixture_spinner.set_message("Compacting").unwrap();
+        fixture_spinner.stop(None).unwrap();
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        let during = fixture_printer.output();
+        drop(question);
+        wait_for_frame(&fixture_printer);
+        drop(fixture_spinner);
+        let after = fixture_printer.output().1;
+
+        let expected = (String::new(), String::new());
+        assert_eq!(during, expected);
+        assert!(after.len() > "\r\x1b[J".len());
+        assert!(after.ends_with("\r\x1b[J"));
     }
 
     #[test]

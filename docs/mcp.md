@@ -25,7 +25,7 @@ A project's `.mcp.json` can start programs on your machine, so Wissetty asks bef
 Below the question you see the settings of every server in the file, such as its command, arguments, environment variables, URL and headers, and whether the file is new or has changed since you accepted it. Scroll a long text with Shift+Up and Shift+Down or the mouse wheel. Control and invisible characters appear as codes such as `\u001b` or `\u{202e}`.
 
 - **Accept:** the servers in the file are used. A project server replaces your own server of the same name.
-- **Reject:** nothing in the file is used. Your own servers stay as they are, also when the file uses one of their names.
+- **Reject:** nothing in the file is used. Your own servers stay as they are, also when the file uses one of their names. This choice is selected at first.
 
 Wissetty remembers both answers in `.mcp_trust.json` in the data directory and asks again when the file changes. If you close the question without an answer, or there is no terminal, for example in a script, the file is not used this time, and Wissetty asks at the next start. To use a project server in a script, accept the file once in a terminal. To change an answer, delete the entry from `.mcp_trust.json`. Your user configuration is always trusted.
 

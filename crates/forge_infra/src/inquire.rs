@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use forge_app::UserInfra;
-use forge_select::{ForgeWidget, TerminalUser};
+use forge_select::{ForgeWidget, Screen, TerminalUser};
 use tokio::sync::Mutex;
 
 pub struct ForgeInquire {
@@ -34,6 +34,7 @@ impl ForgeInquire {
             // The guards belong to the blocking task: if the caller is
             // cancelled, the prompt stays on the screen until it is answered.
             let _guards = (terminal_user, active);
+            let _question = Screen::shared().open_question();
             f()
         })
         .await?
@@ -81,9 +82,11 @@ impl UserInfra for ForgeInquire {
     ) -> Result<Option<T>> {
         let message = message.to_string();
         let details = details.to_string();
+        let last = options.len().saturating_sub(1);
         self.prompt(move || {
             ForgeWidget::select(&message, options)
                 .with_details(details)
+                .with_starting_cursor(last)
                 .prompt()
         })
         .await
@@ -150,6 +153,23 @@ mod tests {
             "second opened",
             "second closed",
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_spinner_cannot_draw_during_a_prompt() {
+        let fixture = ForgeInquire::new();
+
+        let actual = fixture
+            .prompt(|| {
+                let mut output = String::new();
+                Screen::shared().draw_spinner(|| Some("spinner".into()), |text| output += text);
+                Ok(Some(output))
+            })
+            .await
+            .unwrap();
+
+        let expected = Some(String::new());
         assert_eq!(actual, expected);
     }
 
