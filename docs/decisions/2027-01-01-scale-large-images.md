@@ -26,4 +26,4 @@ A PNG, JPEG or WebP above `max_image_size_bytes` is decoded and encoded as a JPE
 
 - Transparent parts become white, and an animated WebP becomes its first picture.
 - A photo that needs more than 256 MiB decoded is refused, for example one with 108 megapixels.
-- GIF, PDF and every other type above the limit stay an error of `read`.
+- A GIF above the limit stays an error of `read`. PDFs have [their own limit](2027-01-01-pdf-as-document.md).

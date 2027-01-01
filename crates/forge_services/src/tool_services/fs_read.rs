@@ -13,10 +13,7 @@ use forge_fs::has_text_extension;
 use crate::image_scale::{can_scale, fit_image};
 use crate::range::resolve_range;
 use crate::utils::assert_absolute_path;
-
-/// Minimum probe size for MIME detection, so short signatures like `%PDF` and
-/// practical ftyp boxes stay complete even for absurdly small image limits
-const PROBE_FLOOR_BYTES: u64 = 64 * 1024;
+use crate::visual_file::{PROBE_BYTES, detect_visual_type, max_pdf_size};
 
 /// Truncates a line to the maximum length if it exceeds the limit. A line
 /// whose bytes were partially discarded by the streaming reader still gets
@@ -36,46 +33,6 @@ fn truncate_line(line: &str, max_length: usize, overflowed: bool) -> String {
     } else {
         line.to_string()
     }
-}
-
-/// Detects the MIME type of a file based on extension and content
-fn detect_mime_type(path: &Path, content: &[u8]) -> String {
-    let extension = path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .map(str::to_ascii_lowercase);
-
-    // Text extensions are authoritative because source files can contain
-    // embedded magic-byte literals that infer would otherwise misclassify.
-    match extension.as_deref() {
-        Some("ipynb") => return "application/json".to_string(),
-        _ if has_text_extension(path) => return "text/plain".to_string(),
-        _ => {}
-    }
-
-    // Try infer crate first (checks magic numbers)
-    if let Some(file_type) = infer::get(content) {
-        return file_type.mime_type().to_string();
-    }
-
-    // Fallback to extension-based detection
-    extension
-        .as_deref()
-        .map(|ext| match ext {
-            "pdf" => "application/pdf",
-            "jpg" | "jpeg" => "image/jpeg",
-            "png" => "image/png",
-            "gif" => "image/gif",
-            "webp" => "image/webp",
-            _ => "text/plain", // Default to text
-        })
-        .unwrap_or("text/plain")
-        .to_string()
-}
-
-/// Checks if a MIME type represents visual content (images or PDFs)
-fn is_visual_content(mime_type: &str) -> bool {
-    mime_type.starts_with("image/") || mime_type == "application/pdf"
 }
 
 /// Validates that file size does not exceed the maximum allowed file size.
@@ -113,8 +70,8 @@ pub async fn assert_file_size<F: FileInfoInfra>(
 /// max_read_lines limit; a wider range is clamped to it. Text files of any
 /// size can be read this way, and a range loads only the requested lines.
 /// Images and PDFs are returned as visual content for the model. A PNG, JPEG or
-/// WebP above the max_image_size_bytes limit is reduced to it, any other visual
-/// content above it is an error.
+/// WebP above the max_image_size_bytes limit is reduced to it, a GIF above it
+/// is an error. PDFs have a higher limit, which max_image_size_bytes can raise.
 pub struct ForgeFsRead<F> {
     infra: Arc<F>,
 }
@@ -166,62 +123,54 @@ impl<F: InfraFsReadService> ForgeFsRead<F> {
 
 impl<F: FileInfoInfra + InfraFsReadService> ForgeFsRead<F> {
     /// Reads an image or PDF with its MIME type and returns nothing for a text
-    /// file. Only images that can be scaled down may be above the limit for
-    /// images.
+    /// file. Only PDFs and images that can be scaled down may be above the
+    /// limit for images.
     async fn load_visual(
         &self,
         path: &Path,
         config: &ForgeConfig,
-    ) -> anyhow::Result<Option<(Vec<u8>, String)>> {
+    ) -> anyhow::Result<Option<(Vec<u8>, &'static str)>> {
         // Known text files stream, so their size does not matter
         if has_text_extension(path) {
             return Ok(None);
         }
 
-        // Classify everything else by a bounded probe. One byte past the
-        // image limit proves that the file is larger than the limit without
-        // a second read.
+        // Classify everything else by a bounded probe. It is long enough to
+        // hold every image within the limit, so those need no second read.
         let probe_len = config
             .max_image_size_bytes
             .saturating_add(1)
-            .max(PROBE_FLOOR_BYTES);
+            .max(PROBE_BYTES);
         let probe = self.infra.read_prefix(path, probe_len).await?;
-        let mime_type = detect_mime_type(path, &probe);
+        let probe_size = probe.len() as u64;
+        let is_complete = probe_size < probe_len;
+        let size = if is_complete {
+            probe_size
+        } else {
+            self.infra.file_size(path).await?.max(probe_size)
+        };
 
-        if !is_visual_content(&mime_type) {
+        let Some(mime_type) = detect_visual_type(path, &probe, size, max_pdf_size(config))? else {
             return Ok(None);
-        }
-        if probe.len() as u64 <= config.max_image_size_bytes {
-            // Within the limit the probe is the whole file
-            return Ok(Some((probe, mime_type)));
-        }
-        if can_scale(&mime_type) {
+        };
+        if can_scale(mime_type) {
             let limit = config.max_file_size_bytes.max(config.max_image_size_bytes);
             assert_file_size(&*self.infra, path, limit).await?;
-            let content = self
-                .infra
-                .read(path)
+        } else if mime_type != "application/pdf" {
+            assert_file_size(&*self.infra, path, config.max_image_size_bytes)
                 .await
-                .with_context(|| format!("Failed to read file from {}", path.display()))?;
-            return Ok(Some((content, mime_type)));
+                .context("Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.")?;
         }
 
-        // The size in the message comes from a stat and is only cosmetic; the
-        // rejection comes from the probe itself.
-        let file_size = self
+        if is_complete {
+            return Ok(Some((probe, mime_type)));
+        }
+        let content = self
             .infra
-            .file_size(path)
+            .read(path)
             .await
-            .unwrap_or(probe.len() as u64);
-        Err(anyhow::anyhow!(
-            "File size ({file_size} bytes) exceeds the maximum allowed size of {} bytes",
-            config.max_image_size_bytes
-        )
-        .context(if mime_type == "application/pdf" {
-            "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
-        } else {
-            "Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
-        }))
+            .with_context(|| format!("Failed to read file from {}", path.display()))?;
+        Ok(Some((content, mime_type)))
     }
 }
 
@@ -247,9 +196,9 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + I
         let config = self.infra.get_config()?;
 
         if let Some((content, mime_type)) = self.load_visual(path, &config).await? {
-            let hash = visual_hash(&content, &mime_type);
-            let image = if can_scale(&mime_type) {
-                fit_image(content, &mime_type, config.max_image_size_bytes).await?
+            let hash = visual_hash(&content, mime_type);
+            let image = if can_scale(mime_type) {
+                fit_image(content, mime_type, config.max_image_size_bytes).await?
             } else {
                 Image::new_bytes(content, mime_type)
             };
@@ -270,7 +219,7 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + I
 
         let config = self.infra.get_config()?;
         if let Some((content, mime_type)) = self.load_visual(path, &config).await? {
-            return Ok(visual_hash(&content, &mime_type));
+            return Ok(visual_hash(&content, mime_type));
         }
         let output = self.read_text(path, None, None, &config).await?;
         Ok(output.info.content_hash)
@@ -403,40 +352,6 @@ mod tests {
         assert_eq!(actual.unwrap_err().to_string(), expected);
     }
 
-    #[test]
-    fn test_detect_mime_type_for_text_files() {
-        let path = Path::new("test.txt");
-        let content = b"Hello, world!";
-        let actual = detect_mime_type(path, content);
-        assert_eq!(actual, "text/plain");
-    }
-
-    #[test]
-    fn test_detect_mime_type_for_typescript_with_embedded_pdf_magic() {
-        let fixture = typescript_with_embedded_pdf_magic();
-        let actual = (
-            fixture.find("%PDF"),
-            detect_mime_type(Path::new("kind.ts"), fixture.as_bytes()),
-        );
-        let expected = (Some(449), "text/plain".to_string());
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_detect_mime_type_prefers_known_text_extensions() {
-        let fixture = [
-            "txt", "md", "rs", "toml", "yaml", "yml", "json", "js", "ts", "py", "sh", "tsx", "jsx",
-            "go", "java", "c", "h", "cpp", "html", "css", "sql", "TSX",
-        ];
-        let content = typescript_with_embedded_pdf_magic();
-        let actual = fixture.map(|extension| {
-            let path = PathBuf::from(format!("source.{extension}"));
-            detect_mime_type(&path, content.as_bytes())
-        });
-        let expected = fixture.map(|_| "text/plain".to_string());
-        assert_eq!(actual, expected);
-    }
-
     #[tokio::test]
     async fn test_fs_read_returns_typescript_with_embedded_pdf_magic_as_text() {
         let path = PathBuf::from("/test/src/media/kind.ts");
@@ -513,111 +428,90 @@ mod tests {
         assert_eq!(actual, expected.info.content_hash);
     }
 
-    #[tokio::test]
-    async fn test_fs_read_refuses_other_large_visual_content() {
-        let infra = Arc::new(MockCompositeService::new());
-        for (path, magic) in [("/test/a.gif", "GIF89a"), ("/test/a.pdf", "%PDF-1.4")] {
-            infra.add_file(PathBuf::from(path), magic.repeat(50_000));
+    fn read_fixture(
+        path: &str,
+        content: String,
+        config: ForgeConfig,
+    ) -> ForgeFsRead<MockCompositeService> {
+        let infra = MockCompositeService::new().with_config(config);
+        infra.add_file(PathBuf::from(path), content);
+        ForgeFsRead::new(Arc::new(infra))
+    }
+
+    fn limits(max_file_size_bytes: u64, max_image_size_bytes: u64) -> ForgeConfig {
+        ForgeConfig {
+            max_file_size_bytes,
+            max_image_size_bytes,
+            ..config_with(2000)
         }
-        let fixture = ForgeFsRead::new(infra);
+    }
+
+    #[tokio::test]
+    async fn test_fs_read_applies_the_pdf_limit() {
+        let path = "/test/document.pdf";
+        let pdf = |size: usize| format!("%PDF-1.4{}", " ".repeat(size - 8));
+        let fixture = [
+            (300_000, limits(1000, 262_144)),
+            (4_500_001, limits(104_857_600, 262_144)),
+            (4_500_001, limits(1000, 5_000_000)),
+        ];
 
         let mut actual = Vec::new();
-        for path in ["/test/a.gif", "/test/a.pdf"] {
-            let error = fixture.read(path.to_string(), None, None).await.err();
-            actual.push(error.unwrap().to_string());
+        for (size, config) in fixture {
+            let output = read_fixture(path, pdf(size), config)
+                .read(path.to_string(), None, None)
+                .await;
+            actual.push(
+                output
+                    .map(|output| {
+                        let image = output.content.as_image().unwrap();
+                        let length = BASE64_STANDARD.decode(image.data()).unwrap().len();
+                        (image.mime_type().clone(), length)
+                    })
+                    .map_err(|error| error.to_string()),
+            );
         }
 
         let expected = vec![
-            "Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.",
-            "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.",
+            Ok(("application/pdf".to_string(), 300_000)),
+            Err("PDF `/test/document.pdf` has 4500001 bytes, more than the limit of 4500000 bytes. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.".to_string()),
+            Ok(("application/pdf".to_string(), 4_500_001)),
         ];
         assert_eq!(actual, expected);
     }
 
-    #[test]
-    fn test_detect_mime_type_for_ipynb() {
-        let fixture = typescript_with_embedded_pdf_magic();
-        let actual = detect_mime_type(Path::new("notebook.ipynb"), fixture.as_bytes());
-        let expected = "application/json";
+    #[tokio::test]
+    async fn test_fs_read_refuses_a_large_gif() {
+        let path = "/test/animation.gif";
+        let fixture = [(8, 3), (300_000, 262_144)];
+
+        let mut actual = Vec::new();
+        for (size, limit) in fixture {
+            let content = format!("GIF89a{}", " ".repeat(size - 6));
+            let error = read_fixture(path, content, limits(104_857_600, limit))
+                .read(path.to_string(), None, None)
+                .await
+                .unwrap_err();
+            actual.push(format!("{error:#}"));
+        }
+
+        let expected = fixture.map(|(size, limit)| {
+            format!("Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.: File size ({size} bytes) exceeds the maximum allowed size of {limit} bytes")
+        });
         assert_eq!(actual, expected);
     }
 
-    #[test]
-    fn test_detect_mime_type_for_png() {
-        let path = Path::new("image.png");
-        // PNG magic number
-        let content = b"\x89PNG\r\n\x1a\n";
-        let actual = detect_mime_type(path, content);
-        assert_eq!(actual, "image/png");
-    }
-
-    #[test]
-    fn test_detect_mime_type_for_pdf_with_magic() {
-        let path = Path::new("document.pdf");
-        // PDF magic number
-        let content = b"%PDF-1.4";
-        let actual = detect_mime_type(path, content);
-        assert_eq!(actual, "application/pdf");
-    }
-
-    #[test]
-    fn test_detect_mime_type_for_jpeg() {
-        let path = Path::new("photo.jpg");
-        // JPEG magic number
-        let content = b"\xFF\xD8\xFF";
-        let actual = detect_mime_type(path, content);
-        assert_eq!(actual, "image/jpeg");
-    }
-
-    #[test]
-    fn test_detect_mime_type_from_content_without_known_extension() {
-        let fixture = [
-            ("document", b"header%PDF-1.4".as_slice()),
-            ("image", b"\x89PNG\r\n\x1a\n".as_slice()),
-            ("photo.unknown", b"\xFF\xD8\xFF".as_slice()),
-            ("archive", b"PK\x03\x04".as_slice()),
-        ];
-        let actual = fixture.map(|(path, content)| detect_mime_type(Path::new(path), content));
-        let expected = [
-            "application/pdf".to_string(),
-            "image/png".to_string(),
-            "image/jpeg".to_string(),
-            "application/zip".to_string(),
-        ];
+    #[tokio::test]
+    async fn test_fs_read_rejects_other_images() {
+        let path = "/test/old.bmp";
+        let fixture = read_fixture(path, "BM\0\0".to_string(), limits(1000, 1000));
+        let actual = fixture
+            .read(path.to_string(), None, None)
+            .await
+            .unwrap_err()
+            .to_string();
+        let expected = "Images of type image/bmp are not supported: `/test/old.bmp`. Use a PNG, JPEG, WebP or GIF image or a PDF.";
         assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_detect_mime_type_uses_extension_fallback() {
-        let fixture = ["document.pdf", "image.png", "photo.jpg", "animation.gif"];
-        let actual = fixture.map(|path| detect_mime_type(Path::new(path), b"not magic bytes"));
-        let expected = [
-            "application/pdf".to_string(),
-            "image/png".to_string(),
-            "image/jpeg".to_string(),
-            "image/gif".to_string(),
-        ];
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_is_visual_content_for_images() {
-        assert!(is_visual_content("image/png"));
-        assert!(is_visual_content("image/jpeg"));
-        assert!(is_visual_content("image/gif"));
-        assert!(is_visual_content("image/webp"));
-    }
-
-    #[test]
-    fn test_is_visual_content_for_pdf() {
-        assert!(is_visual_content("application/pdf"));
-    }
-
-    #[test]
-    fn test_is_visual_content_for_text() {
-        assert!(!is_visual_content("text/plain"));
-        assert!(!is_visual_content("application/json"));
-        assert!(!is_visual_content("text/html"));
     }
 
     #[test]
@@ -800,31 +694,5 @@ mod tests {
             FileInfo::new(1, 2000, 3, compute_hash(source)),
         );
         assert_eq!(actual, expected);
-    }
-
-    #[tokio::test]
-    async fn test_fs_read_extensionless_pdf_over_tiny_image_limit_errors() {
-        // The signature needs to survive the probe, so it sits at the start
-        let path = PathBuf::from("/test/document");
-        let source = "%PDF-1.4".to_string();
-        let infra = Arc::new(
-            MockCompositeService::new().with_config(forge_config::ForgeConfig {
-                max_image_size_bytes: 3,
-                ..config_with(2000)
-            }),
-        );
-        infra.add_file(path.clone(), source.clone());
-        let fixture = ForgeFsRead::new(infra);
-
-        let actual = fixture.read(path.display().to_string(), None, None).await;
-        let error = actual.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
-        );
-        assert_eq!(
-            error.root_cause().to_string(),
-            "File size (8 bytes) exceeds the maximum allowed size of 3 bytes"
-        );
     }
 }

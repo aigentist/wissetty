@@ -7,8 +7,8 @@ Usage:
 - Any lines longer than {{config.maxLineLength}} characters will be truncated
 - Results are returned using rg "" -n format, with line numbers starting at 1
 {{#unless text_only_model}}
-- This tool allows Wissetty to read images (eg PNG, JPG, etc). When reading an image file the contents are presented visually.
-- PDFs, Automatically encoded as base64 and sent as visual content for LLM to analyze pages. Any PDFs larger than {{config.maxImageSize}} bytes will return error
+- This tool allows Wissetty to read PNG, JPEG, WebP and GIF images. When reading an image file the contents are presented visually. A PNG, JPEG or WebP larger than {{config.maxImageSize}} bytes is scaled down. A larger GIF and other image types return an error
+- PDFs are sent as documents for you to analyze the pages. A PDF that is too large returns an error that names the limit
 {{/unless}}
 - Jupyter notebooks (.ipynb files) are read as plain JSON text - you can parse the cell structure, outputs, and embedded content directly from the JSON
 - This tool can only read files, not directories. To read a directory, use an ls command via the `{{tool_names.shell}}` tool.

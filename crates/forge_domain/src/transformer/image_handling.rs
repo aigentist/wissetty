@@ -1,10 +1,10 @@
 use super::Transformer;
-use crate::{Context, ContextMessage};
+use crate::{Context, ContextMessage, Image};
 
 /// Transformer that handles image processing in tool results
 /// Converts image outputs from tool results into separate user messages with
 /// image attachments. For a model without image input, a text note takes the
-/// place of the image.
+/// place of every image and PDF, also of those that the user attached.
 pub struct ImageHandling {
     text_only: bool,
 }
@@ -31,11 +31,27 @@ impl ImageHandling {
     }
 }
 
+fn omitted_note(image: &Image) -> String {
+    format!(
+        "[Image of type {} omitted: this model does not support image input]",
+        image.mime_type()
+    )
+}
+
 impl Transformer for ImageHandling {
     type Value = Context;
 
     fn transform(&mut self, mut value: Self::Value) -> Self::Value {
         let mut images = Vec::new();
+
+        if self.text_only {
+            for message in &mut value.messages {
+                if let ContextMessage::Image(image) = &**message {
+                    let note = omitted_note(image);
+                    **message = ContextMessage::user(note, None);
+                }
+            }
+        }
 
         // Step 1: Replace the image value with a text message
         value
@@ -51,10 +67,7 @@ impl Transformer for ImageHandling {
             .flat_map(|tool_result| tool_result.output.values.iter_mut())
             .for_each(|output_value| match output_value {
                 crate::ToolValue::Image(image) if self.text_only => {
-                    *output_value = crate::ToolValue::Text(format!(
-                        "[Image of type {} omitted: this model does not support image input]",
-                        image.mime_type()
-                    ));
+                    *output_value = crate::ToolValue::Text(omitted_note(image));
                 }
                 crate::ToolValue::Image(image) => {
                     let image = std::mem::take(image);
@@ -89,7 +102,7 @@ mod tests {
     use serde::Serialize;
 
     use super::*;
-    use crate::{Image, ToolCallId, ToolName, ToolOutput, ToolResult, ToolValue};
+    use crate::{ToolCallId, ToolName, ToolOutput, ToolResult, ToolValue};
 
     #[derive(Serialize)]
     struct TransformationSnapshot {
@@ -191,6 +204,43 @@ mod tests {
                 is_error: false,
             },
         }]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_image_handling_replaces_attachments_only_for_text_only_models() {
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("Compare both", None))
+            .add_message(ContextMessage::Image(Image::new_base64(
+                "pdf_data".to_string(),
+                "application/pdf",
+            )))
+            .add_message(ContextMessage::Image(Image::new_base64(
+                "image_data".to_string(),
+                "image/png",
+            )));
+
+        let actual = [true, false].map(|text_only| {
+            ImageHandling::new()
+                .text_only(text_only)
+                .transform(fixture.clone())
+        });
+
+        let note = |mime_type: &str| {
+            ContextMessage::user(
+                format!(
+                    "[Image of type {mime_type} omitted: this model does not support image input]"
+                ),
+                None,
+            )
+        };
+        let expected = [
+            Context::default()
+                .add_message(ContextMessage::user("Compare both", None))
+                .add_message(note("application/pdf"))
+                .add_message(note("image/png")),
+            fixture,
+        ];
         assert_eq!(actual, expected);
     }
 

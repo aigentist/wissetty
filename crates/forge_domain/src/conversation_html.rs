@@ -427,7 +427,7 @@ fn create_conversation_context_section(conversation: &Conversation) -> Element {
                                                 .append(Element::new("pre").text(text)),
                                         ),
                                         crate::ToolValue::Image(image) => {
-                                            Some(Element::new("img").attr("src", image.url()))
+                                            Some(image_element(image))
                                         }
                                         crate::ToolValue::Empty => None,
                                         crate::ToolValue::AI { value, conversation_id } => {
@@ -455,8 +455,12 @@ fn create_conversation_context_section(conversation: &Conversation) -> Element {
                     ContextMessage::Image(image) => {
                         // Image message
                         Element::new("div.message-card.message-user")
-                            .append(Element::new("strong").text("Image Attachment"))
-                            .append(Element::new("img").attr("src", image.url()))
+                            .append(Element::new("strong").text(if image.is_pdf() {
+                                "PDF Attachment"
+                            } else {
+                                "Image Attachment"
+                            }))
+                            .append(image_element(image))
                     }
                 }
             }),
@@ -490,11 +494,43 @@ fn create_conversation_context_section(conversation: &Conversation) -> Element {
     }
 }
 
+/// Shows an image, or a link that saves a PDF. Browsers do not open a data URL
+/// of a link as a page.
+fn image_element(image: &crate::Image) -> Element {
+    if image.is_pdf() {
+        Element::new("a")
+            .attr("href", image.url())
+            .attr("download", "document.pdf")
+            .text("Save PDF")
+    } else {
+        Element::new("img").attr("src", image.url())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use forge_test_kit::json_fixture;
+    use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn test_pdf_is_a_link_and_image_is_shown() {
+        let fixture = ["application/pdf", "image/png"]
+            .map(|mime_type| crate::Image::new_base64("aGVsbG8=".to_string(), mime_type));
+        let actual = fixture.map(|image| image_element(&image).render());
+        let expected = [
+            Element::new("a")
+                .attr("href", "data:application/pdf;base64,aGVsbG8=")
+                .attr("download", "document.pdf")
+                .text("Save PDF")
+                .render(),
+            Element::new("img")
+                .attr("src", "data:image/png;base64,aGVsbG8=")
+                .render(),
+        ];
+        assert_eq!(actual, expected);
+    }
 
     #[tokio::test]
     async fn test_render_conversation_html_snapshot() {

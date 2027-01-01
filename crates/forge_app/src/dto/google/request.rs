@@ -623,6 +623,16 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn test_pdf_is_sent_as_inline_data() {
+        let fixture = forge_domain::Image::new_base64("aGVsbG8=".to_string(), "application/pdf");
+        let actual = serde_json::to_value(Part::from(fixture)).unwrap();
+        let expected = serde_json::json!({
+            "inline_data": {"mime_type": "application/pdf", "data": "aGVsbG8="}
+        });
+        assert_eq!(actual, expected);
+    }
+
     fn thinking_config_fixture(
         model: &str,
         effort: Option<Effort>,

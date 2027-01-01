@@ -520,6 +520,7 @@ impl FromDomain<forge_domain::Context>
         let messages: Vec<Message> = {
             let mut result = Vec::new();
             let mut pending_tool_results: Vec<forge_domain::ContextMessage> = Vec::new();
+            let mut document_count = 0;
 
             for message in context.messages.into_iter() {
                 if message.has_role(forge_domain::Role::System) {
@@ -540,10 +541,14 @@ impl FromDomain<forge_domain::Context>
                         }
 
                         // Convert and add the non-tool message
-                        result.push(
-                            Message::from_domain(message.message)
+                        result.push(match &message.message {
+                            forge_domain::ContextMessage::Image(image) if image.is_pdf() => {
+                                document_count += 1;
+                                pdf_message(image, document_count)?
+                            }
+                            _ => Message::from_domain(message.message)
                                 .with_context(|| "Failed to convert message to Bedrock format")?,
-                        );
+                        });
                     }
                 }
             }
@@ -899,11 +904,9 @@ impl FromDomain<forge_domain::ContextMessage> for aws_sdk_bedrockruntime::types:
                 let image_block = ImageBlock::builder()
                     .format(image_format_from_mime_type(img.mime_type())?)
                     .source(ImageSource::Bytes(Blob::new(
-                        base64::Engine::decode(
-                            &base64::engine::general_purpose::STANDARD,
-                            img.data(),
-                        )
-                        .with_context(|| "Failed to decode base64 image data")?,
+                        BASE64_STANDARD
+                            .decode(img.data())
+                            .with_context(|| "Failed to decode base64 image data")?,
                     )))
                     .build()
                     .map_err(|e| anyhow::anyhow!("Failed to build image block: {}", e))?;
@@ -916,6 +919,37 @@ impl FromDomain<forge_domain::ContextMessage> for aws_sdk_bedrockruntime::types:
             }
         }
     }
+}
+
+/// Builds the user message for a PDF. Bedrock requires a text next to a
+/// document and refuses two documents of the same name in a conversation, so
+/// the name contains the number of the document.
+fn pdf_message(
+    pdf: &forge_domain::Image,
+    number: usize,
+) -> Result<aws_sdk_bedrockruntime::types::Message> {
+    use aws_sdk_bedrockruntime::primitives::Blob;
+    use aws_sdk_bedrockruntime::types::{
+        ContentBlock, ConversationRole, DocumentBlock, DocumentFormat, DocumentSource, Message,
+    };
+
+    let name = format!("document-{number}");
+    let content = BASE64_STANDARD
+        .decode(pdf.data())
+        .context("Failed to decode base64 PDF data")?;
+    let document = DocumentBlock::builder()
+        .format(DocumentFormat::Pdf)
+        .name(&name)
+        .source(DocumentSource::Bytes(Blob::new(content)))
+        .build()
+        .context("Failed to build document block")?;
+
+    Message::builder()
+        .role(ConversationRole::User)
+        .content(ContentBlock::Text(format!("[PDF: {name}]")))
+        .content(ContentBlock::Document(document))
+        .build()
+        .context("Failed to build document message")
 }
 
 /// Maps an image MIME type to the image format that Bedrock requires for an
@@ -1508,6 +1542,43 @@ mod tests {
                 .unwrap();
             assert_eq!(actual, expected);
         }
+    }
+
+    #[test]
+    fn test_pdfs_are_sent_as_documents_with_different_names() {
+        use aws_sdk_bedrockruntime::operation::converse_stream::ConverseStreamInput;
+        use aws_sdk_bedrockruntime::primitives::Blob;
+        use aws_sdk_bedrockruntime::types::{
+            ContentBlock, ConversationRole, DocumentBlock, DocumentFormat, DocumentSource, Message,
+        };
+        use forge_domain::{Context, ContextMessage, Image};
+
+        let pdf =
+            ContextMessage::Image(Image::new_base64("aGVsbG8=".to_string(), "application/pdf"));
+        let fixture = Context::default().add_message(pdf.clone()).add_message(pdf);
+
+        let actual = ConverseStreamInput::from_domain(fixture).unwrap().messages;
+
+        let expected = Some(
+            ["document-1", "document-2"]
+                .map(|name| {
+                    Message::builder()
+                        .role(ConversationRole::User)
+                        .content(ContentBlock::Text(format!("[PDF: {name}]")))
+                        .content(ContentBlock::Document(
+                            DocumentBlock::builder()
+                                .format(DocumentFormat::Pdf)
+                                .name(name)
+                                .source(DocumentSource::Bytes(Blob::new(b"hello")))
+                                .build()
+                                .unwrap(),
+                        ))
+                        .build()
+                        .unwrap()
+                })
+                .to_vec(),
+        );
+        assert_eq!(actual, expected);
     }
 
     #[test]

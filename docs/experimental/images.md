@@ -78,7 +78,7 @@ Show me docs/diagram.png as a Markdown image
 - A local image in an answer is never shown in the [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules), because the agent chooses the file.
 - A file larger than [`max_file_size_bytes`](../configuration.md#limits-for-files-search-and-commands), 100 MiB by default, or an image that needs more than 256 MiB of memory is not shown.
 - An image that cannot be read is left out. The placeholder in the answer stays.
-- A GIF cannot be [attached](../usage.md#attach-files-and-images) with `@[path]`. It is shown when a tool returns it or an answer names it, but only its first picture.
+- Only the first picture of a GIF is shown.
 - If the agent works in [its own worktree](agent-worktree.md), a relative path in its answer still means the directory of the session. Ask for the absolute path to see an image of the worktree.
 - Images in the reasoning of the model and in an old answer that you show again stay placeholders.
 - If you make the window narrower, images that are already there break.

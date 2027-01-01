@@ -1178,7 +1178,7 @@ mod tests {
             let offers_images = requests.iter().map(|request| {
                 let mut tools = request.tools.iter();
                 let read = tools.find(|tool| tool.name == ToolName::new("read"));
-                read.unwrap().description.contains("read images")
+                read.unwrap().description.contains("GIF images")
             });
             actual.push(offers_images.collect::<Vec<_>>());
         }

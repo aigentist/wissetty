@@ -36,7 +36,8 @@ The tools work within limits that you can change in the [configuration](configur
 | --- | --- | --- |
 | Lines a `read` returns | `max_read_lines` | 2000 |
 | Characters per line | `max_line_chars` | 2000 |
-| Largest image or PDF | `max_image_size_bytes` | 262144 (256 KiB) |
+| Largest image | `max_image_size_bytes` | 262144 (256 KiB) |
+| Largest PDF | `max_image_size_bytes`, if it is higher than the default | 4500000 |
 | Lines of one `fs_search` result | `max_search_lines` | 1000 |
 | Bytes of one `fs_search` result | `max_search_result_bytes` | 10240 (10 KiB) |
 | Lines of `shell` output, first and last | `max_stdout_prefix_lines`, `max_stdout_suffix_lines` | 100 |
@@ -58,7 +59,7 @@ Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a 
 
 A `read` with a range loads only the requested lines and streams the rest to count them and to checksum the file, so text files of any size can be read this way. A full read keeps a file above the 100 MiB `max_file_size_bytes` in memory, while a range does not.
 
-Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. For a subagent with a `model` of its own, that model decides, not the one of the main agent. A PNG, JPEG or WebP larger than 256 KiB is [made smaller](usage.md#attach-files-and-images) before it is sent, and a line shows both sizes. A larger PDF or an image in another format, such as GIF, is an error; raise `max_image_size_bytes` to pass it. An image above 100 MiB (`max_file_size_bytes`), or above `max_image_size_bytes` if that is higher, is refused too. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
+PNG, JPEG, WebP and GIF files are sent to the model as images and PDFs as documents, unless the model is known to accept only text. For a subagent with a `model` of its own, that model decides, not the one of the main agent. An SVG is read as text, other image types are an error. A PNG, JPEG or WebP larger than 256 KiB is made smaller before it is sent, and a line shows both sizes. A GIF larger than 256 KiB or a PDF larger than 4,500,000 bytes is an error; raise `max_image_size_bytes` to pass it. An image above 100 MiB (`max_file_size_bytes`), or above `max_image_size_bytes` if that is higher, is refused too. [Attach files and images](usage.md#attach-files-and-images) describes the details and the limits of the providers. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
 
 Many local servers, such as vLLM, do not say whether a model accepts images. `wissetty list model` then shows `[empty]` in the column for images, and the tool sends them. If the server rejects the image, every later request of the conversation fails too. Declare the model as text-only with `input_modalities = ["text"]` in the [model list of the provider](providers.md#configure-custom-endpoints), and start a new conversation if the error stays.
 
