@@ -11,23 +11,23 @@ Fix the tests
   I look for the failing test and compare both of its 
   places.
 
-● Read  src/a.rs                                   TIME
+● Read  src/a.rs
 
-● Read  src/b.rs                                   TIME
+● Read  src/b.rs
 
-● Execute  cargo test                              TIME
+● Execute  cargo test
   │ 0123456789012345678901234567890123456789012345678901234
   │ 56789
   │
   │ failed
   ✗ exit code 101
 
-● search [docs]  query="parser"                    TIME
+● search [docs]  query="parser"
   │ one hit
 
-✗ SAGE  no answer                                  TIME
+✗ SAGE  no answer
 
-● SAGE #1.1 [Agent]                                TIME
+● SAGE #1.1 [Agent]
   │ Compare the parsers
   │ Read both
   │ List the differences

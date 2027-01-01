@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use derive_setters::Setters;
 use forge_domain::{
     CallHeader, CallKind, Category, ChatResponse, ChatResponseContent, SubagentEvent, ThreadId,
@@ -19,8 +19,6 @@ use crate::utils::format_period;
 
 /// Lines of a prompt that are shown without `--verbose`.
 const MAX_LINES: usize = 3;
-/// On a wide terminal the time would stand too far from the name.
-const MAX_WIDTH_WITH_TIME: usize = 100;
 const MIN_PARAMETER_WIDTH: usize = 12;
 const MAX_STYLE_SIZE: usize = 256;
 const RESET_STYLE: &str = "\x1b[0m";
@@ -40,7 +38,7 @@ fn hidden_lines(count: usize) -> String {
 pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
     // The layout leaves the last column free, which `width` does not contain
     let columns = width + 1;
-    let mut layout = ToolLayout::default().time(Some(title.timestamp));
+    let mut layout = ToolLayout::default();
     let is_failure = matches!(title.category, Category::Error | Category::Blocked);
     let text = match title.header.clone() {
         Some(mut header) if header.kind == CallKind::Agent && !is_failure => {
@@ -61,6 +59,26 @@ pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
 /// * `width` - Columns that the rows can use
 pub(crate) fn outcome_rows(category: &Category, text: &str, width: usize) -> Vec<String> {
     let text = ToolLayout::default().outcome_line(0, category, text);
+    wrap_all(&text, width, WrapMode::Words)
+}
+
+/// Returns the last rows of a subagent in the agent view: how long it took,
+/// when it started and when it ended.
+///
+/// # Arguments
+///
+/// * `is_failure` - Whether the subagent failed
+/// * `started_at` - When it started
+/// * `ended_at` - When it ended
+/// * `width` - Columns that the rows can use
+pub(crate) fn end_rows(
+    is_failure: bool,
+    started_at: DateTime<Utc>,
+    ended_at: DateTime<Utc>,
+    width: usize,
+) -> Vec<String> {
+    let layout = ToolLayout::default().started_at(started_at);
+    let text = layout.end_line(is_failure, ended_at, None, width + 1);
     wrap_all(&text, width, WrapMode::Words)
 }
 
@@ -98,8 +116,6 @@ pub struct ToolLayout {
     has_agent_view: bool,
     /// When the turn has started.
     started_at: DateTime<Utc>,
-    /// The time at the end of each header, if they have one.
-    time: Option<DateTime<Utc>>,
     #[setters(skip)]
     subagents: HashMap<ThreadId, Subagent>,
     #[setters(skip)]
@@ -125,7 +141,6 @@ impl Default for ToolLayout {
             with_colors: colored::control::SHOULD_COLORIZE.should_colorize(),
             has_agent_view: false,
             started_at: Utc::now(),
-            time: None,
             subagents: HashMap::new(),
             numbers: AgentNumbers::default(),
             calls: HashMap::new(),
@@ -185,14 +200,29 @@ impl ToolLayout {
     /// * `now` - The current time
     /// * `width` - Columns of the terminal
     pub fn finish(&mut self, id: &str, now: DateTime<Utc>, width: usize) -> String {
-        let duration = (now - self.started_at).to_std().unwrap_or_default();
-        let name = format!("Finished in {}", format_duration(duration));
+        let gap = self.gap();
+        format!("{gap}{}", self.end_line(false, now, Some(id), width))
+    }
+
+    fn end_line(
+        &self,
+        is_failure: bool,
+        now: DateTime<Utc>,
+        id: Option<&str>,
+        width: usize,
+    ) -> String {
+        let duration = format_duration((now - self.started_at).to_std().unwrap_or_default());
+        let (name, look) = if is_failure {
+            let name = format!("Failed after {duration}");
+            (name, Look::new("✗", Color::Red))
+        } else {
+            let name = format!("Finished in {duration}");
+            (name, Look::new("●", Color::Cyan))
+        };
         let header =
             CallHeader::new(CallKind::Read, name).parameters(format_period(self.started_at, now));
-        let look = Look::new("●", Color::Cyan);
-        let (line, rest) = self.header_line(0, look, &header, None, width);
-        let mut text = format!("{}{line}", self.gap());
-        push_details(&mut text, 0, rest.iter().map(String::as_str).chain([id]));
+        let (mut text, rest) = self.header_line(0, look, &header, None, width);
+        push_details(&mut text, 0, rest.iter().map(String::as_str).chain(id));
         text
     }
 
@@ -384,21 +414,13 @@ impl ToolLayout {
         agent: Option<String>,
         width: usize,
     ) -> (String, Vec<String>) {
-        let mut columns = width.saturating_sub(1);
-        let mut time_width = 0;
-        let time = self
-            .time
-            .map(|time| time.with_timezone(&Local).format("%H:%M:%S").to_string());
-        if let Some(time) = &time {
-            columns = columns.min(MAX_WIDTH_WITH_TIME);
-            time_width = time.len() + 2;
-        }
+        let columns = width.saturating_sub(1);
         let indent = "  ".repeat(depth);
         let agent = agent.map(|agent| format!("{agent} · ")).unwrap_or_default();
         let name = one_line(&header.name);
 
         let used = console::measure_text_width(&format!("{indent}{} {agent}{name}", look.sign));
-        let free = columns.saturating_sub(used + 2 + time_width);
+        let free = columns.saturating_sub(used + 2);
         let parameters = header.parameters.as_deref().unwrap_or_default();
         let (first, rest) = split_parameters(parameters, free, detail_width(depth, width));
 
@@ -407,16 +429,11 @@ impl ToolLayout {
         } else {
             format!("  {}", self.paint(&first, look.text))
         };
-        let mut line = format!(
+        let line = format!(
             "{indent}{} {agent}{}{first}",
             self.paint(look.sign, look.color.normal()),
             self.paint(&name, look.name),
         );
-        if let Some(time) = time {
-            let used = used + console::measure_text_width(&first) + time.len();
-            line.push_str(&" ".repeat(columns.saturating_sub(used).max(2)));
-            line.push_str(&self.paint(&time, Style::new().dimmed()));
-        }
         (line, rest)
     }
 
@@ -962,7 +979,7 @@ mod tests {
         let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 31)
             .and_then(|date| date.and_hms_opt(20, 26, 46))
             .unwrap()
-            .and_local_timezone(Local)
+            .and_local_timezone(chrono::Local)
             .unwrap()
             .to_utc();
         let mut fixture = plain().started_at(start);

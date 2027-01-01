@@ -56,8 +56,8 @@ The parser reads the token only once now.
   │ 5f0c7a52-3c1e-4a77-9d0b-6a1f0a2b8c11
 ```
 
-- The header has the name of the tool in bold and its parameters. Parameters that do not fit continue below it. Only the [agent view](agent-view.md) also shows the time of each call.
-- The end of the turn shows how long it took, when it started and ended, and the id of the conversation. The end has a date only if it is on another day.
+- The header has the name of the tool in bold and its parameters. Parameters that do not fit continue below it.
+- The end of the turn shows how long it took, when it started and ended, and the id of the conversation. The end has a date only if it is on another day. In the [agent view](agent-view.md) each subagent ends with the same line without an id, or with `✗ Failed after …` if it failed.
 - `wissetty conversation info <id>` and the preview in the list of `:conversations` start with the time when the conversation was created, when its last turn started and when it was saved last.
 - An empty line stands above each header.
 - Output stands behind `│`. The agent gets it without this sign.

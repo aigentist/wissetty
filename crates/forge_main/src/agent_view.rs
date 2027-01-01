@@ -12,12 +12,12 @@ use forge_markdown_stream::StreamdownRenderer;
 use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts};
 
 use crate::agent_threads::{
-    AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction,
+    AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction, ThreadState,
 };
 use crate::key::Key;
 use crate::stream_renderer::{REASONING_INDENT, reasoning_header};
 use crate::title_display::TitleDisplayExt;
-use crate::tool_layout::{outcome_rows, output_rows, title_rows};
+use crate::tool_layout::{end_rows, outcome_rows, output_rows, title_rows};
 
 /// Shortest time between two redraws of the view.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(100);
@@ -171,6 +171,11 @@ enum Source<'a> {
     Output(OutputPartRef<'a>),
     /// A search that runs for this many seconds.
     Searching(u64),
+    End {
+        is_failure: bool,
+        started_at: DateTime<Utc>,
+        ended_at: DateTime<Utc>,
+    },
 }
 
 fn is_prose(content: &EntryContent) -> bool {
@@ -220,6 +225,14 @@ fn blocks(thread: &AgentThread, has_layout: bool, now: DateTime<Utc>) -> Vec<Blo
         // The last key, because the blocks are sorted by it
         let key = (u64::MAX, 0);
         blocks.push(Block { key, has_gap: false, source: Source::Searching(seconds) });
+    }
+    if let Some(ended_at) = thread.ended_at.filter(|_| has_layout) {
+        let source = Source::End {
+            is_failure: thread.state == ThreadState::Failed,
+            started_at: thread.started_at,
+            ended_at,
+        };
+        blocks.push(Block { key: (u64::MAX, 1), has_gap: true, source });
     }
     blocks
 }
@@ -406,6 +419,11 @@ impl Cache {
                 let elapsed = format_elapsed_time(Duration::from_secs(*seconds));
                 output(&format!("Searching… {elapsed}").dimmed().to_string())
             })),
+            Source::End { is_failure, started_at, ended_at } => {
+                Ok(self.versioned(block.key, 0, || {
+                    end_rows(*is_failure, *started_at, *ended_at, width)
+                }))
+            }
             Source::Output(OutputPartRef::Part(part)) => {
                 Ok(self.versioned(block.key, part.version, || output(&part.text)))
             }
@@ -1103,7 +1121,6 @@ mod tests {
     fn test_view_with_the_tool_layout() {
         let threads = AgentThreads::new(true);
         let mut fixture = Fixture::with_threads(threads, &["Fix the tests"], (60, 40));
-        let local: DateTime<chrono::Local> = fixture.now.into();
         let now = fixture.now;
         let call = |kind, name: &str, parameters: &str| {
             TitleFormat::debug(name)
@@ -1147,8 +1164,34 @@ mod tests {
 
         let actual = fixture.draw().join("\n");
 
-        let actual = actual.replace(&local.format("%H:%M:%S").to_string(), "TIME");
         insta::assert_snapshot!(actual);
+    }
+
+    #[test]
+    fn test_view_ends_with_the_time_of_the_subagent() {
+        let actual = [false, true].map(|is_error| {
+            let threads = AgentThreads::new(true);
+            let mut fixture = Fixture::with_threads(threads, &["Build"], (70, 20));
+            let start = fixture.now;
+            fixture.text("Done");
+            fixture.now += chrono::Duration::seconds(125);
+            fixture.apply(SubagentEvent::Finished { is_error });
+
+            let rows = fixture.draw().join("\n");
+            let (_, end) = rows.split_once("\nDone\n").unwrap();
+            let period = crate::utils::format_period(start, fixture.now);
+            end.replace(&period, "PERIOD")
+                .lines()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+
+        let expected = [
+            "\n● Finished in 2m 5s  PERIOD",
+            "\n✗ Failed after 2m 5s  PERIOD",
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

@@ -112,6 +112,8 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
     fixture.wait_for_text("while [ ! -e go ]");
     let view = fixture.screen();
     std::fs::write(fixture.dir.path().join("work/go"), "").unwrap();
+    // The view of the subagent shows its end too
+    fixture.wait_for_text("Answer of main");
     let actual = turn(&fixture, &[]);
 
     assert!(view.contains("● Execute  echo hidden; exit 3"), "{view}");
