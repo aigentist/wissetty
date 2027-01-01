@@ -95,7 +95,7 @@ Searches file contents with ripgrep. Parameters:
 - `head_limit` and `offset` to page through the results. They count files, or matching lines with `output_mode = "content"`; a matching line and its context lines count as one
 - `multiline` lets a pattern span lines, and `.` match a line break. Without it, `\n` in a pattern is an error
 
-Hidden files, such as those in `.github`, are searched. `.git` and files excluded by `.gitignore`, `.ignore` or the exclude files of Git are left out, unless `path` names them. An empty result tells the agent so.
+Hidden files, such as those in `.github`, are searched. `.git` and files excluded by ignore rules, such as `.gitignore` and `.ignore`, are left out, unless `path` names them. When nothing matches, the result says so.
 
 The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
 

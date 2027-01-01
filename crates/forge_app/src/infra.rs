@@ -348,7 +348,7 @@ pub trait WalkerInfra: Send + Sync {
 /// Reads many files in parallel
 #[async_trait::async_trait]
 pub trait FileVisitorInfra: Send + Sync {
-    /// Visits a file, or all files of a directory except hidden and ignored
+    /// Visits a file, or all files of a directory except `.git` and ignored
     /// ones, on several threads. Returns what the visitors return, in no fixed
     /// order. When the returned future is dropped, the visit stops, also within
     /// a file.

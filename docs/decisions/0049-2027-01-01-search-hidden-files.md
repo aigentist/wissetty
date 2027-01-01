@@ -6,7 +6,7 @@
 
 ## Decision
 
-`fs_search` searches hidden files. `.git` and ignored files stay out unless `path` names them, and an empty result says so.
+`fs_search` searches hidden files. `.git` and ignored files stay out unless `path` names them, and the result says so when nothing matches.
 
 The rest of [0040](0040-2027-01-01-search-filters.md) stays: files are selected with the rules of `rg --glob` and `rg --type`, with these differences:
 

@@ -112,7 +112,6 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
-    use crate::Walker;
 
     fn fixture_files(files: &[&str]) -> Result<TempDir> {
         let dir = tempdir()?;
@@ -137,28 +136,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_visits_the_files_of_the_walker() {
+    async fn test_visits_all_files_except_git_and_ignored_ones() {
         let fixture =
             fixture_files(&["a.txt", "b/c.txt", ".hidden", ".git/config", "b/ignored"]).unwrap();
         std::fs::write(fixture.path().join(".gitignore"), "ignored").unwrap();
 
         let actual = visited(fixture.path().to_path_buf()).await.unwrap();
 
-        let mut expected = Walker::max_all()
-            .cwd(fixture.path().to_path_buf())
-            .get()
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|file| !file.is_dir())
-            .map(|file| {
-                let path = fixture.path().join(&file.path);
-                let text = std::fs::read_to_string(&path).unwrap();
-                (path, text)
-            })
-            .collect::<Vec<_>>();
-        expected.sort();
-        assert_eq!(expected.len(), 4);
+        let expected = [
+            (".gitignore", "ignored"),
+            (".hidden", ".hidden"),
+            ("a.txt", "a.txt"),
+            ("b/c.txt", "b/c.txt"),
+        ]
+        .map(|(path, text)| (fixture.path().join(path), text.to_string()))
+        .to_vec();
         assert_eq!(actual, expected);
     }
 
