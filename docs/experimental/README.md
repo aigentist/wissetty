@@ -22,6 +22,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Agent view](agent-view.md) | You see each subagent in a row and can watch it work | `agent_view` |
 | [Agent for editors](acp.md) | You use Wissetty in the chat of an editor that supports ACP | `acp` |
 | [Tool layout](tool-layout.md) | Clear headers for tools and agents, with their output below | `tool_layout` |
+| [Images from the clipboard](paste-image.md) | Alt+V attaches the image of the clipboard to your message | `paste_image` |
 
 ## Turn an experiment on or off
 
@@ -39,6 +40,7 @@ Experiments ❯
 ▌ [off]  Agent view                      You see each subagent in a row and can watch it work
 ▌ [off]  Agent for editors               You use Wissetty in the chat of an editor that supports ACP
 ▌ [off]  Tool layout                     Clear headers for tools and agents, with their output below
+▌ [off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message
 ```
 
 `Enter` switches the selected experiment and saves the change in your [configuration file](../configuration.md#find-your-configuration) at once. The list stays open until you press `Esc`. In the interactive mode the change applies from your next message. Other sessions that are already running keep their state until you restart them.

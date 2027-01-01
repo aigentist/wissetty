@@ -62,6 +62,32 @@ function _wissetty_bind_keys([Management.Automation.PSModuleInfo]$Previous) {
         if ($viCommand) { $options.ViMode = 'Command' }
         Set-PSReadLineKeyHandler @options
     }
+
+    # An experiment does not take the key from the user. Alt+V in another case is
+    # the key with Shift.
+    $image = Get-PSReadLineKeyHandler -Bound | Where-Object Key -CEQ 'Alt+v'
+    if (-not $image -or $image.Function -eq 'ImageForWissetty') {
+        $options = @{
+            Chord            = 'Alt+v'
+            BriefDescription = 'ImageForWissetty'
+            Description      = 'Attach the image of the clipboard'
+            ScriptBlock      = $ExecutionContext.SessionState.Module.NewBoundScriptBlock({ _wissetty_on_paste_image })
+        }
+        Set-PSReadLineKeyHandler @options
+    }
+}
+
+# Attaches the image of the clipboard at the cursor. The output is its @[path], or
+# a message, or nothing while the experiment is off.
+function _wissetty_on_paste_image {
+    $text = "$(_wissetty_start $Executable powershell, paste-image -Quiet)"
+    if ($text.StartsWith('@[')) {
+        $ReadLine::Insert($text)
+    } elseif ($text) {
+        [Console]::WriteLine()
+        _wissetty_log error $text
+        $ReadLine::InvokePrompt()
+    }
 }
 
 # Does what a key did before

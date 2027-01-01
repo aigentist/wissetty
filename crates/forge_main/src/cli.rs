@@ -178,7 +178,11 @@ pub enum TopLevelCommand {
 
     /// Run as the agent of an editor over the Agent Client Protocol
     /// (experimental).
-    Acp,
+    Acp {
+        /// Sign in to a provider and choose a model in this terminal instead.
+        #[arg(long)]
+        setup: bool,
+    },
 
     /// Suggest shell commands from natural language.
     Suggest {
@@ -521,6 +525,13 @@ pub enum ShellCommandGroup {
         #[arg(long, value_name = "NUMBER")]
         placeholder: Option<usize>,
     },
+
+    /// Save the image of the clipboard and print its @[path], or a message if
+    /// that is not possible.
+    ///
+    /// Used by the shell plugin for its key. Prints nothing while the
+    /// experiment `paste_image` is off.
+    PasteImage,
 }
 
 /// Command group for hooks.
@@ -2107,6 +2118,17 @@ mod tests {
             _ => false,
         };
         assert_eq!(actual, true);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn test_bash_paste_image() {
+        let fixture = Cli::parse_from(["wissetty", "bash", "paste-image"]);
+        let actual = matches!(
+            fixture.subcommands,
+            Some(TopLevelCommand::Bash(ShellCommandGroup::PasteImage))
+        );
+        assert!(actual);
     }
 
     #[cfg(not(windows))]

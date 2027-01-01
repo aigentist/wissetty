@@ -284,3 +284,41 @@ fn test_editor_opens_the_complete_paste() {
     let expected = (format!("see {text}\n{text}\n"), vec![format!("see {text}")]);
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn test_alt_v_attaches_the_image_at_the_cursor() {
+    let Some(mut fixture) = Terminal::new("") else {
+        return;
+    };
+    let answer = |fixture: &Terminal, text: &str| {
+        std::fs::write(fixture.home.path().join("out-paste-image"), text).unwrap();
+    };
+    answer(&fixture, "There is no image.");
+    fixture.send(": see  end\x1b[D\x1b[D\x1b[D\x1b[D\x1bv");
+    fixture.wait_for("There is no image.");
+    answer(&fixture, "@[/tmp/ą b.png]");
+    fixture.send("\x1bv");
+    fixture.wait_for("b.png]");
+    // Without output, as while the experiment is off, the line stays
+    answer(&fixture, "");
+    fixture.send("\x1bv");
+    fixture.run("");
+    let actual = fixture.prompts();
+    let expected = vec!["see @[/tmp/ą b.png] end".to_string()];
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_alt_v_of_the_user_is_kept() {
+    let Some(mut fixture) = Terminal::new("") else {
+        return;
+    };
+    let path = fixture.home.path().join(".zshrc");
+    let config = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, format!("bindkey -s '^[v' 'mine'\n{config}")).unwrap();
+    fixture.run(" exec zsh -d -i");
+    fixture.run(": \x1bv");
+    let actual = fixture.prompts();
+    let expected = vec!["mine".to_string()];
+    assert_eq!(actual, expected);
+}

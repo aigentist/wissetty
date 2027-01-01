@@ -56,4 +56,4 @@ Commands of subagents do not change: they keep the terminal, unless the [agent v
 
 ## Background
 
-[Issue #442](https://github.com/aigentist/wissetty/issues/442), [decision 0044](../decisions/0044-2027-01-01-messages-during-commands.md).
+[Issue #442](https://github.com/aigentist/wissetty/issues/442), [decision 0045](../decisions/0045-2027-01-01-messages-during-commands.md).

@@ -365,6 +365,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub tool_layout: bool,
 
+    /// Experimental: whether Alt+V attaches the image of the clipboard to the
+    /// message, in the interactive mode and in the shells. Defaults to `false`.
+    #[serde(default)]
+    pub paste_image: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -411,6 +416,7 @@ impl ForgeConfig {
             Experiment::AgentView => self.agent_view,
             Experiment::Acp => self.acp,
             Experiment::ToolLayout => self.tool_layout,
+            Experiment::PasteImage => self.paste_image,
         }
     }
 
@@ -431,6 +437,7 @@ impl ForgeConfig {
             Experiment::AgentView => self.agent_view = on,
             Experiment::Acp => self.acp = on,
             Experiment::ToolLayout => self.tool_layout = on,
+            Experiment::PasteImage => self.paste_image = on,
         }
     }
 

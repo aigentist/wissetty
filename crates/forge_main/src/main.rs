@@ -9,7 +9,8 @@ use forge_api::{ForgeAPI, stop_detached_commands};
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_domain::TitleFormat;
 use forge_main::{
-    Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI, clean_up_terminal, migrate_config, run_acp,
+    Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI, clean_up_terminal, ensure_acp_is_on,
+    migrate_config, run_acp,
 };
 
 /// Enables ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console handle.
@@ -133,9 +134,12 @@ async fn run() -> Result<ExitCode> {
     // immediately rather than silently falling back to defaults at runtime.
     let config = ForgeConfig::read().context("Failed to read the Wissetty configuration")?;
 
-    // Before the terminal interface, because stdout belongs to the protocol
-    if matches!(cli.subcommands, Some(TopLevelCommand::Acp)) {
-        return run_acp(config).await.map(|()| ExitCode::SUCCESS);
+    if let Some(TopLevelCommand::Acp { setup }) = cli.subcommands {
+        ensure_acp_is_on(&config)?;
+        // Before the terminal interface, because stdout belongs to the protocol
+        if !setup {
+            return run_acp().await.map(|()| ExitCode::SUCCESS);
+        }
     }
 
     // Only in interactive mode: the shell plugin starts a new process for

@@ -34,6 +34,7 @@ impl Console {
     /// * `prompt` - The prompt to show
     /// * `is_colon_message` - Whether a text after a colon and a space is a
     ///   message and not a command
+    /// * `is_image_key` - Whether Alt+V attaches the image of the clipboard
     ///
     /// # Errors
     ///
@@ -42,10 +43,11 @@ impl Console {
         &self,
         prompt: &mut ForgePrompt,
         is_colon_message: bool,
+        is_image_key: bool,
     ) -> anyhow::Result<AppCommand> {
         loop {
             let mut forge_editor = self.editor.lock().unwrap();
-            let user_input = forge_editor.prompt(prompt)?;
+            let user_input = forge_editor.prompt(prompt, is_image_key)?;
 
             drop(forge_editor);
             match user_input {

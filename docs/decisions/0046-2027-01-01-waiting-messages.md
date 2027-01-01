@@ -1,4 +1,4 @@
-# 0045: The delivery of messages stops while the user changes one
+# 0046: The delivery of messages stops while the user changes one
 
 - **Date:** 2027-01-01
 - **Status:** in force

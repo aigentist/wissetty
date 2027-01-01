@@ -47,8 +47,9 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0041 | 2027-01-01 | [The search cuts long lines around the match](0041-2027-01-01-search-long-lines.md) | in force | [#431](https://github.com/aigentist/wissetty/issues/431) |
 | 0042 | 2027-01-01 | [The result of a subagent names its session in the text](0042-2027-01-01-resumed-subagents.md) | in force | [#443](https://github.com/aigentist/wissetty/issues/443) |
 | 0043 | 2027-01-01 | [A conversation keeps the list of files from its start](0043-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
-| 0044 | 2027-01-01 | [With an experiment, commands give up the terminal for messages](0044-2027-01-01-messages-during-commands.md) | in force | [#442](https://github.com/aigentist/wissetty/issues/442) |
-| 0045 | 2027-01-01 | [The delivery of messages stops while the user changes one](0045-2027-01-01-waiting-messages.md) | in force | [#441](https://github.com/aigentist/wissetty/issues/441) |
+| 0044 | 2026-12-31 | [Alt+V attaches the image of the clipboard, as an experiment](0044-2026-12-31-paste-image.md) | in force | [#386](https://github.com/aigentist/wissetty/issues/386) |
+| 0045 | 2027-01-01 | [With an experiment, commands give up the terminal for messages](0045-2027-01-01-messages-during-commands.md) | in force | [#442](https://github.com/aigentist/wissetty/issues/442) |
+| 0046 | 2027-01-01 | [The delivery of messages stops while the user changes one](0046-2027-01-01-waiting-messages.md) | in force | [#441](https://github.com/aigentist/wissetty/issues/441) |
 
 ## Add a record
 

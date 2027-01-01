@@ -602,6 +602,7 @@ zle -N forge-accept-line
 zle -N forge-completion
 zle -N forge-colon-prefix
 zle -N forge-edit-line
+zle -N forge-paste-image
 if (( ${+ZSH_AUTOSUGGEST_CLEAR_WIDGETS} )) &&
     (( ! ${ZSH_AUTOSUGGEST_CLEAR_WIDGETS[(Ie)forge-accept-line]} )); then
     ZSH_AUTOSUGGEST_CLEAR_WIDGETS+=(forge-accept-line)
@@ -674,6 +675,15 @@ function forge-edit-line() {
     fi
     return $action_status
 }
+function forge-paste-image() {
+    local text="$("$_WISSETTY_BIN" zsh paste-image 2>/dev/null </dev/null)"
+    if [[ "$text" == '@['* ]]; then
+        LBUFFER+="$text"
+        zle -M ""
+    elif [[ -n "$text" ]]; then
+        zle -M -- "$text"
+    fi
+}
 typeset -g _WISSETTY_TAB_WIDGET
 function _forge_capture_tab_widget() {
     [[ -n "$_WISSETTY_TAB_WIDGET" ]] && return 0
@@ -696,6 +706,9 @@ function _forge_apply_keybindings() {
         bindkey -M "$keymap" '^[:' forge-colon-prefix
         bindkey -M "$keymap" '^[;' forge-colon-prefix
         bindkey -M "$keymap" '^[e' forge-edit-line
+        if [[ "$(bindkey -M "$keymap" '^[v')" == *' undefined-key' ]]; then
+            bindkey -M "$keymap" '^[v' forge-paste-image
+        fi
     done
 }
 _forge_apply_keybindings

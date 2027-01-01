@@ -84,6 +84,7 @@ mod tests {
             "[off]  Agent view                      You see each subagent in a row and can watch it work",
             "[off]  Agent for editors               You use Wissetty in the chat of an editor that supports ACP",
             "[off]  Tool layout                     Clear headers for tools and agents, with their output below",
+            "[off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message",
         ];
         assert_eq!(displays(actual), expected);
     }
@@ -112,6 +113,7 @@ mod tests {
             "[off]       Agent view                      You see each subagent in a row and can watch it work",
             "[off]       Agent for editors               You use Wissetty in the chat of an editor that supports ACP",
             "[off]       Tool layout                     Clear headers for tools and agents, with their output below",
+            "[off]       Images from the clipboard       Alt+V attaches the image of the clipboard to your message",
             "[built in]  Alpha                           Always on since 1.3.0",
             "[removed]   Beta                            Removed in 1.4.0: Nobody used it",
         ];

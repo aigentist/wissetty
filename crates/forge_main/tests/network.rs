@@ -118,6 +118,42 @@ fn test_mcp_picker_without_servers_leaves_stdout_empty() {
     assert_eq!(actual, expected);
 }
 
+/// Runs the command behind Alt+V over SSH and without a display
+fn paste_image(is_on: &str) -> (Option<i32>, String) {
+    let dir = tempfile::tempdir().unwrap();
+    fixture_config(dir.path()).unwrap();
+    let fixture = RecordingProxy::start().unwrap();
+    let output = command(&["zsh", "paste-image"], dir.path(), &fixture)
+        .env("WISSETTY_PASTE_IMAGE", is_on)
+        .env("SSH_CONNECTION", "test")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    (output.status.code(), text)
+}
+
+#[test]
+fn test_paste_image_prints_nothing_while_the_experiment_is_off() {
+    let actual = paste_image("false");
+    let expected = (Some(0), String::new());
+    assert_eq!(actual, expected);
+}
+
+// macOS has a clipboard without a display
+#[cfg(target_os = "linux")]
+#[test]
+fn test_paste_image_prints_a_message_without_a_clipboard() {
+    let (status, text) = paste_image("true");
+    let actual = (
+        status,
+        text.starts_with("The clipboard cannot be read: "),
+        text.contains(" Over SSH, "),
+    );
+    let expected = (Some(0), true, true);
+    assert_eq!(actual, expected, "{text}");
+}
+
 #[test]
 fn test_experimental_mcp_commands_are_refused_while_the_experiment_is_off() {
     let dir = tempfile::tempdir().unwrap();
