@@ -438,6 +438,9 @@ impl ToolOperation {
                         .attr("total_lines", truncated_output.total)
                         .attr("display_lines", display_lines);
 
+                    if out.unreadable_files > 0 {
+                        elm = elm.attr("unreadable_files", out.unreadable_files);
+                    }
                     elm = elm.attr("pattern", &input.pattern);
                     elm = elm.attr_if_some("glob", input.glob.as_ref());
                     elm = elm.attr_if_some("file_type", input.file_type.as_ref());
@@ -1312,7 +1315,7 @@ mod tests {
                 glob: Some("*.txt".to_string()),
                 ..Default::default()
             },
-            output: Some(SearchResult { matches }),
+            output: Some(SearchResult { matches, ..Default::default() }),
         };
 
         let env = fixture_environment(); // max_search_lines is 25
@@ -1323,6 +1326,28 @@ mod tests {
             TempContentFiles::default(),
             &env,
             &config,
+            &mut Metrics::default(),
+        );
+
+        insta::assert_snapshot!(to_value(actual));
+    }
+
+    #[test]
+    fn test_fs_search_unreadable_files() {
+        let fixture = ToolOperation::FsSearch {
+            input: forge_domain::FSSearch {
+                path: Some("/home/user/project".to_string()),
+                pattern: "search".to_string(),
+                ..Default::default()
+            },
+            output: Some(SearchResult { unreadable_files: 2, ..Default::default() }),
+        };
+
+        let actual = fixture.into_tool_output(
+            ToolKind::FsSearch,
+            TempContentFiles::default(),
+            &fixture_environment(),
+            &fixture_config(),
             &mut Metrics::default(),
         );
 
@@ -1351,7 +1376,7 @@ mod tests {
                 glob: Some("*.txt".to_string()),
                 ..Default::default()
             },
-            output: Some(SearchResult { matches }),
+            output: Some(SearchResult { matches, ..Default::default() }),
         };
 
         let env = fixture_environment();
@@ -1392,7 +1417,7 @@ mod tests {
                 glob: Some("*.txt".to_string()),
                 ..Default::default()
             },
-            output: Some(SearchResult { matches }),
+            output: Some(SearchResult { matches, ..Default::default() }),
         };
 
         let env = fixture_environment();
@@ -1438,7 +1463,7 @@ mod tests {
                 glob: Some("*.txt".to_string()),
                 ..Default::default()
             },
-            output: Some(SearchResult { matches }),
+            output: Some(SearchResult { matches, ..Default::default() }),
         };
 
         let env = fixture_environment();
@@ -1596,6 +1621,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -1637,7 +1663,7 @@ mod tests {
                 head_limit: Some(15), // Take 15 matches after offset
                 ..Default::default()
             },
-            output: Some(SearchResult { matches }),
+            output: Some(SearchResult { matches, ..Default::default() }),
         };
 
         let env = fixture_environment(); // max_search_lines is 25
@@ -1674,6 +1700,7 @@ mod tests {
                         result: Some(MatchResult::FileMatch),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -1715,6 +1742,7 @@ mod tests {
                         result: Some(MatchResult::Count { count: 12 }),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -1757,6 +1785,7 @@ mod tests {
                         ],
                     }),
                 }],
+                ..Default::default()
             }),
         };
 
@@ -1797,6 +1826,7 @@ mod tests {
                         after_context: vec![],
                     }),
                 }],
+                ..Default::default()
             }),
         };
 
@@ -1836,6 +1866,7 @@ mod tests {
                         ],
                     }),
                 }],
+                ..Default::default()
             }),
         };
 
@@ -1879,6 +1910,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -1922,6 +1954,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -1972,6 +2005,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
 
@@ -2006,6 +2040,7 @@ mod tests {
                         line: "struct User {\n    field: String".to_string(),
                     }),
                 }],
+                ..Default::default()
             }),
         };
 

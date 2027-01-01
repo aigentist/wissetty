@@ -88,12 +88,14 @@ Searches file contents with ripgrep. Parameters:
 
 - `pattern`, a ripgrep regular expression, required. Literal braces need escaping: use `interface\{\}` to find `interface{}` in Go code.
 - `path`, a file or directory to search, by default the directory of the session, which is the current one or that of `-C` or `--sandbox`
-- `glob`, a file name filter such as `*.js` or `**/*.tsx`
-- `type`, a file type such as `js`, `py` or `rust`
+- `glob`, a filter with the syntax of `rg --glob`, such as `*.js`, `*.{ts,tsx}` or `src/**/*.rs`. With `!` it excludes, such as `!*.test.js` or `!vendor`. A glob with a slash is relative to the searched `path`. It never brings back ignored files, and it does not apply when `path` is a file
+- `type`, a file type such as `js`, `py` or `rust`. A file that matches `glob` is searched whatever its type
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`
 - `output_mode`: `files_with_matches`, the default, shows file paths only; `content` shows matching lines; `count` shows match counts per file
 - `head_limit` and `offset` to page through the results
-- `multiline` lets a pattern span lines
+- `multiline` lets a pattern span lines, and `.` match a line break. Without it, `\n` in a pattern is an error
+
+The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
 
 The result is capped at 1000 lines (`max_search_lines`) and 10 KiB (`max_search_result_bytes`); the agent narrows the search when it is truncated.
 

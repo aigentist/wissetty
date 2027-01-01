@@ -168,7 +168,7 @@ mod tests {
     }
 
     fn shown(matches: Vec<Match>) -> String {
-        let result = SearchResult { matches };
+        let result = SearchResult { matches, ..Default::default() };
         let text = format_search(&search("foo"), Some(&result), Path::new("/project"));
         console::strip_ansi_codes(&text).into_owned()
     }

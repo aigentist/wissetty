@@ -68,18 +68,20 @@ impl Content {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, PartialEq)]
 pub struct SearchResult {
     pub matches: Vec<Match>,
+    /// Number of files that were skipped because they could not be read
+    pub unreadable_files: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Match {
     pub path: String,
     pub result: Option<MatchResult>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum MatchResult {
     Error(String),
     Found {

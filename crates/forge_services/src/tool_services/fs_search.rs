@@ -1,16 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, anyhow};
+use anyhow::{Context, anyhow, bail};
 use bstr::ByteSlice;
 use forge_app::{
     FileInfoInfra, FileReaderInfra, FsSearchService, Match, MatchResult, SearchResult, Walker,
     WalkerInfra,
 };
 use forge_domain::{FSSearch, OutputMode};
-use grep_regex::RegexMatcherBuilder;
-use grep_searcher::sinks::UTF8;
+use grep_matcher::Matcher;
+use grep_regex::{ErrorKind, RegexMatcher, RegexMatcherBuilder};
+use grep_searcher::sinks::{Bytes, Lossy};
 use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch};
+use ignore::overrides::{Override, OverrideBuilder};
+use ignore::types::{Types, TypesBuilder};
 
 /// A powerful search tool built on grep-matcher and grep-searcher crates.
 /// Supports regex patterns, file type filtering, output modes, context lines,
@@ -39,246 +42,262 @@ impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> FsSearchService for Forge
             return Err(anyhow!("Path does not exist: {}", search_path.display()));
         }
 
-        // Build regex matcher
-        let matcher = self.build_matcher(&params)?;
+        let matcher = build_matcher(&params)?;
+        let mut searcher = build_searcher(&params);
+        let filter = FileFilter::new(&search_path, &params)?;
 
-        // Get file paths to search
-        let file_paths = self.get_matching_files(&search_path, &params).await?;
-
-        if file_paths.is_empty() {
-            return Ok(None);
-        }
-
-        // Determine output mode (default to FilesWithMatches)
-        let output_mode = params
-            .output_mode
-            .as_ref()
-            .unwrap_or(&OutputMode::FilesWithMatches);
-
-        // Execute search based on output mode
-        let matches = match output_mode {
-            OutputMode::FilesWithMatches => {
-                self.search_files_with_matches(&file_paths, &matcher)
-                    .await?
-            }
-            OutputMode::Content => self.search_content(&file_paths, &matcher, &params).await?,
-            OutputMode::Count => self.search_count(&file_paths, &matcher).await?,
+        // As in ripgrep, the filters do not apply to a file that is named
+        // itself
+        let is_single_file = self.infra.is_file(&search_path).await?;
+        let paths = if is_single_file {
+            vec![search_path]
+        } else {
+            self.walk_directory(&search_path, &filter).await?
         };
 
-        if matches.is_empty() {
+        let mut matches = Vec::new();
+        let mut unreadable_files = 0;
+        for path in &paths {
+            match self.read_text(path).await {
+                Ok(Some(content)) => {
+                    matches.extend(search_file(
+                        &mut searcher,
+                        &matcher,
+                        path,
+                        &content,
+                        &params,
+                    )?);
+                }
+                Ok(None) => {}
+                Err(error) if is_single_file => return Err(error),
+                Err(error) => {
+                    tracing::debug!(path = %path.display(), %error, "Skipped a file in the search");
+                    unreadable_files += 1;
+                }
+            }
+        }
+
+        if matches.is_empty() && unreadable_files == 0 {
             Ok(None)
         } else {
-            Ok(Some(SearchResult { matches }))
+            Ok(Some(SearchResult { matches, unreadable_files }))
         }
     }
 }
 
 impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> ForgeFsSearch<W> {
-    /// Builds a regex matcher from search parameters
-    fn build_matcher(&self, params: &FSSearch) -> anyhow::Result<grep_regex::RegexMatcher> {
-        let mut builder = RegexMatcherBuilder::new();
-
-        // Apply case insensitivity (default to case-sensitive)
-        if params.case_insensitive.unwrap_or(false) {
-            builder.case_insensitive(true);
-        }
-
-        // Apply multiline mode
-        if params.multiline.unwrap_or(false) {
-            builder.multi_line(true);
-            builder.dot_matches_new_line(true);
-        }
-
-        builder
-            .build(&params.pattern)
-            .with_context(|| format!("Invalid regex pattern: {}", params.pattern))
-    }
-
-    /// Gets list of files to search based on glob and file type filters
-    async fn get_matching_files(
+    /// Returns the files of a directory that pass the filter, sorted by path
+    async fn walk_directory(
         &self,
-        search_path: &Path,
-        params: &FSSearch,
+        dir: &Path,
+        filter: &FileFilter,
     ) -> anyhow::Result<Vec<PathBuf>> {
-        // Build type matcher once if file_type is specified (for efficiency)
-        // Filter out empty strings that may arrive from LLM tool calls with
-        // nullable parameters
-        let types_matcher =
-            if let Some(file_type) = params.file_type.as_deref().filter(|s| !s.is_empty()) {
-                use ignore::types::TypesBuilder;
-
-                let mut builder = TypesBuilder::new();
-                builder.add_defaults();
-                builder.select(file_type);
-
-                Some(
-                    builder.build().with_context(|| {
-                        format!("Failed to build type matcher for: {file_type}")
-                    })?,
-                )
-            } else {
-                None
-            };
-
-        let paths = if self.infra.is_file(search_path).await? {
-            vec![search_path.to_path_buf()]
-        } else {
-            self.walk_directory(search_path).await?
-        };
-
-        // Apply file filtering
-        let mut filtered_paths = Vec::new();
-        for path in paths {
-            if self
-                .matches_file_filters(&path, params, types_matcher.as_ref())
-                .await?
-            {
-                filtered_paths.push(path);
-            }
-        }
-
-        Ok(filtered_paths)
-    }
-
-    /// Walks a directory to get all files
-    async fn walk_directory(&self, dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
         let walked_files = self
             .infra
             .walk(Walker::unlimited().cwd(dir.to_path_buf()))
             .await
             .with_context(|| format!("Failed to walk directory '{}'", dir.display()))?;
 
-        let mut paths = Vec::new();
-        for file in walked_files {
-            let path = dir.join(file.path);
-            if self.infra.is_file(&path).await? {
-                paths.push(path);
-            }
-        }
+        let mut paths = walked_files
+            .into_iter()
+            .filter(|file| !file.is_dir() && filter.matches(Path::new(&file.path)))
+            .map(|file| dir.join(file.path))
+            .collect::<Vec<_>>();
+        paths.sort();
 
         Ok(paths)
     }
 
-    /// Checks if a file matches the glob and type filters
-    async fn matches_file_filters(
-        &self,
-        path: &Path,
-        params: &FSSearch,
-        types_matcher: Option<&ignore::types::Types>,
-    ) -> anyhow::Result<bool> {
-        // Must be a file
+    /// Reads a file, or returns nothing if it is binary
+    async fn read_text(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        // Reading a named pipe would block
         if !self.infra.is_file(path).await? {
-            return Ok(false);
+            bail!("Not a readable file: {}", path.display());
+        }
+        if self.infra.is_binary(path).await? {
+            return Ok(None);
+        }
+        self.infra.read(path).await.map(Some)
+    }
+}
+
+/// Selects the files of a directory with the rules of `rg --glob` and
+/// `rg --type`
+struct FileFilter {
+    globs: Override,
+    types: Types,
+}
+
+impl FileFilter {
+    fn new(dir: &Path, params: &FSSearch) -> anyhow::Result<Self> {
+        let glob = params.glob.as_deref().unwrap_or_default();
+        // Paths never start with `./`, so such a glob would match nothing
+        let anchored = if glob.starts_with("./") || glob.starts_with("!./") {
+            glob.replacen("./", "/", 1)
+        } else {
+            glob.to_string()
+        };
+        let mut globs = OverrideBuilder::new(dir);
+        globs
+            .add(&anchored)
+            .with_context(|| format!("Invalid glob pattern: {glob}"))?;
+
+        // Models send an empty string for a parameter that they do not use
+        let file_type = params.file_type.as_deref().unwrap_or_default();
+        let mut types = TypesBuilder::new();
+        types.add_defaults();
+        if !file_type.is_empty() {
+            types.select(file_type);
         }
 
-        // Apply glob filter if provided
-        if let Some(glob_pattern) = &params.glob {
-            let pattern = glob::Pattern::new(glob_pattern)
-                .with_context(|| format!("Invalid glob pattern: {glob_pattern}"))?;
-
-            if let Some(file_name) = path.file_name().and_then(|n| n.to_str()) {
-                if !pattern.matches(file_name) {
-                    return Ok(false);
-                }
-            } else {
-                return Ok(false);
-            }
-        }
-
-        // Apply file type filter if provided (only if glob not specified)
-        if params.glob.is_none()
-            && let Some(types) = types_matcher
-        {
-            return self.matches_file_type(path, types);
-        }
-
-        Ok(true)
+        Ok(Self {
+            globs: globs
+                .build()
+                .with_context(|| format!("Invalid glob pattern: {glob}"))?,
+            types: types
+                .build()
+                .with_context(|| format!("Failed to build type matcher for: {file_type}"))?,
+        })
     }
 
-    /// Checks if a file matches a given file type using ignore crate's type
-    /// definitions
-    fn matches_file_type(&self, path: &Path, types: &ignore::types::Types) -> anyhow::Result<bool> {
-        // Check if the file matches the type
-        let matched = types.matched(path, false).is_whitelist();
+    /// Checks a path relative to the searched directory. A glob that matches
+    /// the file overrides the type, and a glob such as `!vendor` excludes
+    /// everything below that directory.
+    fn matches(&self, path: &Path) -> bool {
+        let in_excluded_dir = path
+            .ancestors()
+            .skip(1)
+            .any(|dir| self.globs.matched(dir, true).is_ignore());
 
-        Ok(matched)
+        let glob = self.globs.matched(path, false);
+
+        !in_excluded_dir
+            && !glob.is_ignore()
+            && (glob.is_whitelist() || !self.types.matched(path, false).is_ignore())
+    }
+}
+
+/// Builds a regex matcher from search parameters
+fn build_matcher(params: &FSSearch) -> anyhow::Result<RegexMatcher> {
+    let mut builder = RegexMatcherBuilder::new();
+    builder
+        .case_insensitive(params.case_insensitive.unwrap_or(false))
+        // `^` and `$` match at every line, as in ripgrep
+        .multi_line(true);
+
+    if params.multiline.unwrap_or(false) {
+        builder.dot_matches_new_line(true);
+    } else {
+        builder.line_terminator(Some(b'\n'));
     }
 
-    /// Searches files and returns only paths that have matches
-    async fn search_files_with_matches(
-        &self,
-        paths: &[PathBuf],
-        matcher: &grep_regex::RegexMatcher,
-    ) -> anyhow::Result<Vec<Match>> {
-        let mut matches = Vec::new();
+    builder.build(&params.pattern).map_err(|error| {
+        let hint = match error.kind() {
+            ErrorKind::NotAllowed(_) => " (set multiline to true to match across lines)",
+            _ => "",
+        };
+        anyhow!(error).context(format!("Invalid regex pattern{hint}: {}", params.pattern))
+    })
+}
 
-        for path in paths {
-            // Skip binary files
-            if self.infra.is_binary(path).await? {
-                continue;
-            }
+/// Builds a searcher from search parameters
+fn build_searcher(params: &FSSearch) -> Searcher {
+    let before = params.context.or(params.before_context).unwrap_or(0);
+    let after = params.context.or(params.after_context).unwrap_or(0);
 
-            let content = self.infra.read(path).await?;
+    SearcherBuilder::new()
+        // The sinks need the line number, also when it is not shown
+        .line_number(true)
+        .multi_line(params.multiline.unwrap_or(false))
+        .before_context(before as usize)
+        .after_context(after as usize)
+        .build()
+}
 
-            // Check if file has any matches
-            let mut has_match = false;
-            Searcher::new().search_slice(
+/// Searches the content of one file and returns its matches in the output mode
+/// of the parameters
+fn search_file(
+    searcher: &mut Searcher,
+    matcher: &RegexMatcher,
+    path: &Path,
+    content: &[u8],
+    params: &FSSearch,
+) -> anyhow::Result<Vec<Match>> {
+    let path = path.to_string_lossy().to_string();
+    let show_line_numbers = params.show_line_numbers.unwrap_or(true);
+    let has_context = [params.context, params.before_context, params.after_context]
+        .into_iter()
+        .flatten()
+        .any(|lines| lines > 0);
+    let mut matches = Vec::new();
+
+    match params
+        .output_mode
+        .as_ref()
+        .unwrap_or(&OutputMode::FilesWithMatches)
+    {
+        OutputMode::FilesWithMatches => {
+            searcher.search_slice(
                 matcher,
-                &content,
-                UTF8(|_, _| {
-                    // Found a match, set flag and stop searching
-                    has_match = true;
+                content,
+                Bytes(|_, _| {
+                    matches
+                        .push(Match { path: path.clone(), result: Some(MatchResult::FileMatch) });
+                    // One match is enough
                     Ok(false)
                 }),
             )?;
-
-            if has_match {
-                matches.push(Match {
-                    path: path.to_string_lossy().to_string(),
-                    result: Some(MatchResult::FileMatch),
-                });
+        }
+        OutputMode::Count => {
+            let mut count = 0;
+            if searcher.multi_line_with_matcher(matcher) {
+                // The searcher joins adjacent matches, so count them here. An
+                // empty match after the last line is not a match in a line.
+                matcher.find_iter(content, |found| {
+                    count += usize::from(found.start() < content.len());
+                    true
+                })?;
+            } else {
+                searcher.search_slice(
+                    matcher,
+                    content,
+                    Bytes(|_, _| {
+                        count += 1;
+                        Ok(true)
+                    }),
+                )?;
+            }
+            if count > 0 {
+                matches.push(Match { path, result: Some(MatchResult::Count { count }) });
             }
         }
-
-        Ok(matches)
-    }
-
-    /// Searches files and returns match counts per file
-    async fn search_count(
-        &self,
-        paths: &[PathBuf],
-        matcher: &grep_regex::RegexMatcher,
-    ) -> anyhow::Result<Vec<Match>> {
-        let mut matches = Vec::new();
-
-        for path in paths {
-            // Skip binary files
-            if self.infra.is_binary(path).await? {
-                continue;
-            }
-
-            let content = self.infra.read(path).await?;
-            let mut count = 0usize;
-
-            Searcher::new().search_slice(
+        OutputMode::Content if has_context => {
+            let mut sink = ContextSink::new(path, show_line_numbers);
+            searcher.search_slice(matcher, content, &mut sink)?;
+            matches = sink.into_matches();
+        }
+        OutputMode::Content => {
+            searcher.search_slice(
                 matcher,
-                &content,
-                UTF8(|_, _| {
-                    count += 1;
+                content,
+                // With `multiline` a block can have several lines
+                Lossy(|first_line, block| {
+                    for (line_number, line) in (first_line as usize..).zip(block.lines()) {
+                        matches.push(Match {
+                            path: path.clone(),
+                            result: Some(MatchResult::Found {
+                                line_number: show_line_numbers.then_some(line_number),
+                                line: line.trim_end().to_string(),
+                            }),
+                        });
+                    }
                     Ok(true)
                 }),
             )?;
-
-            if count > 0 {
-                matches.push(Match {
-                    path: path.to_string_lossy().to_string(),
-                    result: Some(MatchResult::Count { count }),
-                });
-            }
         }
-
-        Ok(matches)
     }
+
+    Ok(matches)
 }
 
 /// Custom sink for capturing matches with context lines.
@@ -322,38 +341,24 @@ impl ContextSink {
         }
     }
 
-    fn into_matches(mut self, has_context: bool) -> Vec<Match> {
-        // If we have a pending match, flush it
-        if let Some((line_num, line)) = self.current_match.take() {
-            if has_context {
-                self.matches.push(Match {
-                    path: self.path.clone(),
-                    result: Some(MatchResult::ContextMatch {
-                        line_number: if self.show_line_numbers {
-                            Some(line_num)
-                        } else {
-                            None
-                        },
-                        line,
-                        before_context: self.before_context.clone(),
-                        after_context: self.current_after_context.clone(),
-                    }),
-                });
-            } else {
-                self.matches.push(Match {
-                    path: self.path.clone(),
-                    result: Some(MatchResult::Found {
-                        line_number: if self.show_line_numbers {
-                            Some(line_num)
-                        } else {
-                            None
-                        },
-                        line,
-                    }),
-                });
-            }
-        }
+    fn into_matches(mut self) -> Vec<Match> {
+        self.flush();
         self.matches
+    }
+
+    /// Stores the pending match, which now has all its context
+    fn flush(&mut self) {
+        if let Some((line_number, line)) = self.current_match.take() {
+            self.matches.push(Match {
+                path: self.path.clone(),
+                result: Some(MatchResult::ContextMatch {
+                    line_number: self.show_line_numbers.then_some(line_number),
+                    line,
+                    before_context: std::mem::take(&mut self.before_context),
+                    after_context: std::mem::take(&mut self.current_after_context),
+                }),
+            });
+        }
     }
 }
 
@@ -361,27 +366,7 @@ impl Sink for ContextSink {
     type Error = std::io::Error;
 
     fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
-        // If we have a pending match, save it first (it's now complete with all
-        // after context)
-        if let Some((line_num, line)) = self.current_match.take() {
-            self.matches.push(Match {
-                path: self.path.clone(),
-                result: Some(MatchResult::ContextMatch {
-                    line_number: if self.show_line_numbers {
-                        Some(line_num)
-                    } else {
-                        None
-                    },
-                    line,
-                    before_context: self.before_context.clone(),
-                    after_context: self.current_after_context.clone(),
-                }),
-            });
-
-            // Clear contexts now that we've used them
-            self.before_context.clear();
-            self.current_after_context.clear();
-        }
+        self.flush();
 
         // Store the current match (before_context is already accumulated,
         // after_context will be added via context() calls)
@@ -415,82 +400,6 @@ impl Sink for ContextSink {
     }
 }
 
-impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> ForgeFsSearch<W> {
-    /// Searches files and returns matching lines with content
-    async fn search_content(
-        &self,
-        paths: &[PathBuf],
-        matcher: &grep_regex::RegexMatcher,
-        params: &FSSearch,
-    ) -> anyhow::Result<Vec<Match>> {
-        let show_line_numbers = params.show_line_numbers.unwrap_or(true);
-
-        // Check if context lines are requested
-        let has_context = params.context.is_some()
-            || params.before_context.is_some()
-            || params.after_context.is_some();
-
-        // Configure searcher with context lines
-        let mut searcher_builder = SearcherBuilder::new();
-        searcher_builder.line_number(true); // Always enable line numbers for the searcher
-
-        // Determine context lines
-        if let Some(context) = params.context {
-            searcher_builder.before_context(context as usize);
-            searcher_builder.after_context(context as usize);
-        } else {
-            if let Some(before) = params.before_context {
-                searcher_builder.before_context(before as usize);
-            }
-            if let Some(after) = params.after_context {
-                searcher_builder.after_context(after as usize);
-            }
-        }
-
-        let mut searcher = searcher_builder.build();
-        let mut all_matches = Vec::new();
-
-        for path in paths {
-            // Skip binary files
-            if self.infra.is_binary(path).await? {
-                continue;
-            }
-
-            let content = self.infra.read(path).await?;
-            let path_string = path.to_string_lossy().to_string();
-
-            if has_context {
-                // Use custom sink to capture context lines
-                let mut sink = ContextSink::new(path_string.clone(), show_line_numbers);
-                searcher.search_slice(matcher, &content, &mut sink)?;
-                all_matches.extend(sink.into_matches(true));
-            } else {
-                // Use simple UTF8 sink for matches without context
-                searcher.search_slice(
-                    matcher,
-                    &content,
-                    UTF8(|line_num, line| {
-                        all_matches.push(Match {
-                            path: path_string.clone(),
-                            result: Some(MatchResult::Found {
-                                line_number: if show_line_numbers {
-                                    Some(line_num as usize)
-                                } else {
-                                    None
-                                },
-                                line: line.trim_end().to_string(),
-                            }),
-                        });
-                        Ok(true)
-                    }),
-                )?;
-            }
-        }
-
-        Ok(all_matches)
-    }
-}
-
 #[cfg(test)]
 mod test {
     use std::collections::HashSet;
@@ -498,10 +407,14 @@ mod test {
 
     use forge_app::{WalkedFile, Walker};
     use forge_domain::{FSSearch, OutputMode};
+    use pretty_assertions::assert_eq;
     use tokio::fs;
 
     use super::*;
     use crate::utils::TempDir;
+
+    const UNREADABLE: &str = "unreadable.txt";
+    const UNREADABLE_IN_BINARY_CHECK: &str = "unreadable_in_binary_check";
 
     // Mock infrastructure for testing
     struct MockInfra {
@@ -536,6 +449,9 @@ mod test {
         }
 
         async fn read(&self, path: &Path) -> anyhow::Result<Vec<u8>> {
+            if path.ends_with(UNREADABLE) {
+                bail!("Permission denied");
+            }
             fs::read(path)
                 .await
                 .with_context(|| format!("Failed to read file '{}'", path.display()))
@@ -562,6 +478,9 @@ mod test {
         }
 
         async fn is_binary(&self, path: &Path) -> anyhow::Result<bool> {
+            if path.ends_with(UNREADABLE_IN_BINARY_CHECK) {
+                bail!("Permission denied");
+            }
             let ext = path.extension().and_then(|s| s.to_str());
             Ok(self.binary_exts.contains(ext.unwrap_or("")))
         }
@@ -579,21 +498,21 @@ mod test {
     impl WalkerInfra for MockInfra {
         async fn walk(&self, config: Walker) -> anyhow::Result<Vec<WalkedFile>> {
             let mut files = Vec::new();
-            let metadata = tokio::fs::metadata(&config.cwd).await?;
-            if metadata.is_dir() {
-                let mut entries = tokio::fs::read_dir(&config.cwd).await?;
-                while let Some(entry) = entries.next_entry().await? {
-                    let path = entry.path();
-                    if path.is_file() {
-                        let relative_path = path
+            for entry in ignore::WalkBuilder::new(&config.cwd)
+                .sort_by_file_path(|a, b| b.cmp(a))
+                .build()
+            {
+                let entry = entry?;
+                if entry.path().is_file() {
+                    files.push(WalkedFile {
+                        path: entry
+                            .path()
                             .strip_prefix(&config.cwd)?
                             .to_string_lossy()
-                            .to_string();
-                        let file_name = path.file_name().map(|n| n.to_string_lossy().to_string());
-                        let size = entry.metadata().await?.len();
-
-                        files.push(WalkedFile { path: relative_path, file_name, size });
-                    }
+                            .to_string(),
+                        file_name: Some(entry.file_name().to_string_lossy().to_string()),
+                        size: entry.metadata()?.len(),
+                    });
                 }
             }
             Ok(files)
@@ -1038,5 +957,408 @@ mod test {
             }
             _ => panic!("Expected Found, got {:?}", result.matches[0].result),
         }
+    }
+
+    /// Creates a directory with the files, given as relative path and content
+    fn fixture_files(files: &[(&str, &[u8])]) -> anyhow::Result<TempDir> {
+        let dir = TempDir::new()?;
+        for (path, content) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().context("No parent directory")?)?;
+            std::fs::write(path, content)?;
+        }
+        Ok(dir)
+    }
+
+    /// Searches the directory and returns the result with relative paths
+    async fn search(dir: &TempDir, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
+        let path = dir.path().join(params.path.unwrap_or_default());
+        let params = FSSearch { path: Some(path.to_string_lossy().to_string()), ..params };
+        let result = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+            .search(params)
+            .await?;
+
+        Ok(result.map(|mut result| {
+            for item in &mut result.matches {
+                item.path = Path::new(&item.path)
+                    .strip_prefix(dir.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+            }
+            result
+        }))
+    }
+
+    async fn search_paths(dir: &TempDir, params: FSSearch) -> Vec<String> {
+        search(dir, params)
+            .await
+            .unwrap()
+            .unwrap_or_default()
+            .matches
+            .into_iter()
+            .map(|item| item.path)
+            .collect()
+    }
+
+    fn found(path: &str, line_number: usize, line: &str) -> Match {
+        Match {
+            path: path.to_string(),
+            result: Some(MatchResult::Found {
+                line_number: Some(line_number),
+                line: line.to_string(),
+            }),
+        }
+    }
+
+    fn file_match(path: &str) -> Match {
+        Match { path: path.to_string(), result: Some(MatchResult::FileMatch) }
+    }
+
+    fn count(path: &str, count: usize) -> Match {
+        Match {
+            path: path.to_string(),
+            result: Some(MatchResult::Count { count }),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_glob_selects_files_like_ripgrep() {
+        let fixture = fixture_files(&[
+            ("a.rs", b"needle"),
+            ("b.ts", b"needle"),
+            ("src/c.rs", b"needle"),
+            ("src/deep/d.ts", b"needle"),
+        ])
+        .unwrap();
+        let all = vec!["a.rs", "b.ts", "src/c.rs", "src/deep/d.ts"];
+        let cases = [
+            ("", None, all.clone()),
+            ("*", None, all.clone()),
+            ("*.{rs,ts}", None, all),
+            ("*.rs", None, vec!["a.rs", "src/c.rs"]),
+            ("**/*.rs", None, vec!["a.rs", "src/c.rs"]),
+            ("src/**/*.rs", None, vec!["src/c.rs"]),
+            ("src/**", None, vec!["src/c.rs", "src/deep/d.ts"]),
+            ("./src/**", None, vec!["src/c.rs", "src/deep/d.ts"]),
+            ("/a.rs", None, vec!["a.rs"]),
+            ("!*.rs", None, vec!["b.ts", "src/deep/d.ts"]),
+            ("!src", None, vec!["a.rs", "b.ts"]),
+            ("!./src/**", None, vec!["a.rs", "b.ts"]),
+            ("!a.rs", Some("rust"), vec!["src/c.rs"]),
+            ("", Some("rust"), vec!["a.rs", "src/c.rs"]),
+            ("*.ts", Some("rust"), vec!["b.ts", "src/deep/d.ts"]),
+        ];
+
+        for (glob, file_type, expected) in cases {
+            let actual = search_paths(
+                &fixture,
+                FSSearch {
+                    pattern: "needle".to_string(),
+                    glob: Some(glob.to_string()),
+                    file_type: file_type.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_eq!(actual, expected, "glob: {glob}, type: {file_type:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_glob_is_relative_to_the_searched_directory() {
+        let fixture =
+            fixture_files(&[("sub/src/a.rs", b"needle"), ("sub/b.rs", b"needle")]).unwrap();
+
+        let actual = search_paths(
+            &fixture,
+            FSSearch {
+                pattern: "needle".to_string(),
+                path: Some("sub".to_string()),
+                glob: Some("src/**".to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        let expected = vec!["sub/src/a.rs"];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_invalid_glob_is_an_error() {
+        let fixture = fixture_files(&[("a.rs", b"needle")]).unwrap();
+
+        for path in [None, Some("a.rs".to_string())] {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: "needle".to_string(),
+                    path,
+                    glob: Some("{a,b".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+
+            let expected = "Invalid glob pattern: {a,b";
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_filters_do_not_apply_to_a_file_as_path() {
+        let fixture = fixture_files(&[("a.rs", b"needle")]).unwrap();
+
+        for (glob, file_type) in [(Some("*.ts"), None), (None, Some("py"))] {
+            let actual = search_paths(
+                &fixture,
+                FSSearch {
+                    pattern: "needle".to_string(),
+                    path: Some("a.rs".to_string()),
+                    glob: glob.map(str::to_string),
+                    file_type: file_type.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            let expected = vec!["a.rs"];
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_multiline_matches_across_lines() {
+        // The two matches are adjacent, so the searcher reports them as one
+        // block
+        let fixture = fixture_files(&[("m.txt", b"zero\none\ntwo\none\ntwo\n")]).unwrap();
+        let cases = [
+            (OutputMode::FilesWithMatches, vec![file_match("m.txt")]),
+            (OutputMode::Count, vec![count("m.txt", 2)]),
+            (
+                OutputMode::Content,
+                vec![
+                    found("m.txt", 2, "one"),
+                    found("m.txt", 3, "two"),
+                    found("m.txt", 4, "one"),
+                    found("m.txt", 5, "two"),
+                ],
+            ),
+        ];
+
+        for (output_mode, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: "one.two".to_string(),
+                    output_mode: Some(output_mode),
+                    multiline: Some(true),
+                    // Models send zero for no context
+                    context: Some(0),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult { matches, ..Default::default() });
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_multiline_counts_like_ripgrep() {
+        let fixture = fixture_files(&[
+            ("blank.txt", b"header\n\nfooter\n"),
+            ("no_newline.txt", b"end end"),
+            ("words.txt", b"foo foo\nbar\n"),
+        ])
+        .unwrap();
+        let cases = [
+            ("^$", vec![count("blank.txt", 1)]),
+            (r"^\s*$", vec![count("blank.txt", 1)]),
+            (r"er\s*$", vec![count("blank.txt", 2)]),
+            ("end", vec![count("no_newline.txt", 1)]),
+            (r"\bfoo\s+\b", vec![count("words.txt", 2)]),
+        ];
+
+        for (pattern, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: pattern.to_string(),
+                    output_mode: Some(OutputMode::Count),
+                    multiline: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult { matches, ..Default::default() });
+            assert_eq!(actual, expected, "pattern: {pattern}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_line_anchors_match_at_every_line() {
+        let fixture = fixture_files(&[("m.txt", b"one\ntwo\nthree\n")]).unwrap();
+
+        for multiline in [None, Some(true)] {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: "^two$".to_string(),
+                    output_mode: Some(OutputMode::Content),
+                    multiline,
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult {
+                matches: vec![found("m.txt", 2, "two")],
+                ..Default::default()
+            });
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_newline_in_pattern_without_multiline_is_an_error() {
+        let fixture = fixture_files(&[("m.txt", b"one\ntwo\n")]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch { pattern: r"one\ntwo".to_string(), ..Default::default() },
+        )
+        .await
+        .unwrap_err();
+
+        let expected = concat!(
+            r"Invalid regex pattern (set multiline to true to match across lines): one\ntwo: ",
+            r#"the literal "\n" is not allowed in a regex"#
+        );
+        assert_eq!(format!("{actual:#}"), expected);
+    }
+
+    #[tokio::test]
+    async fn test_line_in_another_encoding() {
+        let fixture =
+            fixture_files(&[("latin.txt", b"hit \xb1\xea\n"), ("ok.txt", b"hit ok\n")]).unwrap();
+        let cases = [
+            (
+                OutputMode::FilesWithMatches,
+                vec![file_match("latin.txt"), file_match("ok.txt")],
+            ),
+            (
+                OutputMode::Count,
+                vec![count("latin.txt", 1), count("ok.txt", 1)],
+            ),
+            (
+                OutputMode::Content,
+                vec![
+                    found("latin.txt", 1, "hit \u{fffd}\u{fffd}"),
+                    found("ok.txt", 1, "hit ok"),
+                ],
+            ),
+        ];
+
+        for (output_mode, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: "hit".to_string(),
+                    output_mode: Some(output_mode),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult { matches, ..Default::default() });
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unreadable_files_are_counted() {
+        let fixture = fixture_files(&[
+            (UNREADABLE, b"hit"),
+            (UNREADABLE_IN_BINARY_CHECK, b"hit"),
+            ("ok.txt", b"hit"),
+        ])
+        .unwrap();
+        let cases = [("hit", vec![file_match("ok.txt")]), ("absent", vec![])];
+
+        for (pattern, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch { pattern: pattern.to_string(), ..Default::default() },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult { matches, unreadable_files: 2 });
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unreadable_files_outside_the_glob_are_not_counted() {
+        let fixture = fixture_files(&[(UNREADABLE, b"hit"), ("ok.rs", b"hit")]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit".to_string(),
+                glob: Some("*.rs".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let expected =
+            Some(SearchResult { matches: vec![file_match("ok.rs")], ..Default::default() });
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_unreadable_file_as_path_is_an_error() {
+        let fixture = fixture_files(&[(UNREADABLE, b"hit")]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit".to_string(),
+                path: Some(UNREADABLE.to_string()),
+                ..Default::default()
+            },
+        )
+        .await;
+
+        assert!(actual.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_matches_are_sorted_by_path() {
+        // The walk of the mock returns the files in reverse order
+        let fixture =
+            fixture_files(&[("b.txt", b"hit"), ("a.txt", b"hit"), ("a/c.txt", b"hit")]).unwrap();
+
+        let actual = search_paths(
+            &fixture,
+            FSSearch { pattern: "hit".to_string(), ..Default::default() },
+        )
+        .await;
+
+        let expected = vec!["a/c.txt", "a.txt", "b.txt"];
+        assert_eq!(actual, expected);
     }
 }

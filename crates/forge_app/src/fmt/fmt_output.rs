@@ -268,6 +268,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
         let env = fixture_environment();
@@ -291,6 +292,7 @@ mod tests {
                     path: "file1.txt".to_string(),
                     result: Some(MatchResult::Error("Permission denied".to_string())),
                 }],
+                ..Default::default()
             }),
         };
         let env = fixture_environment();
