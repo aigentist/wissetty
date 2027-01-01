@@ -48,6 +48,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0042 | 2027-01-01 | [The result of a subagent names its session in the text](0042-2027-01-01-resumed-subagents.md) | in force | [#443](https://github.com/aigentist/wissetty/issues/443) |
 | 0043 | 2027-01-01 | [A conversation keeps the list of files from its start](0043-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
 | 0044 | 2027-01-01 | [With an experiment, commands give up the terminal for messages](0044-2027-01-01-messages-during-commands.md) | in force | [#442](https://github.com/aigentist/wissetty/issues/442) |
+| 0045 | 2027-01-01 | [The delivery of messages stops while the user changes one](0045-2027-01-01-waiting-messages.md) | in force | [#441](https://github.com/aigentist/wissetty/issues/441) |
 
 ## Add a record
 
