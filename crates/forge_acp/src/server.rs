@@ -7,11 +7,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    self, AgentCapabilities, CancelNotification, CloseSessionRequest, CloseSessionResponse,
-    Implementation, InitializeRequest, InitializeResponse, McpCapabilities, NewSessionRequest,
-    NewSessionResponse, PermissionOption, PermissionOptionId, PromptRequest, PromptResponse,
-    RequestPermissionOutcome, RequestPermissionRequest, SessionCapabilities,
-    SessionCloseCapabilities, SessionId, SessionNotification, SessionUpdate, ToolCallUpdate,
+    self, AgentCapabilities, AuthMethod, AuthMethodTerminal, CancelNotification,
+    CloseSessionRequest, CloseSessionResponse, Implementation, InitializeRequest,
+    InitializeResponse, McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption,
+    PermissionOptionId, PromptRequest, PromptResponse, RequestPermissionOutcome,
+    RequestPermissionRequest, SessionCapabilities, SessionCloseCapabilities, SessionId,
+    SessionNotification, SessionUpdate, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, Client as ClientRole, Error, Stdio};
 use anyhow::Context;
@@ -53,8 +54,8 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .v1()
         .name("wissetty")
         .on_receive_request(
-            async move |_request: InitializeRequest, responder, _connection| {
-                responder.respond(initialize_response(&version))
+            async move |request: InitializeRequest, responder, _connection| {
+                responder.respond(initialize_response(&version, &request))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -122,7 +123,8 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
         .await
 }
 
-fn initialize_response(version: &str) -> InitializeResponse {
+fn initialize_response(version: &str, request: &InitializeRequest) -> InitializeResponse {
+    let has_terminal = request.client_capabilities.auth.terminal;
     InitializeResponse::new(ProtocolVersion::V1)
         .agent_info(Implementation::new("wissetty", version).title("Wissetty".to_string()))
         .agent_capabilities(
@@ -132,6 +134,26 @@ fn initialize_response(version: &str) -> InitializeResponse {
                     SessionCapabilities::new().close(SessionCloseCapabilities::new()),
                 ),
         )
+        .auth_methods(
+            has_terminal
+                .then(setup_method)
+                .into_iter()
+                .collect::<Vec<_>>(),
+        )
+}
+
+/// The sign-in that the client starts in a terminal. It adds the arguments to
+/// those that start this agent.
+fn setup_method() -> AuthMethod {
+    // The terminal can start in a directory without the `.env` file that turned
+    // the experiment on
+    let env = HashMap::from([("WISSETTY_ACP".to_string(), "true".to_string())]);
+    AuthMethod::Terminal(
+        AuthMethodTerminal::new("setup", "Sign in to Wissetty")
+            .description("Choose a provider and a model in a terminal".to_string())
+            .args(vec!["--setup".to_string()])
+            .env(env),
+    )
 }
 
 /// The open sessions of the connection.
@@ -163,7 +185,7 @@ impl Sessions {
         let mcp_servers = convert::mcp_config(request.mcp_servers)?;
         let session = open_session(cwd, mcp_servers)
             .await
-            .map_err(convert::internal_error)?;
+            .map_err(convert::session_error)?;
         let id = SessionId::from(session.id().into_string());
         self.lock().insert(id.clone(), Arc::new(session));
         Ok(NewSessionResponse::new(id))
@@ -209,6 +231,8 @@ async fn open_session(
     })
     .await??;
     let agent = api.get_active_agent().await.unwrap_or_default();
+    // Fails here without a login, and not only with the first message
+    api.get_agent_provider(agent.clone()).await?;
     api.set_active_agent(agent).await?;
     Ok(Session::new(api, questions, shows_retries))
 }

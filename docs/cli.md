@@ -51,7 +51,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `zsh keyboard`, `bash keyboard` | Show keyboard shortcuts |
 | `powershell setup`, `powershell doctor`, `powershell plugin`, `powershell theme`, `powershell keyboard` | The same commands for [PowerShell](powershell.md). Windows has only these, the other systems only `zsh` and `bash` |
 | `update` | Show how to update. It does not change anything. |
-| `acp` | [Experimental](experimental/acp.md): work as an agent for an editor on stdin and stdout. The editor starts this command. |
+| `acp` | [Experimental](experimental/acp.md): work as an agent for an editor on stdin and stdout. The editor starts this command. With `--setup`, [sign in](experimental/acp.md#sign-in) to a provider and choose a model in the terminal instead. |
 
 ### Conversations
 
