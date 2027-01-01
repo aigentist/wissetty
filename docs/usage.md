@@ -98,7 +98,7 @@ When the agent reads, creates, changes, removes or restores a file, the path in 
 
 - The terminal must support hyperlinks (OSC 8). Others show the path as plain text.
 - There are no links on Windows, in redirected output, without colors (`NO_COLOR`) and in the experimental [agent view](experimental/agent-view.md).
-- tmux hides links from many terminals. If a click does nothing, add `set -as terminal-features ",*:hyperlinks"` to `~/.tmux.conf` and restart tmux. This needs tmux 3.4 or later.
+- tmux hides links from many terminals. If a click does nothing, add `set -as terminal-features ",*:hyperlinks"` to `~/.tmux.conf`, load it with `tmux source-file ~/.tmux.conf`, then detach from the session and attach again. Your sessions keep running. This needs tmux 3.4 or later.
 - The link contains the name of the computer, so that a terminal can recognize a file on another one, for example over SSH. Some programs ignore this name and look for the same path on your computer.
 
 ## One-shot prompts and stdin
