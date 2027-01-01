@@ -44,9 +44,18 @@ impl Provider {
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
                 let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
-                // Only the request for a title has no tools
+                // Only the requests for a title and a shell command have no
+                // tools
                 let Some(definitions) = body.get("tools").and_then(Value::as_array) else {
-                    respond(request, &Reply::Text("Title"), 0);
+                    let is_command = body["response_format"]
+                        .to_string()
+                        .contains("shell_command");
+                    let text = if is_command {
+                        r#"{"command":"ls"}"#
+                    } else {
+                        "Title"
+                    };
+                    respond(request, &Reply::Text(text), 0);
                     continue;
                 };
                 *tools.lock().unwrap() = definitions

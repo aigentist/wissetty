@@ -276,6 +276,29 @@ fn test_output_to_a_pipe_has_no_queries_and_pictures() {
     assert_eq!(actual, expected);
 }
 
+/// The shell plugins read a suggested command this way
+#[test]
+fn test_captured_output_keeps_the_animation() {
+    let fixture = Provider::start().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    write_config(home.path(), &fixture.url, false).unwrap();
+    let mut command = CommandBuilder::new("sh");
+    command.args(["-c", "text=$(\"$0\" suggest files); echo \"<$text>\""]);
+    command.arg(env!("CARGO_BIN_EXE_wissetty"));
+    command.cwd(home.path());
+    command.env_clear();
+    command.env("PATH", std::env::var("PATH").unwrap());
+    command.env("HOME", home.path());
+    command.env("WISSETTY_CONFIG", home.path());
+    command.env("TERM", "xterm-256color");
+
+    let output = run_in_terminal(command, KITTY).unwrap();
+
+    let actual = (output.contains("Generating"), output.rsplit('\r').nth(1));
+    let expected = (true, Some("\u{1b}[J<ls>"));
+    assert_eq!(actual, expected);
+}
+
 #[test]
 fn test_nothing_changes_without_the_setting() {
     let actual = Fixture::default().setting(false).run().unwrap();
