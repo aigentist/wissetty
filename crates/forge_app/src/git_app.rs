@@ -384,6 +384,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> GitApp<
         let schema = schemars::schema_for!(CommitMessageResponse);
 
         let context = forge_domain::Context::default()
+            .conversation_id(ConversationId::generate())
             .add_message(ContextMessage::system(rendered_prompt))
             .add_message(ContextMessage::user(
                 serde_json::to_string(&user_data)?,
@@ -439,6 +440,22 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::test_services::{Parts, TestServices};
+
+    #[tokio::test]
+    async fn test_commit_message_request_has_conversation_id() {
+        let reply = ChatCompletionMessage::assistant(Content::full("fix: bug"));
+        let parts = Parts::default().replies("the diff", [Ok(vec![reply])]);
+        let fixture = TestServices::new(parts);
+
+        let actual = GitApp::new(Arc::new(fixture.clone()))
+            .commit_message(None, Some("the diff".to_string()), None)
+            .await
+            .unwrap();
+
+        assert_eq!(actual.message, "fix: bug");
+        assert!(fixture.requests()[0].conversation_id.is_some());
+    }
 
     #[test]
     fn test_build_commit_command_with_forge_committer_staged() {
