@@ -76,6 +76,12 @@ pub struct AgentInput {
     #[serde(deserialize_with = "deserialize_tasks")]
     #[schemars(with = "Vec<String>")]
     pub tasks: Vec<String>,
+
+    /// Optional session ID from an earlier result of this agent, to continue
+    /// its work with everything it already knows. Without it a new agent
+    /// starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Input structure for the Task tool - delegates work to specialized agents

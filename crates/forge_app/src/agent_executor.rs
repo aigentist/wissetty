@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 
 use anyhow::Context as _;
 use convert_case::{Case, Casing};
@@ -23,6 +23,36 @@ The conversation so far is background that you share with the original agent, wh
 for your result and then goes on with the rest of the work itself. Do only the task below, do not \
 continue the earlier work and do not start another fork. Your last message is the only thing that \
 the original agent gets from you, so put the complete result into it.";
+
+/// Sessions of subagents that are working now. Every subagent has its own
+/// executor, so this is kept for the whole process.
+static RUNNING: LazyLock<Mutex<HashSet<ConversationId>>> = LazyLock::new(Default::default);
+
+fn running() -> MutexGuard<'static, HashSet<ConversationId>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps a session from running twice at the same time, because both runs would
+/// overwrite the history of each other.
+struct RunningSession(ConversationId);
+
+impl RunningSession {
+    /// # Errors
+    /// Fails when the session is still working.
+    fn start(id: ConversationId) -> Result<Self, Error> {
+        if running().insert(id) {
+            Ok(Self(id))
+        } else {
+            Err(Error::SessionBusy { id })
+        }
+    }
+}
+
+impl Drop for RunningSession {
+    fn drop(&mut self) {
+        running().remove(&self.0);
+    }
+}
 
 /// Returns the conversation of a fork: the context of the caller and the task.
 ///
@@ -228,10 +258,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     }
 
     /// Executes an agent tool call by creating a new chat request for the
-    /// Executes an agent tool call by creating a new chat request for the
     /// specified agent. If conversation_id is provided, the agent will reuse
     /// that conversation, maintaining context across invocations. Otherwise,
-    /// a new conversation is created.
+    /// a new conversation is created. The text of the result has the ID of the
+    /// conversation.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the conversation does not exist, cannot be continued or is
+    /// still working, and when the agent ends without an answer.
     pub async fn execute(
         &self,
         agent_id: AgentId,
@@ -241,6 +276,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     ) -> anyhow::Result<ToolOutput> {
         send_title(ctx, &agent_id, "Agent", &task).await?;
 
+        let id = conversation_id.unwrap_or_else(ConversationId::generate);
+        let _running = RunningSession::start(id)?;
         // The subagent works where its caller works
         let worktree = ctx.active_worktree()?;
         // Reuse existing conversation if provided, otherwise create a new one
@@ -264,7 +301,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
             // parent agent This is crucial for GitHub Copilot
             // billing optimization
             let context = forge_domain::Context::default().initiator("agent".to_string());
-            let mut conversation = Conversation::generate()
+            let mut conversation = Conversation::new(id)
                 .title(task.clone())
                 .context(context.clone());
             conversation.metrics.worktree = worktree;
@@ -278,7 +315,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         let thread = start_thread(ctx, &agent_id, &task, false).await?;
         let output = self.run(agent_id, task, ctx, conversation.id, thread).await;
         send_finished(ctx, thread, conversation.id, output.is_err()).await?;
-        output
+        output.map(ToolOutput::with_session_ids)
     }
 
     /// Runs the task in the conversation of the subagent, forwards its events
@@ -434,8 +471,8 @@ mod tests {
 
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Category, ChatCompletionMessage, Content, FinishReason, OutputDisplay, ProviderId,
-        ThreadId, ToolCallFull, ToolResult, Usage,
+        Category, ChatCompletionMessage, Compact, Content, FinishReason, OutputDisplay, ProviderId,
+        ThreadId, ToolCallFull, ToolCallId, ToolResult, ToolValue, Usage,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -536,8 +573,19 @@ mod tests {
             .exit_code(0)
     }
 
+    /// Services whose main agent can also call the helper directly.
+    fn services_with_agent_tool() -> Parts {
+        let mut main = agent(AgentId::WISSETTY);
+        main.tools
+            .get_or_insert_default()
+            .push(ToolName::new("helper"));
+        services().agents(vec![main, agent(AgentId::new("helper"))])
+    }
+
     fn call(name: &str, arguments: serde_json::Value) -> Reply {
-        let call = ToolCallFull::new(name).arguments(arguments);
+        let call = ToolCallFull::new(name)
+            .call_id(ToolCallId::generate())
+            .arguments(arguments);
         Ok(vec![
             ChatCompletionMessage::assistant(Content::part("I call a tool"))
                 .reasoning(Content::part("hm"))
@@ -547,6 +595,15 @@ mod tests {
 
     fn task(agent: &str, tasks: &[&str]) -> Reply {
         call("task", json!({"agent_id": agent, "tasks": tasks}))
+    }
+
+    /// Continues the session of a helper.
+    fn resume(id: ConversationId, task: &str) -> Reply {
+        let id = id.to_string();
+        call(
+            "task",
+            json!({"agent_id": "helper", "tasks": [task], "session_id": id}),
+        )
     }
 
     fn fork(tasks: &[&str]) -> Reply {
@@ -643,6 +700,13 @@ mod tests {
             .unwrap();
         let mut request = ChatRequest::new(Event::new("main prompt"), conversation.id);
         request.thread = thread;
+        send(services, request).await
+    }
+
+    /// Sends the prompt to the main agent. Returns the events and the results
+    /// of all tool calls in its conversation.
+    async fn send(services: &TestServices, request: ChatRequest) -> (Vec<String>, Vec<ToolResult>) {
+        let (id, thread) = (request.conversation_id, request.thread);
         let mut shown = Shown::default();
         if let Some(thread) = thread {
             shown.threads.insert(thread.id, "main".to_string());
@@ -655,16 +719,19 @@ mod tests {
             shown.events.push(event);
         }
 
-        let context = services.saved(&conversation.id).context.unwrap();
-        let results = context
-            .messages
-            .iter()
+        (shown.events, results(services, &id))
+    }
+
+    /// Returns the results of all tool calls in the conversation.
+    fn results(services: &TestServices, id: &ConversationId) -> Vec<ToolResult> {
+        let context = services.saved(id).context.unwrap();
+        let messages = context.messages.iter();
+        messages
             .filter_map(|message| match &message.message {
                 ContextMessage::Tool(result) => Some(result.clone()),
                 _ => None,
             })
-            .collect();
-        (shown.events, results)
+            .collect()
     }
 
     /// Returns the events of the thread with the task.
@@ -685,13 +752,19 @@ mod tests {
         )
     }
 
-    /// Returns the texts of the results without the id of the conversation.
-    fn texts(results: &[ToolResult]) -> Vec<(bool, &str)> {
+    /// Returns the texts of the results with `ID` as the ID of each session.
+    fn texts(results: &[ToolResult]) -> Vec<(bool, String)> {
         results
             .iter()
             .flat_map(|result| {
                 let values = result.output.values.iter();
-                values.filter_map(|value| Some((result.is_error(), value.as_str()?)))
+                values.filter_map(|value| {
+                    let mut text = value.as_str()?.to_string();
+                    if let ToolValue::AI { conversation_id, .. } = value {
+                        text = text.replace(&conversation_id.to_string(), "ID");
+                    }
+                    Some((result.is_error(), text))
+                })
             })
             .collect()
     }
@@ -968,20 +1041,16 @@ mod tests {
     #[tokio::test]
     async fn test_failed_task_keeps_the_results_of_the_others() {
         let tasks = ["bad", "good"];
+        let session = "\n\n<session_id>ID</session_id>";
         let fixture = [
-            task("helper", &tasks),
-            fork(&tasks),
-            call("helper", json!({"tasks": tasks})),
+            (task("helper", &tasks), session),
+            (fork(&tasks), ""),
+            (call("helper", json!({"tasks": tasks})), session),
         ];
 
-        for start in fixture {
-            let mut main = agent(AgentId::WISSETTY);
-            main.tools
-                .get_or_insert_default()
-                .push(ToolName::new("helper"));
+        for (start, session) in fixture {
             let services = TestServices::new(
-                services()
-                    .agents(vec![main, agent(AgentId::new("helper"))])
+                services_with_agent_tool()
                     .replies("main prompt", [start, answer("done")])
                     .replies("good", [answer("found")])
                     .replies("bad", [Err("no connection")]),
@@ -992,7 +1061,10 @@ mod tests {
 
             let good =
                 "<task_completed\n  task=\"good\"\n>\n<output>found</output>\n</task_completed>";
-            let expected = vec![(false, BAD), (false, good)];
+            let expected = vec![
+                (false, BAD.to_string()),
+                (false, format!("{good}{session}")),
+            ];
             assert_eq!(actual, expected);
         }
     }
@@ -1015,7 +1087,7 @@ mod tests {
         actual.pop();
 
         let worse = "<task_failed>\n<task>worse</task>\n<cause>no answer</cause>\n</task_failed>";
-        let expected = vec![(true, BAD), (true, worse)];
+        let expected = vec![(true, BAD.to_string()), (true, worse.to_string())];
         assert_eq!(actual, expected);
     }
 
@@ -1126,8 +1198,7 @@ mod tests {
                 let (events, results) = run(&new(parts, start.clone()), Some(thread)).await;
                 let failures = events.into_iter().filter(|event| event.contains("failed "));
                 actual.push(failures.collect::<Vec<_>>());
-                let texts = texts(&results).into_iter();
-                shown_texts.push(texts.map(|(_, text)| text.to_string()).collect::<Vec<_>>());
+                shown_texts.push(texts(&results));
             }
 
             let failure = vec![failure.to_string()];
@@ -1187,14 +1258,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_parallel_tasks_in_one_conversation_have_their_own_threads() {
-        let conversation = Conversation::generate().title("test".to_string());
-        let mut start = json!({"agent_id": "helper", "tasks": ["look", "read"]});
-        start["session_id"] = conversation.id.to_string().into();
+    async fn test_parallel_tasks_have_their_own_threads() {
+        let start = task("helper", &["look", "read"]);
         let fixture = TestServices::new(
             services()
-                .conversation(conversation)
-                .replies("main prompt", [call("task", start), answer("done")])
+                .replies("main prompt", [start, answer("done")])
                 .replies("look", [shell(), answer("found")])
                 .replies("read", [answer("known")]),
         );
@@ -1230,5 +1298,174 @@ mod tests {
             ],
         ];
         assert_eq!(actual, expected);
+    }
+
+    /// Returns the user messages of the conversation that contain one of the
+    /// tasks, as the tasks.
+    fn tasks_of(
+        services: &TestServices,
+        id: &ConversationId,
+        tasks: &[&'static str],
+    ) -> Vec<&'static str> {
+        let context = services.saved(id).context.unwrap();
+        let messages = context.messages.iter();
+        messages
+            .filter(|message| message.has_role(forge_domain::Role::User))
+            .filter_map(|message| {
+                let text = message.content()?;
+                tasks.iter().find(|task| text.contains(**task)).copied()
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn test_both_ways_to_call_an_agent_continue_its_session() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let id = conversation.id;
+        let direct = json!({"tasks": ["look"], "session_id": id.to_string()});
+
+        for start in [resume(id, "look"), call("helper", direct)] {
+            let fixture = TestServices::new(
+                services_with_agent_tool()
+                    .conversation(conversation.clone())
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("look", [answer("found")]),
+            );
+
+            let (_, results) = run(&fixture, None).await;
+            let actual = (
+                results[0].output.session_ids(),
+                tasks_of(&fixture, &id, &["look"]),
+                fixture.saved_count(),
+            );
+
+            let expected = (vec![id], vec!["look"], 2);
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_wrong_session_id_starts_no_agent() {
+        let fixture = [
+            call(
+                "task",
+                json!({"agent_id": "helper", "tasks": ["look"], "session_id": "first"}),
+            ),
+            call("helper", json!({"tasks": ["look"], "session_id": "first"})),
+        ];
+
+        for start in fixture {
+            let services = TestServices::new(
+                services_with_agent_tool().replies("main prompt", [start, answer("done")]),
+            );
+
+            let (_, results) = run(&services, None).await;
+            let text = results[0].output.joined_text().unwrap();
+            let error = Error::SessionIdInvalid { id: "first".to_string() };
+            let actual = (
+                results[0].is_error(),
+                text.contains(&error.to_string()),
+                services.saved_count(),
+            );
+
+            let expected = (true, true, 1);
+            assert_eq!(actual, expected, "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_session_runs_only_one_task_at_a_time() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let id = conversation.id;
+        let start = json!({
+            "agent_id": "helper", "tasks": ["look", "read"], "session_id": id.to_string()
+        });
+        let fixture = TestServices::new(
+            services()
+                .conversation(conversation)
+                .replies("main prompt", [call("task", start), answer("done")])
+                .replies("look", [shell(), answer("found")]),
+        );
+
+        let (_, results) = run(&fixture, None).await;
+        let busy = Error::SessionBusy { id }.to_string();
+        let actual = (
+            results[0].is_error(),
+            results[0].output.session_ids(),
+            results[0].output.joined_text().unwrap().contains(&busy),
+            tasks_of(&fixture, &id, &["look", "read"]),
+            RunningSession::start(id).is_ok(),
+        );
+
+        let expected = (false, vec![id], true, vec!["look"], true);
+        assert_eq!(actual, expected);
+    }
+
+    /// Replaces everything that the conversation can lose with a summary.
+    async fn compact(services: &TestServices, id: &ConversationId) {
+        let mut conversation = services.saved(id);
+        let settings = Compact::new().retention_window(0usize);
+        let compactor = crate::compact::Compactor::new(settings, services.get_environment());
+        let context = conversation.context.take().unwrap();
+        conversation.context = Some(compactor.compact(context, true).unwrap());
+        services.upsert_conversation(conversation).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_next_prompt_continues_the_whole_tree_of_agents() {
+        for is_compacted in [false, true] {
+            let fixture = TestServices::new(
+                services()
+                    .replies("main prompt", [task("helper", &["look"]), answer("done")])
+                    .replies("look", [task("helper", &["deeper"]), answer("found")])
+                    .replies("deeper", [answer("deep")]),
+            );
+            let main = Conversation::generate().title("test".to_string());
+            let id = main.id;
+            fixture.upsert_conversation(main).await.unwrap();
+            send(&fixture, ChatRequest::new(Event::new("main prompt"), id)).await;
+            let child = results(&fixture, &id)[0].output.session_ids()[0];
+            let grandchild = results(&fixture, &child)[0].output.session_ids()[0];
+
+            let mut knows_ids = Vec::new();
+            for (agent, session) in [(id, child), (child, grandchild)] {
+                if is_compacted {
+                    compact(&fixture, &agent).await;
+                    assert!(results(&fixture, &agent).is_empty());
+                    let context = fixture.saved(&agent).context.unwrap();
+                    let session = session.to_string();
+                    let mut texts = context.messages.iter().filter_map(|m| m.content());
+                    knows_ids.push(texts.any(|text| text.contains(&session)));
+                }
+            }
+            fixture.add_replies("next", [resume(child, "clarify"), answer("done")]);
+            fixture.add_replies("clarify", [resume(grandchild, "detail"), answer("clear")]);
+            fixture.add_replies("detail", [answer("exact")]);
+            send(&fixture, ChatRequest::new(Event::new("next"), id)).await;
+
+            let last = |id| results(&fixture, id).pop().unwrap().output.session_ids();
+            let actual = (
+                knows_ids,
+                last(&id),
+                last(&child),
+                tasks_of(&fixture, &child, &["clarify"]),
+                tasks_of(&fixture, &grandchild, &["deeper", "detail"]),
+                fixture.saved_count(),
+            );
+
+            let expected = (
+                if is_compacted {
+                    vec![true, true]
+                } else {
+                    vec![]
+                },
+                vec![child],
+                vec![grandchild],
+                vec!["clarify"],
+                vec!["deeper", "detail"],
+                3,
+            );
+            assert_eq!(actual, expected);
+        }
     }
 }

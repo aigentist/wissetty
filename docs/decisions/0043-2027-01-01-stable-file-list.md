@@ -1,4 +1,4 @@
-# 0042: A conversation keeps the list of files from its start
+# 0043: A conversation keeps the list of files from its start
 
 - **Date:** 2027-01-01
 - **Status:** in force

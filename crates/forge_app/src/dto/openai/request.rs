@@ -740,8 +740,8 @@ mod tests {
     }
 
     use forge_domain::{
-        ContextMessage, Role, TextMessage, ToolCallFull, ToolCallId, ToolCatalog, ToolName,
-        ToolResult,
+        ContextMessage, ConversationId, Role, TextMessage, ToolCallFull, ToolCallId, ToolCatalog,
+        ToolName, ToolOutput, ToolResult,
     };
     use insta::assert_json_snapshot;
 
@@ -843,6 +843,19 @@ mod tests {
         let tool_message = ContextMessage::Tool(tool_result);
         let router_message = Message::from(tool_message);
         assert_json_snapshot!(router_message);
+    }
+
+    #[test]
+    fn test_result_of_an_agent_contains_its_session_id() {
+        let id = ConversationId::generate();
+        let fixture = ToolResult::new(ToolName::new("task"))
+            .output(Ok(ToolOutput::ai(id, "answer").with_session_ids()));
+
+        let actual = serde_json::to_value(MessageContent::from(fixture)).unwrap();
+
+        let text = format!("answer\n\n<session_id>{id}</session_id>");
+        let expected = serde_json::json!(text);
+        assert_eq!(actual, expected);
     }
 
     #[test]

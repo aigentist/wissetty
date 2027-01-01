@@ -1,4 +1,6 @@
-use forge_domain::{ContextSummary, Role, SummaryMessage, SummaryTool, Transformer};
+use forge_domain::{
+    ContextSummary, ConversationId, Role, SummaryMessage, SummaryTool, Transformer,
+};
 
 /// Removes redundant operations from the context summary.
 ///
@@ -31,8 +33,9 @@ enum Operation<'a> {
     Plan(&'a str),
     /// Skill loading by name
     Skill(&'a str),
-    /// Task delegation to an agent
-    Task(&'a str),
+    /// Task delegation to an agent with its sessions, so that every session can
+    /// still be continued
+    Task(&'a str, &'a [ConversationId]),
     /// MCP tool call by name
     Mcp(&'a str),
     /// Todo operation - each todo_write is unique and won't be deduplicated
@@ -57,7 +60,7 @@ fn to_op(tool: &SummaryTool) -> Operation<'_> {
         }
         SummaryTool::Plan { plan_name } => Operation::Plan(plan_name),
         SummaryTool::Skill { name } => Operation::Skill(name),
-        SummaryTool::Task { agent_id } => Operation::Task(agent_id),
+        SummaryTool::Task { agent_id, session_ids } => Operation::Task(agent_id, session_ids),
         SummaryTool::Mcp { name } => Operation::Mcp(name),
         SummaryTool::TodoWrite { .. } => Operation::Todo,
         SummaryTool::TodoRead => Operation::Todo,
@@ -141,6 +144,28 @@ mod tests {
             ],
         )]);
 
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_keeps_every_session_of_an_agent() {
+        let ids = [ConversationId::generate(), ConversationId::generate()];
+        let task = |id: ConversationId| -> SummaryMessage {
+            SummaryToolCall::read("")
+                .tool(SummaryTool::Task { agent_id: "sage".to_string(), session_ids: vec![id] })
+                .into()
+        };
+        let fixture = ContextSummary::new(vec![SummaryBlock::new(
+            Role::Assistant,
+            vec![task(ids[0]), task(ids[1]), task(ids[1])],
+        )]);
+
+        let actual = TrimContextSummary.transform(fixture);
+
+        let expected = ContextSummary::new(vec![SummaryBlock::new(
+            Role::Assistant,
+            vec![task(ids[0]), task(ids[1])],
+        )]);
         assert_eq!(actual, expected);
     }
 

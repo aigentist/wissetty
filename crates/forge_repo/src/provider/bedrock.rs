@@ -2117,6 +2117,27 @@ mod tests {
     }
 
     #[test]
+    fn test_result_of_an_agent_contains_its_session_id() {
+        use aws_sdk_bedrockruntime::types::Message;
+        use forge_domain::{ContextMessage, ConversationId, ToolCallId, ToolOutput, ToolResult};
+
+        let id = ConversationId::generate();
+        let fixture = ContextMessage::Tool(
+            ToolResult::new("task")
+                .call_id(ToolCallId::new("call_1"))
+                .output(Ok(ToolOutput::ai(id, "answer").with_session_ids())),
+        );
+
+        let message = Message::from_domain(fixture).unwrap();
+        let actual = message.content()[0].as_tool_result().unwrap().content()[0]
+            .as_text()
+            .unwrap();
+
+        let expected = &format!("answer\n\n<session_id>{id}</session_id>");
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_from_domain_multiple_tool_results() {
         use aws_sdk_bedrockruntime::types::{ContentBlock, ConversationRole, Message};
         use forge_domain::{ContextMessage, ToolCallId, ToolResult};

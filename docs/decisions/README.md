@@ -45,7 +45,8 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0039 | 2026-12-31 | [Calls have one layout, and a failure stands below the output](0039-2026-12-31-tool-layout.md) | in force | [#423](https://github.com/aigentist/wissetty/issues/423) |
 | 0040 | 2027-01-01 | [The search filters files like ripgrep, relative to the searched path](0040-2027-01-01-search-filters.md) | in force | [#428](https://github.com/aigentist/wissetty/issues/428) |
 | 0041 | 2027-01-01 | [The search cuts long lines around the match](0041-2027-01-01-search-long-lines.md) | in force | [#431](https://github.com/aigentist/wissetty/issues/431) |
-| 0042 | 2027-01-01 | [A conversation keeps the list of files from its start](0042-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
+| 0042 | 2027-01-01 | [The result of a subagent names its session in the text](0042-2027-01-01-resumed-subagents.md) | in force | [#443](https://github.com/aigentist/wissetty/issues/443) |
+| 0043 | 2027-01-01 | [A conversation keeps the list of files from its start](0043-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
 
 ## Add a record
 

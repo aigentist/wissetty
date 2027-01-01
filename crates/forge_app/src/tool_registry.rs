@@ -8,9 +8,9 @@ use anyhow::Context;
 use console::style;
 use forge_domain::{
     Agent, AgentId, AgentInput, CallHeader, CallKind, ChatResponse, ChatResponseContent,
-    Environment, InputModality, McpConfig, Model, PermissionOperation, ServerName, SystemContext,
-    TaskContext, TaskInput, TemplateConfig, TitleFormat, ToolCallContext, ToolCallFull,
-    ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
+    ConversationId, Environment, InputModality, McpConfig, Model, PermissionOperation, ServerName,
+    SystemContext, TaskContext, TaskInput, TemplateConfig, TitleFormat, ToolCallContext,
+    ToolCallFull, ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
 };
 use forge_template::Element;
 use futures::future::join_all;
@@ -230,6 +230,21 @@ fn fork_source(
     context.get_fork_context().ok_or(Error::ForkInSubagent)
 }
 
+/// Returns the session that a call continues. An empty text counts as none,
+/// because some models fill every optional field.
+///
+/// # Errors
+/// Fails when the ID has a wrong format.
+fn resumed_session(session_id: Option<&str>) -> Result<Option<ConversationId>, Error> {
+    session_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            ConversationId::parse(id).map_err(|_| Error::SessionIdInvalid { id: id.to_string() })
+        })
+        .transpose()
+}
+
 pub struct ToolRegistry<S> {
     tool_executor: ToolExecutor<S>,
     agent_executor: AgentExecutor<S>,
@@ -300,14 +315,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                     .await;
                     return Ok(ToolRun::Executed(output));
                 }
-                let session_id = task_input.session_id.clone();
+                let conversation_id = resumed_session(task_input.session_id.as_deref())?;
                 let agent_id = AgentId::new(&task_input.agent_id);
-                // Parse session_id into ConversationId if present
-                let conversation_id = session_id
-                    .map(|id| forge_domain::ConversationId::parse(&id))
-                    .transpose()
-                    .ok()
-                    .flatten();
                 // NOTE: Agents should not timeout
                 let name = agent_title(&agent_id, "Agent");
                 let output = run_tasks(task_input.tasks, |task| {
@@ -396,12 +405,13 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         } else if self.agent_executor.contains_tool(&input.name).await? {
             // Handle agent delegation tool calls
             let agent_input = AgentInput::try_from(&input)?;
+            let conversation_id = resumed_session(agent_input.session_id.as_deref())?;
             let executor = self.agent_executor.clone();
             let agent_id = AgentId::new(input.name.as_str());
             // NOTE: Agents should not timeout
             let name = agent_title(&agent_id, "Agent");
             let output = run_tasks(agent_input.tasks, |task| {
-                let run = executor.execute(agent_id.clone(), task, context, None);
+                let run = executor.execute(agent_id.clone(), task, context, conversation_id);
                 self.show_task(context, &name, run)
             })
             .await;
@@ -668,9 +678,10 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, Environment, McpConfig,
-        ModelId, PermissionOperation, ProviderId, TaskInput, TemplateConfig, ThreadId,
-        ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog, ToolName,
+        Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, ConversationId,
+        Environment, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
+        TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog,
+        ToolName,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -680,7 +691,8 @@ mod tests {
     use crate::test_services::{Parts, TestServices};
     use crate::tool_registry::{
         ToolRegistry, call_with_timeout, create_test_agents, denied_output, fork_source,
-        mcp_call_limit, mcp_operation, mcp_title, retain_enabled_tools, tool_call_limit,
+        mcp_call_limit, mcp_operation, mcp_title, resumed_session, retain_enabled_tools,
+        tool_call_limit,
     };
     use crate::{EnvironmentInfra, PolicyDecision, PolicyService};
 
@@ -724,6 +736,25 @@ mod tests {
                 .to_string(),
             ),
             Some(Error::ForkInSubagent.to_string()),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_resumed_session_accepts_only_an_id() {
+        let id = ConversationId::generate();
+        let padded = format!(" {id}\n");
+        let fixture = [None, Some(""), Some(" "), Some(&padded), Some("look")];
+
+        let actual = fixture.map(|id| resumed_session(id).map_err(|error| error.to_string()));
+
+        let invalid = Error::SessionIdInvalid { id: "look".to_string() };
+        let expected = [
+            Ok(None),
+            Ok(None),
+            Ok(None),
+            Ok(Some(id)),
+            Err(invalid.to_string()),
         ];
         assert_eq!(actual, expected);
     }
