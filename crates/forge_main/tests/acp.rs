@@ -844,14 +844,17 @@ async fn test_edits_arrive_as_diffs_and_the_task_list_as_plan() {
         })
         .collect();
     let plan = |status: &str| json!([{ "content": "Write the notes", "priority": "medium", "status": status }]);
+    // A new file gets the line endings of the system
+    let end = if cfg!(windows) { "\r\n" } else { "\n" };
+    let lines = |lines: [&str; 2]| lines.map(|line| format!("{line}{end}")).concat();
     let expected = vec![
         plan("in_progress"),
-        json!([{ "type": "diff", "path": file, "newText": "one\ntwo\n" }]),
+        json!([{ "type": "diff", "path": file, "newText": lines(["one", "two"]) }]),
         json!([{
             "type": "diff",
             "path": file,
-            "oldText": "one\ntwo\n",
-            "newText": "one\nthree\n",
+            "oldText": lines(["one", "two"]),
+            "newText": lines(["one", "three"]),
         }]),
         plan("completed"),
     ];
