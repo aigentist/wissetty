@@ -34,7 +34,7 @@ pub struct SessionOptions {
     /// MCP servers of the client, in addition to the configured ones. They are
     /// not saved.
     pub mcp_servers: McpConfig,
-    /// Gets the permission questions of the session
+    /// Gets the questions of the session
     pub requests: mpsc::Sender<ClientRequest>,
     /// Whether the client can show questions of the agent
     pub can_answer: bool,
@@ -514,7 +514,8 @@ mod tests {
                 cwd: base.path().join(name),
                 config: ForgeConfig::default(),
                 mcp_servers: McpConfig::from(servers.collect::<std::collections::BTreeMap<_, _>>()),
-                permissions: mpsc::channel(1).0,
+                requests: mpsc::channel(1).0,
+                can_answer: false,
             })
             .unwrap()
         });

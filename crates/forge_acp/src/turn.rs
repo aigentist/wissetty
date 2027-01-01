@@ -48,7 +48,7 @@ pub trait Client: Sync {
 /// A question that the user has answered or that was withdrawn.
 enum Answered {
     Permission {
-        question: ShownQuestion,
+        question: Box<ShownQuestion>,
         choice: Option<PermissionOptionId>,
         answer: oneshot::Sender<PolicyPermission>,
     },
@@ -134,7 +134,7 @@ pub async fn run(
                             let asked = client
                                 .ask_permission(question.call.clone(), convert::permission_options());
                             let choice = until_closed(asked, &mut answer).await;
-                            Answered::Permission { question, choice, answer }
+                            Answered::Permission { question: Box::new(question), choice, answer }
                         }));
                     }
                     ClientRequest::Question(QuestionRequest { question, mut answer }) => {

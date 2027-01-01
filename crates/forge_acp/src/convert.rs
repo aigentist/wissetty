@@ -210,12 +210,13 @@ pub fn plan(todos: &[Todo]) -> Plan {
     Plan::new(entries.collect())
 }
 
-/// Lists the commands that the user can start with a prompt.
+/// Lists the commands that the user can start with a prompt. A name with a
+/// space cannot be told apart from the text after it.
 ///
 /// # Arguments
 /// * `custom` - The custom commands, in any order
 pub fn available_commands(mut custom: Vec<Command>) -> AvailableCommandsUpdate {
-    custom.retain(|command| command.name != COMPACT);
+    custom.retain(|command| command.name != COMPACT && !command.name.contains(char::is_whitespace));
     custom.sort_by(|a, b| a.name.cmp(&b.name));
     let compact = AvailableCommand::new(COMPACT, "Shorten the conversation to free up context");
     let custom = custom.into_iter().map(|command| {
@@ -378,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn test_commands_are_sorted_and_compact_is_listed_once() {
-        let fixture = ["test", COMPACT, "check"]
+    fn test_commands_are_sorted_and_can_be_typed() {
+        let fixture = ["test", COMPACT, "two words", "check"]
             .map(|name| Command::default().name(name).description("Mine"))
             .to_vec();
         let actual = serde_json::to_value(available_commands(fixture)).unwrap();

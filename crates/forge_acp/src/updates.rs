@@ -35,15 +35,20 @@ struct OpenSubagent {
 impl OpenSubagent {
     /// Shows a diff at once, so that a cancelled turn does not lose it.
     fn change(&mut self, change: &FileChange) -> SessionUpdate {
-        // The title of the call does not say what happened to the file
-        if change.after.is_none() {
-            let text = format!("Removed {}", convert::path_text(&change.path));
-            self.changes.push(convert::code_block(&text));
-        }
-        self.changes.extend(convert::change_content(change));
+        add_change(&mut self.changes, change);
         let fields = ToolCallUpdateFields::new().content(self.changes.clone());
         SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(self.id.clone(), fields))
     }
+}
+
+/// Adds the diff of a file. A removed file looks like an emptied one in it, so
+/// a line above says what happened.
+fn add_change(content: &mut Vec<ToolCallContent>, change: &FileChange) {
+    if change.after.is_none() {
+        let text = format!("Removed {}", convert::path_text(&change.path));
+        content.push(convert::code_block(&text));
+    }
+    content.extend(convert::change_content(change));
 }
 
 /// A permission question that is shown to the user.
@@ -111,7 +116,7 @@ impl Updates {
             ChatResponse::ToolCallEnd(result) => self.end_call(&result),
             ChatResponse::FileChanged(change) => {
                 if let Some(open) = &mut self.call {
-                    open.changes.extend(convert::change_content(&change));
+                    add_change(&mut open.changes, &change);
                 }
                 Vec::new()
             }
@@ -186,9 +191,13 @@ impl Updates {
     pub fn finish(&mut self) -> Vec<SessionUpdate> {
         let call = self.call.take().map(|call| {
             // The title may still be the one of a permission question
-            let fields = ToolCallUpdateFields::new()
+            let mut fields = ToolCallUpdateFields::new()
                 .title(call.title)
                 .status(ToolCallStatus::Failed);
+            // A hook can still run after the tool has changed the file
+            if !call.changes.is_empty() {
+                fields = fields.content(call.changes);
+            }
             SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(call.id, fields))
         });
         let subagents = self.subagents.drain(..).map(|subagent| subagent.id);
@@ -765,6 +774,7 @@ mod tests {
                     diff("/w/a.rs", Some("a"), "b"),
                     diff("/w/b.rs", None, "c"),
                     convert::code_block("Syntax errors:\n2:5 no `}`"),
+                    convert::code_block("Removed /w/c.rs"),
                     diff("/w/c.rs", Some("d"), ""),
                 ]),
         )];
@@ -802,6 +812,25 @@ mod tests {
                     .content(content),
             ),
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_cancel_during_a_hook_keeps_the_changes() {
+        let mut fixture = fixture();
+        let changed = ChatResponse::FileChanged(FileChange::new("/w/a.rs").after("a"));
+        run(
+            &mut fixture,
+            vec![start(ToolCallFull::new("write")), changed],
+        );
+        let actual = fixture.finish();
+        let expected = vec![update(
+            "t-1",
+            ToolCallUpdateFields::new()
+                .title("write".to_string())
+                .status(ToolCallStatus::Failed)
+                .content(vec![diff("/w/a.rs", None, "a")]),
+        )];
         assert_eq!(actual, expected);
     }
 
