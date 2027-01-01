@@ -62,8 +62,9 @@ impl TruncatedSearchOutput {
         }
 
         // Without an entry on the page, the next page would be the same
-        if fitting == 0 {
-            let entry = &mut self.data[0];
+        if fitting == 0
+            && let Some(entry) = self.data.first_mut()
+        {
             entry.truncate(entry.floor_char_boundary(max_bytes));
             entry.push_str("...[truncated]");
         }
