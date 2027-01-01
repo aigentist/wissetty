@@ -52,7 +52,7 @@ The agent is told to ask only if the answer changes its work and it cannot find 
 
 - The agent asks one question at a time.
 - Only the agent of the main conversation can ask, not the [subagents](../tools.md#task) and [forks](forks.md) that it starts.
-- Without a terminal, for example with redirected input or output, nobody can answer. The agent is told so and continues with an assumption.
+- Without a terminal, for example with redirected input or output, nobody can answer. The same applies to an [editor](acp.md) that does not support forms. The agent is told so and continues with an assumption.
 - Subagents that the agent starts together with a question run even if you cancel the question.
 - A question is no permission check. For that, use [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules).
 - Questions were tried with scripted answers of a model, not yet with real models. How often a model asks, and how well, is not known.
