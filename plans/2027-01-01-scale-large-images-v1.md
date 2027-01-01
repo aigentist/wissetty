@@ -12,7 +12,7 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 - A new setting. The limit that exists counts the bytes of the image file, not the longer base64 text, as `read` does today.
 - Known limit: a scaled image is always a JPEG, so transparent parts become white and an animated WebP becomes its first picture.
 - Known limit: a photo that needs more than 256 MiB decoded, for example 108 megapixels, is refused with an error.
-- The unused service `image_read.rs` stays as it is.
+- Known limit: `read` still refuses every file above the larger of `max_file_size_bytes` (100 MiB by default) and the image limit before it knows the type. Attachments have no such check today and get none.
 
 ## Status
 
@@ -25,21 +25,21 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 - [ ] 1. Make `image` a workspace dependency with the version and features that `crates/forge_main/Cargo.toml:68` has, and use it in `forge_services`. The crate is already part of the program, so the lock file gets no new package.
 - [ ] 2. Let `Image` in `crates/forge_domain/src/image.rs` say that it was scaled: an optional value with the size before and after, set by the code that scales and skipped by serde, so that stored conversations stay the same. It also gives the text of the line for the user. Tests: the text, and that the value is not serialized.
 - [ ] 3. Add a module `image_scale.rs` to `crates/forge_services/src` with one async function that takes the bytes, the MIME type and the limit and returns an `Image`.
-  - At or below the limit the bytes are used unchanged and not decoded.
-  - Above it, the image is decoded like in `decode` of `crates/forge_main/src/inline_image.rs`: sides of at most 20000 pixels and 256 MiB are checked before the pixels are read. Then the EXIF orientation is applied, transparency is put on white and the result is encoded as JPEG with quality 85.
+  - At or below the limit the bytes are used unchanged. Wissetty does not decode them, so their dimensions cannot use up its memory.
+  - Above it, the image is decoded like in `decode` of `crates/forge_main/src/inline_image.rs`: sides of at most 20000 pixels and 256 MiB are checked before the pixels are read. Then the EXIF orientation is applied, transparency is put on white and the result is encoded as JPEG with quality 85. If this alone is enough, the image keeps its full resolution.
   - While the result is above the limit, both sides shrink by the same factor, estimated from the size of the last result, always starting from the decoded original. After a fixed number of attempts it fails.
   - The work runs in `spawn_blocking` and one image at a time in the process, because several attachments or reads run in parallel and each can need some hundred MiB.
   - Errors say what happened and that a smaller image or a higher `WISSETTY_MAX_IMAGE_SIZE_BYTES` helps.
   - Tests: PNG, JPEG and WebP end below the limit with the same ratio; a JPEG with EXIF orientation comes out upright; transparency is white; a small image is unchanged; damaged data, extreme dimensions in a small file and a limit that cannot be reached fail.
-- [ ] 4. Use it in `ForgeFsRead::read` (`crates/forge_services/src/tool_services/fs_read.rs`) for the three types. The check of the image limit stays for all other visual content. The content hash comes from the original bytes. Tests: a large PNG is scaled, a large GIF and a large PDF still fail.
-- [ ] 5. Keep change detection cheap. `FileChangeDetector` (`crates/forge_app/src/file_tracking.rs`) reads every tracked file at the start of each turn only for its hash and would scale every image again. Add a method for the hash alone to `FsReadService`, by default taken from `read`, which `ForgeFsRead` answers for the three types without scaling. Depends on 4. Tests: the hash equals the one from `read` for a large image, and the detector reports no change.
-- [ ] 6. Use the function for image attachments in `crates/forge_services/src/attachment.rs`. Check the file size against the larger of `max_file_size_bytes` and the image limit before reading, as `read` does. Tests: a large image is scaled, a damaged large image fails with its path in the error.
+- [ ] 4. Use it in `ForgeFsRead::read` (`crates/forge_services/src/tool_services/fs_read.rs`) for the three types. The check of the image limit stays for all other visual content. The content hash keeps its format, the hash of the data URL of the original file, so that stored conversations see no change. Tests: a large PNG is scaled and has the hash of the original, a large GIF and a large PDF still fail.
+- [ ] 5. Keep change detection cheap. `FileChangeDetector` (`crates/forge_app/src/file_tracking.rs`) reads every tracked file at the start of each turn only for its hash and would scale every image again. Add a method for the hash alone to `FsReadService`, by default taken from `read`, which `ForgeFsRead` answers for the three types without scaling. The implementation for all `Services` in `crates/forge_app/src/services.rs` must forward it, otherwise the default is used. Depends on 4. Tests: the hash equals the one from `read` for a large image, and the detector reports no change.
+- [ ] 6. Use the function for image attachments in `crates/forge_services/src/attachment.rs`. Tests: a large image is scaled, a damaged large image fails with its path in the error.
 - [ ] 7. Show the line.
   - `read`: in `crates/forge_app/src/fmt/fmt_output.rs`, where `FsRead` returns nothing today.
-  - Attachments: `UserPromptGenerator` returns the lines next to the conversation. `app.rs` and the function `add_message` in `user_prompt.rs` add them to the warnings that they already pass on to the user.
+  - Attachments: `UserPromptGenerator` returns the lines next to the conversation. `app.rs` and the function `add_message` in `user_prompt.rs` add them to the warnings that they already pass on to the user. The test runner `orch_runner.rs` follows the new return type.
   - Tests: the output of `FsRead` with and without scaling, and the lines of a prompt with a scaled attachment.
 - [ ] 8. Update `docs/usage.md`, `docs/tools.md`, `docs/configuration.md`, and the description of the setting in `crates/forge_config/src/config.rs` and `wissetty.schema.json`. Add a decision record for the format, the limits and the hash.
-- [ ] 9. Run all checks. Try the real program with a local test server and temporary data: a large screenshot as an attachment and with `read`, a second turn without a false notice about changed files, and a damaged file. Compare the size of the program before and after.
+- [ ] 9. Run all checks. Try the real program with a local test server and temporary data: a large screenshot as an attachment and with `read`, a second turn without a false notice about changed files, and a damaged file.
 
 ## Verification Criteria
 
@@ -52,15 +52,13 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 ## Decisions
 
 - Always JPEG: PNG has no quality setting, so a screenshot would have to lose many more pixels to fit, and the WebP encoder of the crate is lossless only. Resolution matters more for reading text than slight artefacts.
-- Scaled in the services that read the file, not before the request: the stored conversation stays small too, and later requests are identical, which keeps the cache of the provider.
+- Scaled in the services that read the file, not before the request: the stored conversation stays small too.
 - The size is carried by `Image`, because both ways already pass this type to the place that shows the line.
 
 ## Potential Risks and Mitigations
 
 1. **Small text becomes unreadable**
    Mitigation: the line tells the user, and the documentation names the setting.
-2. **Conflicts with the local branches for #387, #405 and #450, which touch the same files**
-   Mitigation: small changes at the call sites, the logic is in its own module.
 
 ## Alternative Approaches
 
