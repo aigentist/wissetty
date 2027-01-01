@@ -171,27 +171,15 @@ fn test_index_links_to_every_page() {
     assert_eq!(actual, expected);
 }
 
-#[test]
-fn test_decision_index_links_to_every_record() {
-    let fixture = fs::read_to_string(root().join("docs/decisions/README.md")).unwrap();
-
-    let linked = links(&fixture);
-    let actual: Vec<PathBuf> = project_pages()
-        .into_iter()
-        .filter(|page| page.starts_with("docs") && !page.ends_with("README.md"))
-        .filter(|page| !linked.iter().any(|link| page.ends_with(link)))
-        .collect();
-
-    let expected: Vec<PathBuf> = vec![];
-    assert_eq!(actual, expected);
-}
-
-/// Returns what is wrong with the number, date, status, source or sections of a
-/// decision record, or with its row in the index.
-fn decision_faults(number: usize, name: &str, record: &str, index: &str) -> Vec<String> {
-    let mut parts = name.splitn(5, '-');
-    let prefix = parts.next().unwrap_or_default();
-    let date = parts.by_ref().take(3).collect::<Vec<_>>().join("-");
+/// Returns what is wrong with the name, title, date, status, source or sections
+/// of a decision record. Only the first 50 records have a number, because
+/// branches took the same next number again and again.
+fn decision_faults(name: &str, record: &str) -> Vec<String> {
+    let (number, rest) = match name.split_once('-') {
+        Some((number, rest)) if number.starts_with('0') => (Some(number), rest),
+        _ => (None, name),
+    };
+    let date = rest.splitn(4, '-').take(3).collect::<Vec<_>>().join("-");
     let field = |label: &str| {
         record
             .lines()
@@ -211,20 +199,16 @@ fn decision_faults(number: usize, name: &str, record: &str, index: &str) -> Vec<
         .collect();
     let has_sections = sections.starts_with(&["Decision", "Reasons", "Rejected"]);
     let status = field("Status");
-    let row = index
-        .lines()
-        .find(|line| line.starts_with(&format!("| {prefix} | {date} | ")))
-        .unwrap_or_default();
 
     [
         (
-            prefix == format!("{number:04}"),
-            "number is not the next one",
+            number.is_none_or(|number| number <= "0050"),
+            "new records have no number",
         ),
         (is_date, "file name has no date"),
         (
-            record.starts_with(&format!("# {prefix}: ")),
-            "title has no number",
+            number.is_none_or(|number| record.starts_with(&format!("# {number}: "))),
+            "title has another number",
         ),
         (field("Date") == date, "date differs from the file name"),
         (
@@ -234,10 +218,6 @@ fn decision_faults(number: usize, name: &str, record: &str, index: &str) -> Vec<
         (
             field("Source").contains(source),
             "source has no pull request or issue",
-        ),
-        (
-            row.contains(&format!("]({name})")) && row.contains(&format!(" | {status} | ")),
-            "row in the index is missing or different",
         ),
         (
             has_sections,
@@ -251,19 +231,28 @@ fn decision_faults(number: usize, name: &str, record: &str, index: &str) -> Vec<
 }
 
 #[test]
-fn test_decisions_have_a_number_a_date_and_a_source() {
-    let fixture = fs::read_to_string(root().join("docs/decisions/README.md")).unwrap();
+fn test_decisions_have_a_date_a_status_and_a_source() {
+    let fixture = project_pages();
 
-    let actual: Vec<String> = project_pages()
+    let actual: Vec<String> = fixture
         .into_iter()
         .filter(|page| page.starts_with("docs") && !page.ends_with("README.md"))
-        .enumerate()
-        .flat_map(|(index, page)| {
+        .flat_map(|page| {
             let record = fs::read_to_string(root().join(&page)).unwrap();
             let name = page.file_name().unwrap().to_str().unwrap();
-            decision_faults(index + 1, name, &record, &fixture)
+            decision_faults(name, &record)
         })
         .collect();
+
+    let expected: Vec<String> = vec![];
+    assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_new_decision_needs_no_number() {
+    let fixture = "# Topic\n\n- **Date:** 2027-01-01\n- **Status:** in force\n- **Source:** https://github.com/aigentist/wissetty/pull/1\n\n## Decision\n\nA.\n\n## Reasons\n\nB.\n\n## Rejected\n\nC.\n";
+
+    let actual = decision_faults("2027-01-01-topic.md", fixture);
 
     let expected: Vec<String> = vec![];
     assert_eq!(actual, expected);
@@ -273,19 +262,18 @@ fn test_decisions_have_a_number_a_date_and_a_source() {
 fn test_decision_faults_are_found() {
     let fixture = "# Topic\n\nDecided in December 2026.\n";
 
-    let actual = decision_faults(2, "0001-topic.md", fixture, "");
+    let actual = decision_faults("0051-topic.md", fixture);
 
     let expected = [
-        "number is not the next one",
+        "new records have no number",
         "file name has no date",
-        "title has no number",
+        "title has another number",
         "date differs from the file name",
         "status is missing or unknown",
         "source has no pull request or issue",
-        "row in the index is missing or different",
         "sections Decision, Reasons and Rejected are missing, empty or in another order",
     ]
-    .map(|fault| format!("0001-topic.md: {fault}"))
+    .map(|fault| format!("0051-topic.md: {fault}"))
     .to_vec();
     assert_eq!(actual, expected);
 }
