@@ -20,6 +20,8 @@ use crate::utils::format_period;
 /// Lines of a prompt that are shown without `--verbose`.
 const MAX_LINES: usize = 3;
 const MIN_PARAMETER_WIDTH: usize = 12;
+/// The same for every kind of call, so that it always means the input.
+const PARAMETER_COLOR: Color = Color::Cyan;
 const MAX_STYLE_SIZE: usize = 256;
 const RESET_STYLE: &str = "\x1b[0m";
 
@@ -221,8 +223,9 @@ impl ToolLayout {
         };
         let header =
             CallHeader::new(CallKind::Read, name).parameters(format_period(self.started_at, now));
-        let (mut text, rest) = self.header_line(0, look, &header, None, width);
-        push_details(&mut text, 0, rest.iter().map(String::as_str).chain(id));
+        let (mut text, mut rest) = self.header_line(0, look, &header, None, width);
+        rest.extend(id.map(str::to_string));
+        self.push_parameters(&mut text, 0, &rest, look.text);
         text
     }
 
@@ -272,12 +275,15 @@ impl ToolLayout {
         let task = clean(task, false);
         let mut rows = wrap_all(task.trim(), detail_width(depth, width), WrapMode::Words);
         rows.retain(|row| !row.trim().is_empty());
-        if !self.is_verbose && rows.len() > MAX_LINES {
-            let hidden = rows.len() - MAX_LINES;
-            rows.truncate(MAX_LINES);
-            rows.push(hidden_lines(hidden));
+        let hidden = match self.is_verbose {
+            true => 0,
+            false => rows.len().saturating_sub(MAX_LINES),
+        };
+        rows.truncate(rows.len() - hidden);
+        self.push_parameters(&mut text, depth, &rows, look.text);
+        if hidden > 0 {
+            self.push_parameters(&mut text, depth, &[hidden_lines(hidden)], Style::new());
         }
-        push_details(&mut text, depth, rows.iter().map(String::as_str));
         self.last_header = None;
         self.needs_gap = true;
         text
@@ -320,7 +326,7 @@ impl ToolLayout {
             header.name = format!("You · {}", header.name);
         }
 
-        let look = match title.category {
+        let mut look = match title.category {
             _ if is_message => Look::of(CallKind::User),
             Category::Error | Category::Completion => Look::of_outcome(&title.category),
             Category::Blocked => Look::new("⊘", Color::Yellow),
@@ -330,12 +336,14 @@ impl ToolLayout {
             Category::Info => Look::new("●", Color::White),
             Category::Debug => Look::new("●", Color::Cyan),
         };
+        if is_call && !is_outcome {
+            look.text = PARAMETER_COLOR.normal();
+        }
         let mut text = self.gap().to_string();
         let agent = self.agent_label(source);
         let (line, rest) = self.header_line(depth, look, &header, agent, width);
         text.push_str(&line);
-        let rest: Vec<_> = rest.iter().map(|row| self.paint(row, look.text)).collect();
-        push_details(&mut text, depth, rest.iter().map(String::as_str));
+        self.push_parameters(&mut text, depth, &rest, look.text);
 
         self.needs_gap = true;
         self.last_header = (is_call && header.kind != CallKind::Agent).then_some(source);
@@ -402,6 +410,15 @@ impl ToolLayout {
             style.paint(text).to_string()
         } else {
             text.to_string()
+        }
+    }
+
+    /// Adds rows without the `│`, which only results have.
+    fn push_parameters(&self, text: &mut String, depth: usize, rows: &[String], style: Style) {
+        let indent = " ".repeat(console::measure_text_width(&detail_prefix(depth)));
+        for row in rows {
+            text.push('\n');
+            text.push_str(format!("{indent}{}", self.paint(row, style)).trim_end());
         }
     }
 
@@ -519,7 +536,7 @@ impl Look {
                 };
             }
         };
-        Self::new("●", color)
+        Self { text: PARAMETER_COLOR.normal(), ..Self::new("●", color) }
     }
 
     fn of_outcome(category: &Category) -> Self {
@@ -681,8 +698,8 @@ mod tests {
 
         let expected = "\
 ● Execute  cargo test -p forge_app --all-features -- …
-  │ --nocapture one two
-  │   echo done";
+    --nocapture one two
+      echo done";
         assert_eq!(actual, expected);
     }
 
@@ -795,15 +812,15 @@ mod tests {
 
         let expected = "\
 ● CODE_REVIEWER #1 [Agent]
-  │ one
-  │ two
-  │ three
-  │ … +2 lines
+    one
+    two
+    three
+    … +2 lines
 
   ● Read  a.rs
 
   ● HELPER #1.1 [Agent]
-    │ Look
+      Look
 
     ● HELPER #1.1 · Read  b.rs
 
@@ -856,19 +873,19 @@ mod tests {
 
         let expected = "\
 ● MUSE #1 [Agent]
-  │ Security
+    Security
 
 ● MUSE #2 [Agent]
-  │ Speed
+    Speed
 
   ● SAGE #2.1 [Agent]
-    │ Benchmarks
+      Benchmarks
 
   ● SAGE #1.1 [Agent]
-    │ Network
+      Network
 
   ● SAGE #1.2 [Agent]
-    │ Secrets";
+      Secrets";
         assert_eq!(actual, expected);
     }
 
@@ -941,7 +958,7 @@ mod tests {
 ● Execute  ls
 
 ❯ You · Queued  use tabs, not spaces, and add a test for …
-  │ it, please
+    it, please
 
 ● Execute
   │ one";
@@ -962,6 +979,24 @@ mod tests {
     }
 
     #[test]
+    fn test_input_differs_from_output() {
+        let fixture = [
+            title(CallKind::Run, "Execute", "make\necho done"),
+            output("done"),
+            title(CallKind::Mcp, "search", "query"),
+        ];
+
+        let actual = show(ToolLayout::default().with_colors(true), fixture);
+
+        let expected = "\x1b[34m●\x1b[0m \x1b[1mExecute\x1b[0m  \x1b[36mmake …\x1b[0m
+    \x1b[36mecho done\x1b[0m
+  │ done
+
+\x1b[37m●\x1b[0m \x1b[1msearch\x1b[0m  \x1b[36mquery\x1b[0m";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_colors_do_not_reach_the_prefix() {
         let fixture = [
             title(CallKind::Change, "Create", "a.rs"),
@@ -970,7 +1005,7 @@ mod tests {
 
         let actual = show(ToolLayout::default().with_colors(true), fixture);
 
-        let expected = "\x1b[32m●\x1b[0m \x1b[1mCreate\x1b[0m  a.rs\n  │ \x1b[31mone\x1b[0m\n  │ \x1b[31mtwo\x1b[0m";
+        let expected = "\x1b[32m●\x1b[0m \x1b[1mCreate\x1b[0m  \x1b[36ma.rs\x1b[0m\n  │ \x1b[31mone\x1b[0m\n  │ \x1b[31mtwo\x1b[0m";
         assert_eq!(actual, expected);
     }
 
@@ -989,7 +1024,7 @@ mod tests {
 
         let expected = "
 ● Finished in 2m 5s  2026-12-31 20:26:46 – 20:28:51
-  │ the-id";
+    the-id";
         assert_eq!(actual, expected);
     }
 
@@ -1009,7 +1044,7 @@ mod tests {
   │ ef
 
 ● A #1 [Agent]
-  │ gh";
+    gh";
         assert_eq!(actual, expected);
     }
 }

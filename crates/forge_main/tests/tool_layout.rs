@@ -71,7 +71,7 @@ fn test_command_of_a_subagent_reads_an_answer() {
   ✗ exit code 3
 
 ● WISSETTY #1 [Agent]
-  │ Look around
+    Look around
 
   ● Execute  printf 'name? '; read -r name; printf "\ngot-$name"; false
     │ name? sun
@@ -125,7 +125,7 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
   │ one
 
 ● WISSETTY #1 [Agent]
-  │ Look around
+    Look around
 
 Answer of main";
     assert_eq!(actual, expected);

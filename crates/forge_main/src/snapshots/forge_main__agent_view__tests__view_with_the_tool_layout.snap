@@ -28,10 +28,10 @@ Fix the tests
 ✗ SAGE  no answer
 
 ● SAGE #1.1 [Agent]
-  │ Compare the parsers
-  │ Read both
-  │ List the differences
-  │ … +2 lines
+    Compare the parsers
+    Read both
+    List the differences
+    … +2 lines
 
 Done
 
