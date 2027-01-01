@@ -61,7 +61,7 @@ The agent waits while this input is open. Enter sends the message, Ctrl+C closes
 
 Commands such as `:model`, `/compact` or `!ls` do not run while the agent works. The input stays open and says so. To send such a text as a message, put `: ` in front of it, for example `: /tmp is full`. When you change a waiting message, its text is taken as it is, without these rules. With this setting, `: ` also works at the normal prompt of the interactive mode.
 
-A command that the agent runs keeps the keyboard. What you type then goes to the command, for example to a question of `sudo`, and no input opens until it ends.
+A command that the agent runs keeps the keyboard. What you type then goes to the command, for example to a question of `sudo`, and no input opens until it ends. To write also during commands, turn on [messages during commands](messages-during-commands.md).
 
 ## Limits
 

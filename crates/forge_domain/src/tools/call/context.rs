@@ -5,7 +5,8 @@ use tokio::sync::Notify;
 
 use crate::{
     ActiveWorktree, AgentThread, ArcSender, ChatResponse, Context, ConversationId, Environment,
-    MessageQueue, Metrics, ThreadId, TitleFormat, Todo, TodoItem, ToolCallFull,
+    MessageQueue, Metrics, ThreadId, TitleFormat, Todo, TodoItem, ToolCallFull, ToolKind,
+    normalize_tool_name,
 };
 
 /// Provides additional context for tool calls.
@@ -28,6 +29,8 @@ pub struct ToolCallContext {
     thread: Option<AgentThread>,
     /// Whether the agent is a subagent
     is_subagent: bool,
+    /// Whether commands of the main agent run without the terminal
+    detaches_commands: bool,
 }
 
 impl ToolCallContext {
@@ -44,6 +47,7 @@ impl ToolCallContext {
             messages: None,
             thread: None,
             is_subagent: false,
+            detaches_commands: false,
         }
     }
 
@@ -75,6 +79,13 @@ impl ToolCallContext {
         self.thread
             .filter(|thread| self.is_subagent && thread.is_detached)
             .map(|thread| thread.id)
+    }
+
+    /// Returns whether commands of the agent run without the terminal, because
+    /// the UI shows their output itself.
+    pub fn runs_commands_detached(&self) -> bool {
+        let is_main_detached = self.detaches_commands && !self.is_subagent;
+        is_main_detached || self.detached_thread().is_some()
     }
 
     /// Returns whether the agent can create and remove its worktree.
@@ -160,8 +171,15 @@ impl ToolCallContext {
     async fn announce_call(&self, tool_call: ToolCallFull, has_title: bool) -> anyhow::Result<()> {
         if self.sender.is_some() {
             let notifier = Arc::new(Notify::new());
-            let start =
-                ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone(), has_title };
+            let is_detached = self.runs_commands_detached()
+                && normalize_tool_name(&tool_call.name) == ToolKind::Shell.name();
+            let needs_terminal = tool_call.requires_stdout() && !is_detached;
+            let start = ChatResponse::ToolCallStart {
+                tool_call,
+                notifier: notifier.clone(),
+                has_title,
+                needs_terminal,
+            };
             self.send(start).await?;
             notifier.notified().await;
         }
@@ -235,6 +253,59 @@ mod tests {
         let metrics = Metrics::default();
         let context = ToolCallContext::new(metrics);
         assert!(context.sender.is_none());
+    }
+
+    #[test]
+    fn test_only_commands_of_the_main_agent_are_detached_by_the_request() {
+        let fixture = |detaches_commands, is_subagent, thread: Option<bool>| {
+            let thread =
+                thread.map(|detached| AgentThread::new(ThreadId::generate()).is_detached(detached));
+            ToolCallContext::new(Metrics::default())
+                .detaches_commands(detaches_commands)
+                .is_subagent(is_subagent)
+                .for_thread(thread)
+                .runs_commands_detached()
+        };
+
+        let actual = [
+            fixture(false, false, None),
+            fixture(false, false, Some(true)),
+            fixture(true, false, None),
+            fixture(true, false, Some(false)),
+            fixture(true, true, Some(false)),
+            fixture(false, true, Some(true)),
+        ];
+
+        let expected = [false, false, true, true, false, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_announce_says_whether_the_call_needs_the_terminal() {
+        let mut actual = Vec::new();
+        for (detaches_commands, tool) in [
+            (false, "shell"),
+            (true, "shell"),
+            (true, "ask_user"),
+            (true, "read"),
+        ] {
+            let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+            let fixture = ToolCallContext::new(Metrics::default())
+                .sender(Some(sender))
+                .detaches_commands(detaches_commands);
+            let ui = async {
+                let message = receiver.recv().await.unwrap().unwrap();
+                if let ChatResponse::ToolCallStart { notifier, needs_terminal, .. } = message {
+                    notifier.notify_one();
+                    actual.push(needs_terminal);
+                }
+            };
+            let (result, ()) = tokio::join!(fixture.announce(ToolCallFull::new(tool)), ui);
+            result.unwrap();
+        }
+
+        let expected = vec![true, false, true, false];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

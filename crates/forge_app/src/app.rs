@@ -188,6 +188,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             warnings,
             chat.messages,
             chat.thread,
+            chat.detaches_commands,
         )
     }
 
@@ -217,7 +218,16 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .as_ref()
             .map(|context| context.tools.clone())
             .unwrap_or_default();
-        self.launch(conversation, agent, tools, models, Vec::new(), None, thread)
+        self.launch(
+            conversation,
+            agent,
+            tools,
+            models,
+            Vec::new(),
+            None,
+            thread,
+            false,
+        )
     }
 
     /// Runs the agent loop for a prepared conversation in the background and
@@ -232,6 +242,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         warnings: Vec<String>,
         messages: Option<MessageQueue>,
         thread: Option<AgentThread>,
+        detaches_commands: bool,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let services = self.services.clone();
         let environment = working_environment(services.get_environment(), &conversation);
@@ -280,7 +291,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         .hook(Arc::new(hook))
         .is_subagent(self.is_subagent)
         .messages(messages)
-        .thread(thread);
+        .thread(thread)
+        .detaches_commands(detaches_commands);
 
         // Create and return the stream
         let stream = MpscStream::spawn(

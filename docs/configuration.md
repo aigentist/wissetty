@@ -84,6 +84,7 @@ max_attempts = 5
 | `fork_subagent` | `false` | [Experimental](experimental/README.md): let the agent start [forks](experimental/forks.md), subagents that know the conversation so far |
 | `ask_user` | `false` | [Experimental](experimental/README.md): let the agent [ask you a question](experimental/questions.md) during its work and continue with the answer |
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
+| `message_during_command` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages-during-commands.md) also while a command runs; needs `message_while_working` |
 | `mcp_commands` | `false` | [Experimental](experimental/README.md): [commands for your MCP servers](experimental/mcp-commands.md) such as `:mcp` and `:mcp-login` |
 | `agent_worktree` | `false` | [Experimental](experimental/README.md): let the agent work in [its own git worktree](experimental/agent-worktree.md) when you ask for it |
 | `inline_images` | `false` | [Experimental](experimental/README.md): show the [images of the conversation](experimental/images.md) in Kitty and Ghostty |

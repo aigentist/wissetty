@@ -366,7 +366,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             let must_follow_title = match tool_input {
                 ToolCatalog::AskUser(_) => true,
                 ToolCatalog::Shell(_) => {
-                    has_layout(&*self.services) && context.detached_thread().is_none()
+                    has_layout(&*self.services) && !context.runs_commands_detached()
                 }
                 _ => false,
             };
@@ -380,6 +380,16 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 denied_output(&*self.services, operation, changed_operation, context).await?
             {
                 return Ok(ToolRun::Denied(output));
+            }
+            // The UI has removed its footer for the question about the
+            // permission and can show it again
+            if matches!(tool_input, ToolCatalog::Shell(_))
+                && context.runs_commands_detached()
+                && self.services.get_config()?.restricted
+            {
+                context
+                    .announce_after_title(ToolCallFull::new(tool_name.clone()))
+                    .await?;
             }
 
             // Validate tool modality support before execution
@@ -396,7 +406,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // Only a command in the terminal waits for others. For every other
             // call the sender is dropped here, so the limit counts at once.
             let is_queued =
-                matches!(tool_input, ToolCatalog::Shell(_)) && context.detached_thread().is_none();
+                matches!(tool_input, ToolCatalog::Shell(_)) && !context.runs_commands_detached();
             let started = is_queued.then_some(started);
             let has_started = async { has_started.await.unwrap_or_default() };
             let call = self.tool_executor.execute(tool_input, context, started);

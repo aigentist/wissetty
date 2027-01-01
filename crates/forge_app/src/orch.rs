@@ -35,6 +35,7 @@ pub struct Orchestrator<S> {
     is_subagent: bool,
     messages: Option<MessageQueue>,
     thread: Option<AgentThread>,
+    detaches_commands: bool,
 }
 
 impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orchestrator<S> {
@@ -57,6 +58,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             is_subagent: false,
             messages: None,
             thread: None,
+            detaches_commands: false,
         }
     }
 
@@ -342,7 +344,8 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             .for_conversation(self.conversation.id)
             .messages(self.messages.clone())
             .for_thread(self.thread)
-            .is_subagent(self.is_subagent);
+            .is_subagent(self.is_subagent)
+            .detaches_commands(self.detaches_commands);
 
         while !should_yield {
             // Set context for the current loop iteration

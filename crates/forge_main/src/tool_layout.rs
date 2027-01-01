@@ -628,6 +628,7 @@ mod tests {
             tool_call: ToolCallFull::new("shell"),
             notifier: Arc::default(),
             has_title,
+            needs_terminal: true,
         }
     }
 

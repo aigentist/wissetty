@@ -188,9 +188,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// * `event` - The event, or the error that ends the turn
     pub fn defer(&mut self, event: &Result<ChatResponse>) {
         match event {
-            Ok(ChatResponse::ToolCallStart { tool_call, notifier, .. })
-                if !tool_call.requires_stdout() =>
-            {
+            Ok(ChatResponse::ToolCallStart { needs_terminal: false, notifier, .. }) => {
                 notifier.notify_one()
             }
             Ok(ChatResponse::ToolCallStart { .. } | ChatResponse::Interrupt { .. }) | Err(_) => {
@@ -299,10 +297,12 @@ mod tests {
         fn defer_call(&mut self, tool: &str) -> bool {
             let notifier = Arc::new(Notify::new());
             let tool_call = ToolCallFull::new(tool);
+            let needs_terminal = tool_call.requires_stdout();
             self.defer(&Ok(ChatResponse::ToolCallStart {
                 tool_call,
                 notifier: notifier.clone(),
                 has_title: false,
+                needs_terminal,
             }));
             notifier.notified().now_or_never().is_some()
         }

@@ -422,3 +422,236 @@ fn test_switch_applies_to_the_next_prompt_in_zsh() {
 fn test_switch_applies_to_the_next_prompt_in_the_interactive_mode() {
     check_switch(Mode::Interactive);
 }
+
+const DURING_COMMAND: &str = "message_while_working = true\nmessage_during_command = true";
+
+fn shell(command: &str) -> Reply {
+    Reply::Calls(vec![(
+        "shell",
+        json!({ "command": command, "description": "Works" }),
+    )])
+}
+
+fn is_running(process: &str) -> bool {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", process.trim()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(output.stdout).unwrap();
+    !state.trim().is_empty() && !state.starts_with('Z')
+}
+
+fn check_messages_during_command(mode: Mode, settings: &str) {
+    let settings = format!("{DURING_COMMAND}\n{settings}");
+    let Some(fixture) = Terminal::new(mode, &settings).unwrap() else {
+        return;
+    };
+    let work = fixture.dir.path().join("work");
+    // In a file, because the title shows the text of the command
+    let build = "printf '\\033[31mfirst line\\n'; printf 'built 10%%\\rbuilt 50%%'
+until [ -f go ]; do sleep 0.1; done; printf '\\rbuilt all\\033[0m\\n'
+cat; (: </dev/tty) || echo no terminal";
+    std::fs::write(work.join("build"), build).unwrap();
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(shell("sh ./build"));
+    drop(script);
+
+    // The footer stays below the output
+    fixture.wait_for_text("first line");
+    fixture.wait_for_text("built 50%");
+    fixture.wait_for_text("to write a message");
+    let screen = fixture.screen();
+    assert!(!screen.contains("built 10%"), "{mode:?}: {screen}");
+
+    fixture.send_message("use tabs");
+    fixture.wait_for_text("Waiting (tab to edit): use tabs");
+    fixture.key("Tab");
+    fixture.wait_for_text("Change the message: use tabs");
+    fixture.key("C-u");
+    fixture.write("use spaces");
+    fixture.key("Enter");
+    fixture.wait_for_text("Waiting (tab to edit): use spaces");
+
+    let mut script = fixture.provider.script.lock().unwrap();
+    std::fs::write(work.join("go"), "").unwrap();
+    let request = fixture.wait_for_request();
+    let actual = last(&request, 2);
+    assert_eq!(actual[0].0, "tool", "{mode:?}: {actual:?}");
+    assert!(actual[0].1.contains("built all"), "{mode:?}: {actual:?}");
+    assert!(actual[0].1.contains("no terminal"), "{mode:?}: {actual:?}");
+    assert!(!actual[0].1.contains("use "), "{mode:?}: {actual:?}");
+    assert!(actual[1].1.contains("use spaces"), "{mode:?}: {actual:?}");
+    fixture.wait_for_text("built all");
+    fixture.wait_for_text("no terminal");
+
+    // The command ends while the input is open
+    script.push(shell(
+        "echo second; until [ -f end ]; do sleep 0.1; done; printf rest",
+    ));
+    drop(script);
+    fixture.wait_for_text("second");
+    fixture.write_message("and add");
+    let mut script = fixture.provider.script.lock().unwrap();
+    std::fs::write(work.join("end"), "").unwrap();
+    fixture.wait_for_request();
+    fixture.write(" tests");
+    fixture.key("Enter");
+    fixture.wait_for_the_end_of_input();
+    fixture.wait_for_text("rest");
+    script.push(Reply::Text("Finished the work"));
+    script.push(Reply::Text("Added the tests"));
+    drop(script);
+    let request = fixture.wait_for_request();
+    let actual = last(&request, 1);
+    assert!(
+        actual[0].1.contains("and add tests"),
+        "{mode:?}: {actual:?}"
+    );
+    fixture.wait_for_text("Added the tests");
+
+    fixture.check_the_end();
+}
+
+#[test]
+fn test_messages_during_a_command_in_bash() {
+    check_messages_during_command(Mode::Bash, "");
+}
+
+#[test]
+fn test_messages_during_a_command_in_zsh() {
+    check_messages_during_command(Mode::Zsh, "");
+}
+
+#[test]
+fn test_messages_during_a_command_in_the_interactive_mode() {
+    check_messages_during_command(Mode::Interactive, "");
+}
+
+#[test]
+fn test_messages_during_a_command_with_the_other_experiments() {
+    for mode in [Mode::Bash, Mode::Interactive] {
+        check_messages_during_command(mode, "agent_view = true\ntool_layout = true");
+    }
+}
+
+fn check_ctrl_c_during_command(mode: Mode) {
+    let Some(fixture) = Terminal::new(mode, DURING_COMMAND).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(shell("sleep 300 & echo $! > process; echo started; wait"));
+    drop(script);
+    fixture.wait_for_text("started");
+    let process = fixture.wait_for_file("process");
+    assert!(is_running(&process), "{mode:?}");
+    fixture.send_message("keep this");
+
+    fixture.key("C-c");
+
+    fixture.wait_for_text("Not delivered");
+    fixture.wait_until("the end of the program", || !is_running(&process));
+    fixture.check_the_end();
+}
+
+#[test]
+fn test_ctrl_c_ends_a_command_without_the_terminal_in_bash() {
+    check_ctrl_c_during_command(Mode::Bash);
+}
+
+#[test]
+fn test_ctrl_c_ends_a_command_without_the_terminal_in_zsh() {
+    check_ctrl_c_during_command(Mode::Zsh);
+}
+
+#[test]
+fn test_ctrl_c_ends_a_command_without_the_terminal_in_the_interactive_mode() {
+    check_ctrl_c_during_command(Mode::Interactive);
+}
+
+#[test]
+fn test_time_limit_ends_a_command_without_the_terminal() {
+    let settings = format!("{DURING_COMMAND}\ntool_timeout_secs = 2");
+    let Some(fixture) = Terminal::new(Mode::Bash, &settings).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(shell("sleep 300 & echo $! > process; wait"));
+    script.push(Reply::Text("Finished the work"));
+    drop(script);
+    let process = fixture.wait_for_file("process");
+
+    fixture.wait_for_text("Finished the work");
+
+    fixture.wait_until("the end of the program", || !is_running(&process));
+    fixture.check_the_end();
+}
+
+#[test]
+fn test_footer_returns_after_the_question_about_the_permission() {
+    let settings = format!("{DURING_COMMAND}\nrestricted = true");
+    let Some(fixture) = Terminal::new(Mode::Bash, &settings).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(shell("echo started; until [ -f go ]; do sleep 0.1; done"));
+    drop(script);
+    fixture.wait_for_text("How would you like to proceed?");
+    std::thread::sleep(Duration::from_millis(500));
+    let screen = fixture.screen();
+    assert!(!screen.contains("to write a message"), "{screen}");
+
+    fixture.key("Enter");
+
+    fixture.wait_for_text("to write a message");
+    fixture.send_message("use tabs");
+    let mut script = fixture.provider.script.lock().unwrap();
+    std::fs::write(fixture.dir.path().join("work/go"), "").unwrap();
+    let request = fixture.wait_for_request();
+    let actual = last(&request, 1);
+    assert!(actual[0].1.contains("use tabs"), "{actual:?}");
+    script.push(Reply::Text("Finished the work"));
+    drop(script);
+    fixture.wait_for_text("Finished the work");
+
+    fixture.check_the_end();
+}
+
+#[test]
+fn test_command_of_a_subagent_keeps_the_terminal() {
+    let Some(fixture) = Terminal::new(Mode::Bash, DURING_COMMAND).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(Reply::Calls(vec![(
+        "task",
+        json!({ "tasks": ["Look around"], "agent_id": "wissetty" }),
+    )]));
+    script.push(shell(
+        "echo waiting >ready; read -r line </dev/tty; echo \"got $line\" >answer",
+    ));
+    script.push(Reply::Text("Answer of the subagent"));
+    script.push(Reply::Text("Finished the work"));
+    drop(script);
+    fixture.wait_for_file("ready");
+    std::thread::sleep(Duration::from_millis(300));
+    let screen = fixture.screen();
+    assert!(!screen.contains("to write a message"), "{screen}");
+
+    fixture.write(":typed");
+    fixture.key("Enter");
+
+    let actual = fixture.wait_for_file("answer");
+    assert_eq!(actual.trim(), "got :typed");
+    fixture.wait_for_text("Finished the work");
+    fixture.check_the_end();
+}

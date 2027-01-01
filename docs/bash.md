@@ -69,7 +69,7 @@ Bash does not interpret the text, so quotes, `$`, `*` and `|` need no escaping. 
 
 - [Prompts, agents and attached files](zsh.md#prompt-with-)
 - [Placeholders for long pasted texts](zsh.md#paste-long-texts), with a [difference in the history](#differences-from-zsh)
-- [Messages while the agent works](experimental/messages.md), an experiment
+- [Messages while the agent works](experimental/messages.md), an experiment, also [during commands](experimental/messages-during-commands.md)
 - [All `:` commands](zsh.md#commands-and-keybindings); `:help` lists them with their short aliases
 - [Commands for your MCP servers](experimental/mcp-commands.md), such as `:mcp`, `:mcp-login` and `:mcp-toggle`, an experiment
 - [The worktree of the agent](experimental/agent-worktree.md), `:worktree`, an experiment
