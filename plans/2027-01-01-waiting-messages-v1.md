@@ -12,7 +12,7 @@ Issues #441 and #442. A message that the user writes while the agent works stays
 
 ## Status
 
-Not started. Next: task 1. Both parts are delivered on the branch `feat/441-waiting-messages`; tasks 1-4 work without tasks 5-8.
+In progress: part 1, next task 1. Both parts are delivered on the branch `feat/441-waiting-messages`; tasks 1-4 work without tasks 5-8.
 
 ## Implementation Plan
 
@@ -26,9 +26,9 @@ Part 1, #441, inside the experiment `message_while_working`:
 Part 2, #442, new experiment `message_during_command`, off by default, effective only when `message_while_working` is on and the keys can be read:
 
 - [ ] 5. Setting: `Experiment`, config, schema, `.wissetty.toml`. `:experiments` shows it. Test: the existing tests of the experiments and the schema.
-- [ ] 6. Run: a flag in `AgentThread` (`crates/forge_domain/src/chat_response.rs:75`) for commands of the main agent, which `detached_thread` (`crates/forge_domain/src/tools/call/context.rs:74`) also accepts. `child` does not inherit it. `on_chat` (`ui.rs:4942`) sets it when the listener exists, and creates the thread also without `agent_view` and `tool_layout`. Then `tool_executor.rs` and `tool_registry.rs` use the existing detached run: own session, no terminal, empty input, time limit from the start. `forward_output` sends the output of the main agent as the new `ChatResponse::CommandOutput`. `end_on_signals` is also set up for this experiment (`ui.rs:4966`), so Ctrl+C ends the command and its programs. Tests: context, executor of the tools.
+- [ ] 6. Run: a flag for commands of the main agent in `ChatRequest` and `ToolCallContext`, independent of `AgentThread`, so that subagents are shown as before. `on_chat` (`ui.rs:4942`) sets it when the listener exists; requests of subagents do not get it. The detached run depends on this flag or on `detached_thread` (`crates/forge_domain/src/tools/call/context.rs:74`). `tool_executor.rs` and `tool_registry.rs` then use the existing detached run: own session, no terminal, empty input, time limit from the start. `forward_output` sends the output of the main agent as the new `ChatResponse::CommandOutput`. `end_on_signals` is also set up for this experiment (`ui.rs:4966`), so Ctrl+C ends the command and its programs. Tests: context, executor of the tools.
 - [ ] 7. Show: for such a command `ToolCallStart` neither stops the spinner (`ui.rs:5397`) nor closes an open agent view: `AgentPanel::defer` (`agent_panel.rs:189`) acknowledges it like a call without the terminal. A small type on top of `Cleaner` (`crates/forge_main/src/agent_threads.rs`) turns the output into finished lines and one unfinished line. Finished lines are printed above the footer with their colours and the indent of `tool_layout`; the unfinished line, such as a progress bar, is a live row. `ToolCallEnd` prints the rest. Tests: split lines, overwritten lines, colours over several pieces, other control sequences removed.
-- [ ] 8. Terminal tests in `message_while_working.rs`, interactive and `:` prompt, with both display experiments off: footer visible during a command; message written, edited and delivered after it; text does not reach the command; the turn that ends right after the command still delivers it; Ctrl+C and the time limit end a child process; opening the terminal fails with an error. The present checks stay with the experiment off.
+- [ ] 8. Terminal tests in `message_while_working.rs`, interactive and `:` prompt, with both display experiments off, also with a subagent: footer visible during a command; message written, edited and delivered after it; text does not reach the command; the turn that ends right after the command still delivers it; Ctrl+C and the time limit end a child process; opening the terminal fails with an error. The present checks stay with the experiment off.
 
 Both parts:
 
