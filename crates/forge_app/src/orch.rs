@@ -35,6 +35,7 @@ pub struct Orchestrator<S> {
     is_subagent: bool,
     messages: Option<MessageQueue>,
     thread: Option<AgentThread>,
+    detaches_commands: bool,
 }
 
 impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orchestrator<S> {
@@ -57,6 +58,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             is_subagent: false,
             messages: None,
             thread: None,
+            detaches_commands: false,
         }
     }
 
@@ -342,7 +344,8 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             .for_conversation(self.conversation.id)
             .messages(self.messages.clone())
             .for_thread(self.thread)
-            .is_subagent(self.is_subagent);
+            .is_subagent(self.is_subagent)
+            .detaches_commands(self.detaches_commands);
 
         while !should_yield {
             // Set context for the current loop iteration
@@ -633,7 +636,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             return Ok(false);
         };
         let mut is_added = false;
-        while let Some(text) = messages.first() {
+        while let Some(text) = messages.next().await {
             let conversation = self.conversation.clone().context(context.clone());
             let added = self
                 .services
@@ -645,7 +648,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                     let Some(Error::PromptBlocked(reason)) = err.downcast_ref() else {
                         return Err(err);
                     };
-                    messages.remove_first();
+                    messages.delivered();
                     self.send(hook_message(
                         TitleFormat::error("Message blocked by hook"),
                         reason,
@@ -663,7 +666,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                 *metrics = self.conversation.metrics.clone();
             })?;
             self.services.update(self.conversation.clone()).await?;
-            messages.remove_first();
+            messages.delivered();
             is_added = true;
 
             for warning in hook_warnings(warnings) {

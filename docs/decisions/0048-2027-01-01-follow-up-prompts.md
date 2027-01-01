@@ -1,4 +1,4 @@
-# 0046: Follow-up prompts run in the same process until ESC
+# 0048: Follow-up prompts run in the same process until ESC
 
 - **Date:** 2027-01-01
 - **Status:** in force

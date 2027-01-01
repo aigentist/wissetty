@@ -366,6 +366,11 @@
       "type": "boolean",
       "default": false
     },
+    "message_during_command": {
+      "description": "Experimental: whether the user can also write while a shell command of\nthe main agent runs. The command then has no terminal. Needs\n`message_while_working`. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "mcp_commands": {
       "description": "Experimental: whether there are commands for MCP servers, such as\n`:mcp` in the shell and `/mcp` in the interactive mode. Defaults to\n`false`.",
       "type": "boolean",

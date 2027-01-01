@@ -34,7 +34,7 @@ wissetty --sandbox experiment # work in a separate Git worktree
 
 Text you type is sent to the agent. Commands start with `/` or `:`, and `!` runs a shell command yourself, for example `!git status`.
 
-To write to the agent while it works, turn on the experiment [messages while the agent works](experimental/messages.md).
+To write to the agent while it works, turn on the experiment [messages while the agent works](experimental/messages.md), and [messages during commands](experimental/messages-during-commands.md) to write also while a command runs.
 
 | Key | Action |
 | --- | --- |

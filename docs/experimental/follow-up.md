@@ -75,4 +75,4 @@ A follow-up request starts with the same content as the one before, so a provide
 
 ## Background
 
-[Issue #445](https://github.com/aigentist/wissetty/issues/445) and the [decision](../decisions/0046-2027-01-01-follow-up-prompts.md).
+[Issue #445](https://github.com/aigentist/wissetty/issues/445) and the [decision](../decisions/0048-2027-01-01-follow-up-prompts.md).

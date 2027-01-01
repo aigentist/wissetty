@@ -366,6 +366,7 @@ mod tests {
             tool_call: call,
             notifier: Arc::new(Notify::new()),
             has_title: false,
+            needs_terminal: true,
         }
     }
 
@@ -522,6 +523,7 @@ mod tests {
                 tool_call,
                 notifier: notifier.clone(),
                 has_title: false,
+                needs_terminal: true,
             };
             actual.push(fixture.response(response).len());
             notifier.notified().await;

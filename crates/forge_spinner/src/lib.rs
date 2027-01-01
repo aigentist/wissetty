@@ -327,6 +327,7 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
         message: String,
         hint: Arc<Mutex<Option<String>>>,
         status: Arc<Mutex<Vec<StatusPart>>>,
+        first_rows: Arc<Mutex<Vec<String>>>,
         rows: Arc<Mutex<Vec<String>>>,
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -363,7 +364,8 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
                         && !paused_signal.load(Ordering::Acquire)
                     {
                         let status = status_text(&lock(&status), size.0);
-                        let frame = frame_with_rows(&line, status.as_deref(), &lock(&rows), size);
+                        let rows = [lock(&first_rows).as_slice(), lock(&rows).as_slice()].concat();
+                        let frame = frame_with_rows(&line, status.as_deref(), &rows, size);
                         let _ = thread_printer.write_err(frame.as_bytes());
                         let _ = thread_printer.flush_err();
                     }
@@ -485,7 +487,9 @@ pub struct SpinnerManager<P: ConsoleWriter> {
     hint: Arc<Mutex<Option<String>>>,
     /// Parts of the status row, read by the render thread on every tick.
     status: Arc<Mutex<Vec<StatusPart>>>,
-    /// Rows below the status row, read by the render thread on every tick.
+    /// Rows below the status row and above `rows`, read on every tick too.
+    first_rows: Arc<Mutex<Vec<String>>>,
+    /// Rows below them, read by the render thread on every tick.
     rows: Arc<Mutex<Vec<String>>>,
     printer: Arc<P>,
     /// Whether stderr is a terminal. When false, the spinner thread is never
@@ -505,6 +509,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             message: None,
             hint: Default::default(),
             status: Default::default(),
+            first_rows: Default::default(),
             rows: Default::default(),
             printer,
             is_terminal: std::io::stderr().is_terminal(),
@@ -550,6 +555,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             word,
             self.hint.clone(),
             self.status.clone(),
+            self.first_rows.clone(),
             self.rows.clone(),
         );
         self.spinner = Some(spinner);
@@ -628,6 +634,17 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         *lock(&self.rows) = rows;
     }
 
+    /// Sets rows between the status row and those of `set_rows`, for which the
+    /// same applies. When the height is too small they are kept first.
+    ///
+    /// # Arguments
+    ///
+    /// * `rows` - One line of text each, without control characters except
+    ///   styles; an empty list removes the rows
+    pub fn set_first_rows(&mut self, rows: Vec<String>) {
+        *lock(&self.first_rows) = rows;
+    }
+
     /// Sets a hint that is shown in bold next to the animation. It appears with
     /// the next tick and stays when the spinner is stopped and started again.
     ///
@@ -647,6 +664,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         self.message = None;
         self.set_hint(None);
         self.set_status(Vec::new());
+        self.set_first_rows(Vec::new());
         self.set_rows(Vec::new());
     }
 
@@ -1098,6 +1116,23 @@ mod tests {
         let expected = vec![3, 1, 0];
         assert_eq!(actual, expected);
         assert!(output.ends_with("\r\x1b[J"));
+    }
+
+    #[test]
+    fn test_spinner_draws_the_first_rows_above_the_others() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        fixture_spinner.set_terminal_for_testing(true);
+        fixture_spinner.set_rows(vec!["agent".to_string()]);
+        fixture_spinner.set_first_rows(vec!["message".to_string()]);
+
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.reset();
+        fixture_spinner.stop(None).unwrap();
+
+        let output = fixture_printer.output().1;
+        assert!(output.contains("message\r\nagent"), "{output}");
     }
 
     #[test]

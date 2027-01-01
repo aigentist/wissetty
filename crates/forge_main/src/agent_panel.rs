@@ -112,7 +112,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
         }
     }
 
-    /// Takes over a key. Returns the character that starts a message.
+    /// Takes over a key. Returns it if it starts or edits a message.
     ///
     /// # Arguments
     ///
@@ -122,7 +122,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// # Errors
     ///
     /// Returns an error if the terminal cannot be written
-    pub fn press(&mut self, key: Key, listener: &mut KeyListener) -> Result<Option<char>> {
+    pub fn press(&mut self, key: Key, listener: &mut KeyListener) -> Result<Option<Key>> {
         if key == Key::Wanted {
             self.suspend();
             listener.release();
@@ -133,7 +133,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
         self.navigate(key)
     }
 
-    fn navigate(&mut self, key: Key) -> Result<Option<char>> {
+    fn navigate(&mut self, key: Key) -> Result<Option<Key>> {
         let mut message = None;
         if let Some(view) = &mut self.view {
             match view.handle_key(key, &mut self.threads) {
@@ -141,12 +141,12 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
                 Outcome::Close => self.close_view(),
                 Outcome::Message(key) => {
                     self.close_view();
-                    message = Some(key);
+                    message = Some(Key::Message(key));
                 }
             }
         } else {
             match key {
-                Key::Message(key) => message = Some(key),
+                Key::Message(_) | Key::Edit => message = Some(key),
                 Key::Up => self.threads.select_up(),
                 Key::Down => self.threads.select_down(),
                 Key::Escape => self.threads.select(None),
@@ -188,9 +188,7 @@ impl<P: ConsoleWriter + 'static> AgentPanel<P> {
     /// * `event` - The event, or the error that ends the turn
     pub fn defer(&mut self, event: &Result<ChatResponse>) {
         match event {
-            Ok(ChatResponse::ToolCallStart { tool_call, notifier, .. })
-                if !tool_call.requires_stdout() =>
-            {
+            Ok(ChatResponse::ToolCallStart { needs_terminal: false, notifier, .. }) => {
                 notifier.notify_one()
             }
             Ok(ChatResponse::ToolCallStart { .. } | ChatResponse::Interrupt { .. }) | Err(_) => {
@@ -299,10 +297,12 @@ mod tests {
         fn defer_call(&mut self, tool: &str) -> bool {
             let notifier = Arc::new(Notify::new());
             let tool_call = ToolCallFull::new(tool);
+            let needs_terminal = tool_call.requires_stdout();
             self.defer(&Ok(ChatResponse::ToolCallStart {
                 tool_call,
                 notifier: notifier.clone(),
                 has_title: false,
+                needs_terminal,
             }));
             notifier.notified().now_or_never().is_some()
         }
@@ -353,7 +353,7 @@ mod tests {
             (true, true),
             ((true, true), (false, false)),
             (false, false),
-            ((Some('x'), false), (None, false)),
+            ((Some(Key::Message('x')), false), (None, false)),
             true,
         );
         assert_eq!(actual, expected);
@@ -377,9 +377,10 @@ mod tests {
         let actual = (
             fixture.navigate(Key::Enter).unwrap(),
             fixture.navigate(Key::Message('x')).unwrap(),
+            fixture.navigate(Key::Edit).unwrap(),
             fixture.is_covered(),
         );
-        let expected = (None, Some('x'), false);
+        let expected = (None, Some(Key::Message('x')), Some(Key::Edit), false);
         assert_eq!(actual, expected);
     }
 

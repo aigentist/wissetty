@@ -21,6 +21,7 @@ const SEQUENCE_WAIT: Duration = Duration::from_millis(100);
 /// Settings that wait for a whole line and show it
 const LINE_FLAGS: LocalFlags = LocalFlags::ICANON.union(LocalFlags::ECHO);
 const ESCAPE: u8 = 0x1b;
+const TAB: char = '\t';
 
 /// Settings to restore, while a listener has the terminal.
 ///
@@ -226,13 +227,17 @@ impl KeyListener {
 
     /// Reads the start of a message, or drops everything typed so far.
     fn read_message(&self) -> Option<Key> {
-        self.messages.as_ref()?.open_input(|| {
-            let key = read_char(&self.tty).filter(|key| self.is_message(*key));
-            if key.is_none() {
+        let mut is_edit = false;
+        let message = self.messages.as_ref()?.open_input(|| {
+            let key = read_char(&self.tty);
+            is_edit = key == Some(TAB);
+            let key = key.filter(|key| self.is_message(*key));
+            if key.is_none() && !is_edit {
                 discard(&self.tty);
             }
             key.map(Key::Message)
-        })
+        });
+        message.or(is_edit.then_some(Key::Edit))
     }
 
     /// Reads a navigation key or the start of a message. The bytes are read one
@@ -249,6 +254,9 @@ impl KeyListener {
                 }
                 Parsed::Char(key) => {
                     self.pending.clear();
+                    if key == TAB && self.messages.is_some() {
+                        return Some(Key::Edit);
+                    }
                     if self.is_message(key) && self.open_input() {
                         return Some(Key::Message(key));
                     }
@@ -670,6 +678,34 @@ mod tests {
             &["text\x1b[A\r", ":hi"],
         )
         .unwrap();
+
+        let expected = "0";
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_tab_edits_and_does_not_open_the_input() {
+        if is_in_terminal() {
+            let messages = MessageQueue::new();
+            let mut fixture = KeyListener::new(Some(messages.clone()), false, || {}).unwrap();
+            fixture.poll();
+            ready(&fixture.tty);
+            let first = timeout(Duration::from_secs(5), fixture.next_key())
+                .await
+                .ok();
+            fixture.set_navigation(true);
+            ready(&fixture.tty);
+            let second = timeout(Duration::from_secs(5), fixture.next_key())
+                .await
+                .ok();
+            let actual = (first, second, messages.close_if_empty());
+            let expected = (Some(Key::Edit), Some(Key::Edit), true);
+            assert_eq!(actual, expected);
+            return;
+        }
+
+        let actual =
+            run_in_terminal("test_tab_edits_and_does_not_open_the_input", &["\t", "\t"]).unwrap();
 
         let expected = "0";
         assert_eq!(actual, expected);

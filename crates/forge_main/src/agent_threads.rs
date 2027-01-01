@@ -714,6 +714,7 @@ impl AgentThreads {
             ChatResponse::SubagentContextUsage { .. }
             | ChatResponse::SubagentGenerationSpeed { .. }
             | ChatResponse::SubagentFinished { .. }
+            | ChatResponse::CommandOutput(_)
             | ChatResponse::TaskComplete => {}
         }
         None
@@ -1084,6 +1085,7 @@ mod tests {
             tool_call: ToolCallFull::new("shell"),
             notifier: notifier.clone(),
             has_title: false,
+            needs_terminal: true,
         })
     }
 

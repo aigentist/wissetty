@@ -326,6 +326,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub message_while_working: bool,
 
+    /// Experimental: whether the user can also write while a shell command of
+    /// the main agent runs. The command then has no terminal. Needs
+    /// `message_while_working`. Defaults to `false`.
+    #[serde(default)]
+    pub message_during_command: bool,
+
     /// Experimental: whether there are commands for MCP servers, such as
     /// `:mcp` in the shell and `/mcp` in the interactive mode. Defaults to
     /// `false`.
@@ -409,6 +415,7 @@ impl ForgeConfig {
             Experiment::ForkSubagent => self.fork_subagent,
             Experiment::AskUser => self.ask_user,
             Experiment::MessageWhileWorking => self.message_while_working,
+            Experiment::MessageDuringCommand => self.message_during_command,
             Experiment::McpCommands => self.mcp_commands,
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
@@ -430,6 +437,7 @@ impl ForgeConfig {
             Experiment::ForkSubagent => self.fork_subagent = on,
             Experiment::AskUser => self.ask_user = on,
             Experiment::MessageWhileWorking => self.message_while_working = on,
+            Experiment::MessageDuringCommand => self.message_during_command = on,
             Experiment::McpCommands => self.mcp_commands = on,
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
