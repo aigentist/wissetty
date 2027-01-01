@@ -242,7 +242,7 @@ pub fn session_error(error: anyhow::Error) -> Error {
         ) => {
             let mut converted = Error::auth_required();
             converted.message = plain_text(&format!(
-                "{cause} Sign in from the editor or run `wissetty acp --setup` in a terminal."
+                "{cause} Sign in from the editor or run `wissetty acp login` in a terminal."
             ));
             converted
         }

@@ -149,9 +149,9 @@ fn setup_method() -> AuthMethod {
     // the experiment on
     let env = HashMap::from([("WISSETTY_ACP".to_string(), "true".to_string())]);
     AuthMethod::Terminal(
-        AuthMethodTerminal::new("setup", "Sign in to Wissetty")
+        AuthMethodTerminal::new("login", "Sign in to Wissetty")
             .description("Choose a provider and a model in a terminal".to_string())
-            .args(vec!["--setup".to_string()])
+            .args(vec!["login".to_string()])
             .env(env),
     )
 }

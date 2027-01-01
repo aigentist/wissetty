@@ -10,11 +10,28 @@ Choose **Agent for editors** in the list of [`/experiments` or `:experiments`](R
 acp = true
 ```
 
-To turn it on for one editor only, set `WISSETTY_ACP` to `true` in the `env` of the editor's configuration, as in the example for Zed below. While it is off, `wissetty acp` prints how to turn it on and ends.
+To turn it on for one editor only, set `WISSETTY_ACP` to `true` in the `env` of the editor's configuration, as `wissetty acp setup` does. While it is off, `wissetty acp` prints how to turn it on and ends.
 
 ## Set up your editor
 
-The editor runs `wissetty acp`. If it does not find the program, use the full path, which `command -v wissetty` prints in a terminal.
+Run this in a terminal and choose your editor, or add its name, for example `wissetty acp setup zed`:
+
+```sh
+wissetty acp setup
+```
+
+| Name | Editor | What the command does |
+| --- | --- | --- |
+| `zed` | Zed | Edits `settings.json` |
+| `jetbrains` | JetBrains IDEs | Edits `~/.jetbrains/acp.json` |
+| `acpira` | VS Code with Acpira | Edits `~/.acpira/agents.json` |
+| `acp-patchbay` | VS Code with ACP Patchbay | Shows what to enter |
+| `agentic-nvim`, `avante-nvim` | Neovim | Shows the Lua code to add |
+| `other` | Any other client | Shows command, argument and environment |
+
+Before it edits a file, the command shows the file and the new entry and asks. It keeps your comments and other agents, and saves a copy of the old file next to it, with `.bak.` and the time in the name. The copy can contain the same API keys as the file. If Wissetty already has an entry, your own values stay: only missing ones are added, and `WISSETTY_ACP` is set to `true`. To get a new path of the program, delete the entry and run the command again. Without a terminal the command changes no file.
+
+The entry turns the agent on for this editor only and has the full path of the program, because an editor started from the desktop may not find `wissetty`. The sections below show the entries for a setup by hand. If the editor does not find the program there, use the full path, which `command -v wissetty` prints in a terminal.
 
 If you have not used Wissetty before, [sign in](#sign-in) from the editor or in a terminal.
 
@@ -43,15 +60,22 @@ For a project that Zed opens over SSH, the setting stays on your computer, but Z
 
 VS Code needs an extension that supports ACP.
 
-- **Acpira:** create `~/.acpira/agents.json` on the computer where the agent runs, then choose `+` and **Wissetty** in its chat:
+- **Acpira:** add this to `~/.acpira/agents.json` on the computer where the agent runs, then choose `+` and **Wissetty** in its chat:
 
   ```json
   {
-    "wissetty": { "name": "Wissetty", "command": "wissetty", "args": ["acp"] }
+    "wissetty": {
+      "name": "Wissetty",
+      "command": "wissetty",
+      "args": ["acp"],
+      "env": { "WISSETTY_ACP": "true" }
+    }
   }
   ```
 
-- **ACP Patchbay:** open **Settings › Agents** of the extension, choose **Add custom…** and enter `wissetty acp`.
+  Acpira imports agents from its old setting `acpira.agents` only while this file is missing. If you use that setting, open Acpira once before you create the file. The command does not know a directory that you set with `ACPIRA_HOME`.
+
+- **ACP Patchbay:** [turn the experiment on](#turn-it-on-or-off), open **Settings › Agents** of the extension, choose **Add custom…** and enter `wissetty acp`.
 
 ### Neovim
 
@@ -61,7 +85,7 @@ With agentic.nvim:
 require("agentic").setup({
   provider = "wissetty",
   acp_providers = {
-    ["wissetty"] = { name = "Wissetty", command = "wissetty", args = { "acp" }, env = {} },
+    ["wissetty"] = { name = "Wissetty", command = "wissetty", args = { "acp" }, env = { WISSETTY_ACP = "true" } },
   },
 })
 ```
@@ -73,7 +97,7 @@ require("avante").setup({
   provider = "wissetty",
   behaviour = { auto_approve_tool_permissions = false },
   acp_providers = {
-    ["wissetty"] = { command = "wissetty", args = { "acp" } },
+    ["wissetty"] = { command = "wissetty", args = { "acp" }, env = { WISSETTY_ACP = "true" } },
   },
 })
 ```
@@ -82,12 +106,16 @@ require("avante").setup({
 
 ### JetBrains IDEs
 
-In the AI Chat tool window choose **Add Custom Agent**. The IDE opens `~/.jetbrains/acp.json`:
+Add this to `.jetbrains/acp.json` in your home directory, with the full path of the program, and restart the IDE:
 
 ```json
 {
   "agent_servers": {
-    "Wissetty": { "command": "wissetty", "args": ["acp"], "env": {} }
+    "Wissetty": {
+      "command": "/full/path/to/wissetty",
+      "args": ["acp"],
+      "env": { "WISSETTY_ACP": "true" }
+    }
   }
 }
 ```
@@ -102,10 +130,10 @@ A chat needs a [provider and a model](../providers.md). If you already use Wisse
 - **In a terminal:** in other editors a new chat fails with a message that names what is missing. Run this command on the computer where the agent runs, as the same user:
 
   ```bash
-  WISSETTY_ACP=true wissetty acp --setup
+  WISSETTY_ACP=true wissetty acp login
   ```
 
-  In PowerShell, run `$env:WISSETTY_ACP = "true"` first and then `wissetty acp --setup`. If the editor sets `WISSETTY_CONFIG` for the agent, set it here too.
+  In PowerShell, run `$env:WISSETTY_ACP = "true"` first and then `wissetty acp login`. If the editor sets `WISSETTY_CONFIG` for the agent, set it here too.
 
 The same command changes the login later, for example to replace a wrong key. It always asks for the login again:
 

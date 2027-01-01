@@ -1179,8 +1179,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
                 return Ok(());
             }
-            TopLevelCommand::Acp { .. } => {
-                self.on_acp_setup().await?;
+            // The agent and the editor setup run before this interface starts
+            TopLevelCommand::Acp(_) => {
+                self.on_acp_login().await?;
                 return Ok(());
             }
             TopLevelCommand::Mcp(mcp_command) => match mcp_command.command {
@@ -1757,7 +1758,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
 
     /// Signs in to a provider and chooses a model for an editor, which only
     /// sees from the exit code whether this is finished.
-    async fn on_acp_setup(&mut self) -> Result<()> {
+    async fn on_acp_login(&mut self) -> Result<()> {
         const UNFINISHED: &str = "The sign-in is not finished";
 
         anyhow::ensure!(
