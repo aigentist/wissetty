@@ -72,6 +72,7 @@ PowerShell does not interpret the text, so quotes, `$`, backticks, `|`, `>` and 
 | Enter | Run the line |
 | Tab after `:` | Choose a command |
 | Tab after `@` | Choose a file |
+| Alt+V | Attach the [image of the clipboard](experimental/paste-image.md) (experimental) |
 
 They work in the Windows, Emacs and Vi mode of PSReadLine. On other lines Enter and Tab do what they did before, so Tab still completes a splatted variable such as `@options`. Tab also completes the commands and options of `wissetty`.
 
@@ -79,7 +80,7 @@ They work in the Windows, Emacs and Vi mode of PSReadLine. On other lines Enter 
 
 ## Differences from ZSH
 
-- There are no Alt keys. Use `:edit` to write a prompt in your editor.
+- Alt+V is the only Alt key. Use `:edit` to write a prompt in your editor.
 - `:edit` and the other commands that open an editor use `WISSETTY_EDITOR` or `EDITOR`, otherwise Notepad.
 - `:commands` and attached files are not coloured while you type, and the path of a file that you drop on the window is not marked with `@`.
 - Agent, model and token usage are shown [above the prompt](#layout-of-the-prompt).

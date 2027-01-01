@@ -396,6 +396,11 @@
       "type": "boolean",
       "default": false
     },
+    "paste_image": {
+      "description": "Experimental: whether Alt+V attaches the image of the clipboard to the\nmessage, in the interactive mode and in the shells. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "subagents": {
       "description": "Whether the wissetty agent has the `task` tool to delegate work to\nother agents. It never has the `sage` tool, with either value.",
       "type": "boolean",

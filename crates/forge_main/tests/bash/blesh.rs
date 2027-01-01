@@ -285,6 +285,31 @@ fn test_alt_keys() {
 }
 
 #[test]
+fn test_alt_v_attaches_the_image_at_the_cursor() {
+    for mode in ["set -o emacs", "set -o vi"] {
+        let Some(fixture) = session(Order::First, mode) else {
+            return;
+        };
+        let mut fixture = start(fixture);
+        let path = fixture.home().join("out-paste-image");
+        std::fs::write(&path, "There is no image.").unwrap();
+        fixture.send(": see ą end\x1b[D\x1b[D\x1b[D\x1b[D");
+        std::thread::sleep(Duration::from_millis(700));
+        fixture.send("\x1bv");
+        fixture.wait_for("There is no image.");
+        std::thread::sleep(Duration::from_millis(700));
+        std::fs::write(&path, "@[/tmp/ą b.png]").unwrap();
+        fixture.send("\x1bv");
+        fixture.wait_for("b.png]");
+        std::thread::sleep(Duration::from_millis(700));
+        run(&mut fixture, "");
+        let actual = (mode, fixture.prompts());
+        let expected = (mode, vec!["see ą@[/tmp/ą b.png] end".to_string()]);
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn test_user_bindings_of_alt_keys_are_kept() {
     let Some(fixture) = session(Order::First, "") else {
         return;

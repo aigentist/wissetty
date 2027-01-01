@@ -429,6 +429,26 @@ function _wissetty_bind_keys([Management.Automation.PSModuleInfo]$Previous) {
         if ($viCommand) { $options.ViMode = 'Command' }
         Set-PSReadLineKeyHandler @options
     }
+    $image = Get-PSReadLineKeyHandler -Bound | Where-Object Key -CEQ 'Alt+v'
+    if (-not $image -or $image.Function -eq 'ImageForWissetty') {
+        $options = @{
+            Chord            = 'Alt+v'
+            BriefDescription = 'ImageForWissetty'
+            Description      = 'Attach the image of the clipboard'
+            ScriptBlock      = $ExecutionContext.SessionState.Module.NewBoundScriptBlock({ _wissetty_on_paste_image })
+        }
+        Set-PSReadLineKeyHandler @options
+    }
+}
+function _wissetty_on_paste_image {
+    $text = "$(_wissetty_start $Executable powershell, paste-image -Quiet)"
+    if ($text.StartsWith('@[')) {
+        $ReadLine::Insert($text)
+    } elseif ($text) {
+        [Console]::WriteLine()
+        _wissetty_log error $text
+        $ReadLine::InvokePrompt()
+    }
 }
 function _wissetty_run_binding([int]$Index, $Key, $Argument) {
     $before = $Bindings[$Index]

@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use console::{measure_text_width, strip_ansi_codes};
@@ -15,8 +16,8 @@ use rustyline::history::DefaultHistory;
 use rustyline::validate::Validator;
 use rustyline::{
     Cmd, ConditionalEventHandler, Context as RustylineContext, Editor, Event, EventContext,
-    EventHandler, Helper, KeyCode, KeyEvent, Modifiers, Movement, Prompt as RustylinePrompt,
-    RepeatCount,
+    EventHandler, ExternalPrinter, Helper, KeyCode, KeyEvent, Modifiers, Movement,
+    Prompt as RustylinePrompt, RepeatCount,
 };
 
 use super::completer::InputCompleter;
@@ -25,6 +26,7 @@ use super::shell::paste::{
 };
 use crate::highlighter::ForgeHighlighter;
 use crate::model::ForgeCommandManager;
+use crate::pasted_image::paste_image;
 use crate::prompt::ForgePrompt;
 
 const HISTORY_CAPACITY: usize = 1024 * 1024;
@@ -35,6 +37,8 @@ pub struct ForgeEditor {
     history_file: PathBuf,
     pending_buffer: Option<String>,
     pastes: Arc<Mutex<LongPastes>>,
+    images_dir: PathBuf,
+    image_key: Arc<Mutex<Option<ImageKey>>>,
 }
 
 /// Collects pasted text and remembers it if it is long. The texts are kept
@@ -76,13 +80,7 @@ impl LongPastes {
                 let text = normalise_line_breaks(pasted);
                 self.pasted = None;
                 let shown = self.add(text);
-                // The editor repeats an insertion after ESC and a digit. This
-                // replacement removes nothing and is not repeated.
-                return Some(if repeat == 1 {
-                    Cmd::Insert(1, shown)
-                } else {
-                    Cmd::Replace(Movement::ViFirstPrint, Some(shown))
-                });
+                return Some(insert_once(shown, repeat));
             }
             KeyEvent(KeyCode::Char(c), Modifiers::NONE) => pasted.push(c),
             // The editor reads a control character as Ctrl and a letter
@@ -172,16 +170,54 @@ impl LongPastes {
     }
 }
 
-/// Passes each key to the pastes. It is bound to all keys, because an exact
-/// binding would also run for a character in a paste.
-struct PasteHandler(Arc<Mutex<LongPastes>>);
+/// Inserts a text once. The editor repeats an insertion after ESC and a digit,
+/// but not this replacement, which removes nothing.
+fn insert_once(text: String, repeat: RepeatCount) -> Cmd {
+    if repeat == 1 {
+        Cmd::Insert(1, text)
+    } else {
+        Cmd::Replace(Movement::ViFirstPrint, Some(text))
+    }
+}
+
+/// Attaches the image of the clipboard with Alt+V.
+struct ImageKey {
+    dir: PathBuf,
+    /// Shows a message above the line
+    messages: Sender<String>,
+}
+
+impl ImageKey {
+    fn handle_key(&self, key: KeyEvent, repeat: RepeatCount) -> Option<Cmd> {
+        if key != KeyEvent::alt('v') {
+            return None;
+        }
+        Some(match paste_image(&self.dir) {
+            Ok(reference) => insert_once(reference, repeat),
+            Err(error) => {
+                let _ = self.messages.send(format!("{error:#}"));
+                Cmd::Noop
+            }
+        })
+    }
+}
+
+/// Passes each key to the pastes and then to the key for images. It is bound to
+/// all keys, because an exact binding would also run for a character in a
+/// paste.
+struct PasteHandler {
+    pastes: Arc<Mutex<LongPastes>>,
+    image_key: Arc<Mutex<Option<ImageKey>>>,
+}
 
 impl ConditionalEventHandler for PasteHandler {
     fn handle(&self, event: &Event, repeat: RepeatCount, _: bool, _: &EventContext) -> Option<Cmd> {
-        self.0
-            .lock()
-            .expect("paste mutex poisoned")
-            .handle_key(*event.get(0)?, repeat)
+        let key = *event.get(0)?;
+        let mut pastes = self.pastes.lock().expect("paste mutex poisoned");
+        pastes.handle_key(key, repeat).or_else(|| {
+            let image_key = self.image_key.lock().expect("image mutex poisoned");
+            image_key.as_ref()?.handle_key(key, repeat)
+        })
     }
 }
 
@@ -213,7 +249,9 @@ impl ForgeEditor {
         manager: Arc<ForgeCommandManager>,
     ) -> Self {
         let history_file = env.history_path(custom_history_path.as_ref());
+        let images_dir = env.pasted_images_path();
         let pastes = Arc::new(Mutex::new(LongPastes::default()));
+        let image_key = Arc::new(Mutex::new(None));
         let helper = ForgeHelper::new(env.cwd, manager);
         let config = Config::builder()
             .max_history_size(HISTORY_CAPACITY)
@@ -227,11 +265,42 @@ impl ForgeEditor {
             .expect("rustyline editor should initialize for an interactive terminal");
         editor.bind_sequence(
             Event::Any,
-            EventHandler::Conditional(Box::new(PasteHandler(pastes.clone()))),
+            EventHandler::Conditional(Box::new(PasteHandler {
+                pastes: pastes.clone(),
+                image_key: image_key.clone(),
+            })),
         );
         editor.set_helper(Some(helper));
         let _ = editor.load_history(&history_file);
-        Self { editor, history_file, pending_buffer: None, pastes }
+        Self {
+            editor,
+            history_file,
+            pending_buffer: None,
+            pastes,
+            images_dir,
+            image_key,
+        }
+    }
+
+    /// Turns the key for images on or off.
+    fn set_image_key(&mut self, is_on: bool) {
+        let mut image_key = self.image_key.lock().expect("image mutex poisoned");
+        if !is_on {
+            *image_key = None;
+        } else if image_key.is_none() {
+            let (messages, received) = channel::<String>();
+            // Without a terminal there are no keys and no messages
+            if let Ok(mut printer) = self.editor.create_external_printer() {
+                // The printer waits until the editor has shown the message
+                // before, so the thread of the editor must not call it
+                std::thread::spawn(move || {
+                    for message in received {
+                        let _ = printer.print(message);
+                    }
+                });
+            }
+            *image_key = Some(ImageKey { dir: self.images_dir.clone(), messages });
+        }
     }
 
     /// Returns the long pastes, which know the texts of the placeholders.
@@ -252,7 +321,20 @@ impl ForgeEditor {
     }
 
     /// Reads one logical input from the terminal.
-    pub fn prompt(&mut self, prompt: &mut ForgePrompt) -> anyhow::Result<ReadResult> {
+    ///
+    /// # Arguments
+    /// * `prompt` - The prompt to show
+    /// * `is_image_key` - Whether Alt+V attaches the image of the clipboard
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the terminal cannot be read
+    pub fn prompt(
+        &mut self,
+        prompt: &mut ForgePrompt,
+        is_image_key: bool,
+    ) -> anyhow::Result<ReadResult> {
+        self.set_image_key(is_image_key);
         let prompt_text = render_prompt(prompt);
         self.pastes().start_prompt();
         let initial = self.pending_buffer.take().unwrap_or_default();
@@ -483,6 +565,30 @@ mod tests {
         .map(|key| fixture.handle_key(key, 1));
 
         let expected = [Some(Cmd::ClearScreen), Some(Cmd::Newline), None, None];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_image_key_does_not_run_in_a_paste() {
+        let mut fixture = LongPastes::default();
+        let outside = fixture.handle_key(KeyEvent::alt('v'), 1);
+        fixture.handle_key(KeyEvent(KeyCode::BracketedPasteStart, Modifiers::NONE), 1);
+
+        let actual = [outside, fixture.handle_key(KeyEvent::alt('v'), 1)];
+
+        let expected = [None, Some(Cmd::Noop)];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_image_key_leaves_other_keys_to_the_editor() {
+        let (messages, _received) = channel();
+        let fixture = ImageKey { dir: PathBuf::new(), messages };
+
+        let actual = [KeyEvent::from('v'), KeyEvent::ctrl('V'), KeyEvent::alt('b')]
+            .map(|key| fixture.handle_key(key, 1));
+
+        let expected = [None, None, None];
         assert_eq!(actual, expected);
     }
 

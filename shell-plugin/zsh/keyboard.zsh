@@ -78,6 +78,7 @@ fi
 print_section "Wissetty"
 print_shortcut "${alt_key}+: / ${alt_key}+;" "Put : before the typed text"
 print_shortcut "${alt_key}+E" "Edit the typed text in your editor"
+print_shortcut "${alt_key}+V" "Attach the image of the clipboard (experiment)"
 
 if [[ "$vi_mode" == "true" ]]; then
     # Vim mode shortcuts
