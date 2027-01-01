@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -189,6 +190,42 @@ impl ConversationRepository for ConversationRepositoryImpl {
             let conversations: Result<Vec<Conversation>, _> =
                 records.into_iter().map(Conversation::try_from).collect();
             Ok(Some(conversations?))
+        })
+        .await
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.run_with_connection(move |connection, _wid| {
+            let directories: HashMap<i64, PathBuf> = workspaces::table
+                .select((workspaces::workspace_id, workspaces::path))
+                .load::<(i64, String)>(connection)?
+                .into_iter()
+                .map(|(id, path)| (id, PathBuf::from(path)))
+                .filter(|(_, path)| path.is_dir())
+                .collect();
+            let records: Vec<ConversationRecord> = conversations::table
+                .filter(conversations::workspace_id.eq_any(directories.keys()))
+                .filter(conversations::context.is_not_null())
+                .order(conversations::updated_at.desc())
+                .limit(limit as i64)
+                .load(connection)?;
+
+            Ok(records
+                .into_iter()
+                .filter_map(|record| {
+                    let directory = directories.get(&record.workspace_id)?.clone();
+                    match Conversation::try_from(record) {
+                        Ok(conversation) => Some((directory, conversation)),
+                        Err(error) => {
+                            tracing::warn!(?error, "A conversation cannot be read");
+                            None
+                        }
+                    }
+                })
+                .collect())
         })
         .await
     }
@@ -442,6 +479,52 @@ mod tests {
         let actual = repo.get_conversation(&fixture.id).await?;
         assert!(actual.is_some());
         assert_eq!(actual.unwrap().title, Some("Updated Title".to_string()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_conversations_of_all_workspaces_are_those_of_existing_directories()
+    -> anyhow::Result<()> {
+        let pool = Arc::new(DatabasePool::in_memory()?);
+        let directory = tempfile::tempdir()?;
+        let app = directory.path().join("app");
+        let lib = directory.path().join("lib");
+        std::fs::create_dir(&app)?;
+        std::fs::create_dir(&lib)?;
+        let gone = directory.path().join("gone");
+        let fixture = || {
+            let message = ContextMessage::user("Hello", None).into();
+            Conversation::generate().context(Context::default().messages(vec![message]))
+        };
+        let [first, second, third, removed, damaged] = std::array::from_fn(|_| fixture());
+        for (id, path, conversation) in [
+            (1, &app, &first),
+            (u64::MAX, &lib, &second),
+            (1, &app, &third),
+            (3, &gone, &removed),
+            (1, &app, &damaged),
+        ] {
+            repository_for(pool.clone(), id, path.to_str().unwrap())
+                .upsert_conversation(conversation.clone())
+                .await?;
+        }
+        diesel::update(conversations::table)
+            .filter(conversations::conversation_id.eq(damaged.id.into_string()))
+            .set(conversations::context.eq("damaged"))
+            .execute(&mut pool.get_connection()?)?;
+        let repo = repository_for(pool, 4, "/work/other");
+
+        let mut actual = Vec::new();
+        for limit in [10, 3] {
+            let found = repo.get_conversations_of_all_workspaces(limit).await?;
+            let found = found.into_iter().map(|(path, it)| (path, it.id));
+            actual.push(found.collect::<Vec<_>>());
+        }
+
+        let newest = vec![(app.clone(), third.id), (lib, second.id)];
+        let all = [newest.clone(), vec![(app, first.id)]].concat();
+        let expected = vec![all, newest];
+        assert_eq!(actual, expected);
         Ok(())
     }
 

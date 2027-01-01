@@ -92,6 +92,20 @@ pub trait API: Sync + Send {
     /// Lists all conversations for the active workspace
     async fn get_conversations(&self, limit: Option<usize>) -> Result<Vec<Conversation>>;
 
+    /// Retrieves the newest conversations of all workspaces whose
+    /// directory is known and still exists. Records that cannot be read are
+    /// left out
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations to retrieve
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(PathBuf, Conversation)>>;
+
     /// Finds the last active conversation for the current workspace
     async fn last_conversation(&self) -> Result<Option<Conversation>>;
 

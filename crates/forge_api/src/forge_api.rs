@@ -228,6 +228,15 @@ impl<
             .unwrap_or_default())
     }
 
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.services
+            .get_conversations_of_all_workspaces(limit)
+            .await
+    }
+
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
         self.services.last_conversation().await
     }

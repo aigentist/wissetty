@@ -330,6 +330,19 @@ pub trait ConversationService: Send + Sync {
         limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>>;
 
+    /// Finds the newest conversations of all workspaces whose directory is
+    /// known and still exists. Records that cannot be read are left out.
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations
+    ///
+    /// # Errors
+    /// Fails when the conversations cannot be read
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>>;
+
     /// Find the last active conversation
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>>;
 
@@ -839,6 +852,15 @@ impl<I: Services> ConversationService for I {
         limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>> {
         self.conversation_service().get_conversations(limit).await
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.conversation_service()
+            .get_conversations_of_all_workspaces(limit)
+            .await
     }
 
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {

@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use url::Url;
@@ -99,6 +99,20 @@ pub trait ConversationRepository: Send + Sync {
         &self,
         limit: Option<usize>,
     ) -> Result<Option<Vec<Conversation>>>;
+
+    /// Retrieves the newest conversations of all workspaces whose
+    /// directory is known and still exists. Records that cannot be read are
+    /// left out
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations to retrieve
+    ///
+    /// # Errors
+    /// Returns an error if the operation fails
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(PathBuf, Conversation)>>;
 
     /// Retrieves the most recent conversation
     ///

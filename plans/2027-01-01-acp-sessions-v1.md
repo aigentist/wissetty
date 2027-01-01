@@ -2,7 +2,7 @@
 
 ## Objective
 
-Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, the model and the reasoning level for one chat, and lists and opens saved conversations of a project, also those started in a terminal. Conversations from the editor continue in a terminal as today.
+Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, the model and the reasoning level for one chat, and lists and opens saved conversations of a project, also those started in a terminal. Conversations from the editor continue in a terminal.
 
 ## Out of Scope
 
@@ -13,15 +13,15 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 - Reasoning that a compaction copied (`crates/forge_app/src/compact.rs:244`) can be shown twice
 - Old conversations without a stored directory: only the list with `cwd` has them
 - A save still running when a turn is cancelled can miss in a history loaded then
-- Two programs in the same conversation at once: the last save wins, as today
-- Piped input is hidden like other attached context
-- A provider with an expired login and no saved list shows only the models of the agents until it is used
+- Two programs in one conversation: the last save wins
+- Piped input is hidden like attached files
+- A provider with an expired login and no saved list shows only the models of the agents until it is used. A hanging Google login (Vertex AI) does this to all providers
 - Importing an older dump of a conversation (`--conversation`) keeps its later archive
 
 ## Status
 
-- Done: analysis, five reviews, tasks 1-4
-- Next: task 5
+- Done: analysis, six reviews, tasks 1-5
+- Next: task 6
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
@@ -38,7 +38,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - Tests: first and second compaction, nothing replaced, the hook and the manual compaction store the messages, a failed save leaves the conversation unchanged
 - [x] 3. Override model and effort in one application instance
   - `ForgeAgentRegistryService` (`crates/forge_services/src/agent_registry.rs:13`) keeps an optional provider with model and an optional effort and applies them in `get_agent` and `get_agents`
-  - They apply to the active agent, and to other agents only where these use the configured default, so a subagent with its own model keeps it. Naming exactly the default counts as using it (known limit)
+  - They apply to the active agent, and to other agents only where these use the configured default, so a subagent with its own model keeps it. Naming exactly the default counts as using it
   - A chosen level other than `none` also enables reasoning, because `enabled = false` would win (`crates/forge_domain/src/context.rs:694`)
   - Tests: active agent, subagent with and without own values, reload keeps the override, removing the effort
 - [x] 4. Offer the choices in the editor (depends on 3)
@@ -47,9 +47,9 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - The model list comes from a new method that uses saved lists, waits at most 10 seconds and refreshes no login: parallel or stopped refreshes could lose a new token (`crates/forge_repo/src/provider/provider_repo.rs:636`). The models of the agents are always offered. A value names provider and model. The list stays in the session
   - A change is only noted in the session. A prompt takes the noted values when its turn is reserved (`begin`) and applies them before it starts, so an accepted turn and its subagents keep theirs
   - Tests: unit tests for the options; in `crates/forge_main/tests/acp.rs` the provider gets the chosen model and effort, a second session does not, a change during a turn waits for the next prompt, and the configuration file is unchanged
-- [ ] 5. List conversations (`session/list`, advertised in `initialize_response`, `crates/forge_acp/src/server.rs:126`)
-  - Move `user_initiated_conversations` (`crates/forge_main/src/ui.rs:3113`) to `forge_domain` and use it in both places
-  - With `cwd`: the conversations of that directory. Without it, as the import of Zed asks: those of all directories in the table `workspaces` that still exist, through one new repository method
+- [x] 5. List conversations (`session/list`, advertised in `initialize_response`, `crates/forge_acp/src/server.rs:126`)
+  - Move the filter of the terminal list (`crates/forge_main/src/ui.rs`) to `forge_domain`
+  - With `cwd`: the conversations of that directory, on Windows without the prefix `\\?\`, which a terminal does not have. Without it, as the import of Zed asks: those of all directories in the table `workspaces` that still exist, through one new repository method
   - One page, at most `max_conversations`, newest first, with title and time. An unreadable record is skipped in the list of all directories
   - Tests: repository test for the directories; integration test with a conversation started by `wissetty -p`
 - [ ] 6. Load a conversation (`session/load`, advertised as `loadSession`) (depends on 1, 4)
@@ -81,9 +81,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 
 1. **The database grows**
    Mitigation: each message is stored once, deletion removes it
-2. **A slow provider delays a new chat**
-   Mitigation: saved lists and a time limit; the models of the others are offered
-3. **A copy of a compacted conversation has no archive**
+2. **A copy of a compacted conversation has no archive**
    Mitigation: the note is shown
 
 ## Alternative Approaches

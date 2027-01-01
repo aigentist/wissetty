@@ -12,10 +12,11 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AuthCapabilities, CancelNotification, ClientCapabilities, CloseSessionRequest, ContentBlock,
-    HttpHeader, InitializeRequest, McpServer, McpServerHttp, NewSessionRequest,
-    PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
-    RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
-    SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus,
+    HttpHeader, InitializeRequest, ListSessionsRequest, McpServer, McpServerHttp,
+    NewSessionRequest, PermissionOptionKind, PromptRequest, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome, SessionId,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent,
+    ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
@@ -68,7 +69,7 @@ impl Setup {
     fn new(settings: &str) -> anyhow::Result<Self> {
         let provider = Provider::start()?;
         let dir = tempfile::tempdir()?;
-        let root = dir.path().canonicalize()?;
+        let root = dunce::canonicalize(dir.path())?;
         std::fs::write(
             root.join(".wissetty.toml"),
             format!(
@@ -512,6 +513,7 @@ async fn test_initialize_offers_only_what_works() {
         capabilities["mcpCapabilities"]["sse"].clone(),
         capabilities["promptCapabilities"]["image"].clone(),
         capabilities["sessionCapabilities"]["close"].is_object(),
+        capabilities["sessionCapabilities"]["list"].is_object(),
     );
     let expected = (
         "wissetty".to_string(),
@@ -519,6 +521,7 @@ async fn test_initialize_offers_only_what_works() {
         json!(true),
         json!(false),
         json!(false),
+        true,
         true,
     );
     assert_eq!(actual, expected);
@@ -589,6 +592,46 @@ async fn test_choice_during_a_turn_waits_for_the_next_prompt() {
     let models = fixture.provider.models.lock().unwrap().clone();
     let actual: Vec<_> = models.into_iter().map(|(model, _)| model).collect();
     let expected = to_strings(["scripted", "scripted", "other"]);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_saved_conversations_are_listed() {
+    let fixture = Setup::new("").unwrap();
+    let directories = ["one", "two", "gone"].map(|name| fixture.directory(name));
+    for directory in &directories {
+        fixture.script(vec![Reply::Text("Done")]);
+        let name = directory.file_name().unwrap().to_str().unwrap();
+        let mut command = fixture.command(&["-p", name]);
+        assert!(command.current_dir(directory).status().unwrap().success());
+    }
+    std::fs::remove_dir_all(&directories[2]).unwrap();
+    // The list needs no login
+    std::fs::remove_file(fixture.root.join(".credentials.json")).unwrap();
+
+    let (lists, _) = fixture
+        .run(async |connection| {
+            let mut lists = Vec::new();
+            for cwd in [Some(directories[0].clone()), None] {
+                let request = ListSessionsRequest::new().cwd(cwd);
+                lists.push(connection.send_request(request).block_task().await?);
+            }
+            Ok(lists)
+        })
+        .await;
+
+    let actual: Vec<Vec<_>> = lists
+        .into_iter()
+        .map(|list| {
+            let sessions = list.sessions.into_iter();
+            sessions
+                .map(|it| (it.cwd, it.title.is_some(), it.updated_at.is_some()))
+                .collect()
+        })
+        .collect();
+    let [one, two, _] = directories;
+    let one = (one, true, true);
+    let expected = vec![vec![one.clone()], vec![(two, true, true), one]];
     assert_eq!(actual, expected);
 }
 

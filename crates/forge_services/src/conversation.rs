@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -68,6 +69,15 @@ impl<S: ConversationRepository> ConversationService for ForgeConversationService
     async fn get_conversations(&self, limit: Option<usize>) -> Result<Option<Vec<Conversation>>> {
         self.conversation_repository
             .get_all_conversations(limit)
+            .await
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(PathBuf, Conversation)>> {
+        self.conversation_repository
+            .get_conversations_of_all_workspaces(limit)
             .await
     }
 

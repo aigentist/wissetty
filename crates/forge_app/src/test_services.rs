@@ -504,6 +504,13 @@ impl ConversationService for Parts {
         unimplemented!()
     }
 
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        _limit: usize,
+    ) -> anyhow::Result<Vec<(std::path::PathBuf, Conversation)>> {
+        unimplemented!()
+    }
+
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
         unimplemented!()
     }
