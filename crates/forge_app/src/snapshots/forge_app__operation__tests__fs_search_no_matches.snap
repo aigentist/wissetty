@@ -5,5 +5,5 @@ expression: to_value(actual)
 <search_results
   path="/home/user/empty_project"
   pattern="nonexistent"
->
+>No matches found. Files excluded by ignore rules such as .gitignore, and .git, are searched only when path names them.
 </search_results>

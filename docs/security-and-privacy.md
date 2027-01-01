@@ -129,7 +129,7 @@ The rules do **not** cover:
 - undoing a change, plans written to `plans/`, skills, the task list, questions to you (`followup`, `ask_user`) and starting another agent (`task`). The tools that the other agent uses are checked.
 - files you attach with `@[…]` and commands you run yourself with `!`
 
-The rules check the tool, not its effect. An allowed command can read a file that a `read` rule denies, and a search in a directory can show lines from such a file. Treat restricted mode as a safeguard against mistakes, not as a security boundary.
+The rules check the tool, not its effect. An allowed command can read a file that a `read` rule denies, and a search in a directory can show lines from such a file. This includes hidden files such as `.env`; a search leaves them out when `.gitignore` or `.ignore` excludes them. Treat restricted mode as a safeguard against mistakes, not as a security boundary.
 
 ### Commands changed by a hook
 

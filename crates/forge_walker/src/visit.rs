@@ -10,7 +10,7 @@ use tokio::task::spawn_blocking;
 
 use crate::walker::walk_builder;
 
-/// Visits a file, or all files of a directory except hidden and ignored ones,
+/// Visits a file, or all files of a directory except `.git` and ignored ones,
 /// on several threads. Returns what the visitors return, in no fixed order.
 /// When the returned future is dropped, the visit stops, also within a file.
 ///
@@ -43,7 +43,7 @@ where
 {
     let results = Mutex::new(Vec::new());
 
-    walk_builder(path).build_parallel().run(|| {
+    walk_builder(path).hidden(false).build_parallel().run(|| {
         let mut visit = new_visitor();
         let results = &results;
 
@@ -145,7 +145,6 @@ mod tests {
         let actual = visited(fixture.path().to_path_buf()).await.unwrap();
 
         let mut expected = Walker::max_all()
-            .hidden(true)
             .cwd(fixture.path().to_path_buf())
             .get()
             .await
@@ -153,14 +152,13 @@ mod tests {
             .into_iter()
             .filter(|file| !file.is_dir())
             .map(|file| {
-                (
-                    fixture.path().join(&file.path),
-                    file.path.replace('\\', "/"),
-                )
+                let path = fixture.path().join(&file.path);
+                let text = std::fs::read_to_string(&path).unwrap();
+                (path, text)
             })
             .collect::<Vec<_>>();
         expected.sort();
-        assert_eq!(expected.len(), 2);
+        assert_eq!(expected.len(), 4);
         assert_eq!(actual, expected);
     }
 

@@ -43,7 +43,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0037 | 2026-12-31 | [Subagents have rows and a view, and their commands no terminal](0037-2026-12-31-agent-view.md) | in force | [#236](https://github.com/aigentist/wissetty/issues/236) |
 | 0038 | 2026-12-31 | [Editors use Wissetty through ACP, with one API instance for each session](0038-2026-12-31-acp-agent.md) | in force | [#352](https://github.com/aigentist/wissetty/issues/352) |
 | 0039 | 2026-12-31 | [Calls have one layout, and a failure stands below the output](0039-2026-12-31-tool-layout.md) | in force | [#423](https://github.com/aigentist/wissetty/issues/423) |
-| 0040 | 2027-01-01 | [The search filters files like ripgrep, relative to the searched path](0040-2027-01-01-search-filters.md) | in force | [#428](https://github.com/aigentist/wissetty/issues/428) |
+| 0040 | 2027-01-01 | [The search filters files like ripgrep, relative to the searched path](0040-2027-01-01-search-filters.md) | replaced by [0049](0049-2027-01-01-search-hidden-files.md) | [#428](https://github.com/aigentist/wissetty/issues/428) |
 | 0041 | 2027-01-01 | [The search cuts long lines around the match](0041-2027-01-01-search-long-lines.md) | in force | [#431](https://github.com/aigentist/wissetty/issues/431) |
 | 0042 | 2027-01-01 | [The result of a subagent names its session in the text](0042-2027-01-01-resumed-subagents.md) | in force | [#443](https://github.com/aigentist/wissetty/issues/443) |
 | 0043 | 2027-01-01 | [A conversation keeps the list of files from its start](0043-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
@@ -52,6 +52,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0046 | 2027-01-01 | [With an experiment, commands give up the terminal for messages](0046-2027-01-01-messages-during-commands.md) | in force | [#442](https://github.com/aigentist/wissetty/issues/442) |
 | 0047 | 2027-01-01 | [The delivery of messages stops while the user changes one](0047-2027-01-01-waiting-messages.md) | in force | [#441](https://github.com/aigentist/wissetty/issues/441) |
 | 0048 | 2027-01-01 | [Follow-up prompts run in the same process until ESC](0048-2027-01-01-follow-up-prompts.md) | in force | [#445](https://github.com/aigentist/wissetty/issues/445) |
+| 0049 | 2027-01-01 | [The search includes hidden files, but not ignored ones](0049-2027-01-01-search-hidden-files.md) | in force | [#433](https://github.com/aigentist/wissetty/issues/433) |
 
 ## Add a record
 

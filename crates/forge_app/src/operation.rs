@@ -27,6 +27,9 @@ const NOBODY_CAN_ANSWER: &str = "Nobody can answer questions in this session. Co
     reasonable assumption and name it in your final answer. Leave out steps that need the \
     permission of the user.";
 
+/// Tells the model what an empty search result does not rule out
+const NO_MATCHES: &str = "No matches found. Files excluded by ignore rules such as .gitignore, and .git, are searched only when path names them.";
+
 #[derive(Debug, Default, Setters)]
 #[setters(into, strip_option)]
 pub struct TempContentFiles {
@@ -461,12 +464,16 @@ impl ToolOperation {
                         }
                         TruncationMode::Full => {}
                     };
-                    elm = elm.cdata(truncated_output.data.join("\n"));
+                    elm = if out.matches.is_empty() {
+                        elm.text(NO_MATCHES)
+                    } else {
+                        elm.cdata(truncated_output.data.join("\n"))
+                    };
 
                     forge_domain::ToolOutput::text(elm)
                 }
                 None => {
-                    let mut elm = Element::new("search_results");
+                    let mut elm = Element::new("search_results").text(NO_MATCHES);
                     elm = elm.attr_if_some("path", input.path);
                     elm = elm.attr("pattern", &input.pattern);
                     elm = elm.attr_if_some("glob", input.glob);

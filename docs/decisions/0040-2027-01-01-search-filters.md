@@ -1,7 +1,7 @@
 # 0040: The search filters files like ripgrep, relative to the searched path
 
 - **Date:** 2027-01-01
-- **Status:** in force
+- **Status:** replaced by [0049](0049-2027-01-01-search-hidden-files.md)
 - **Source:** [#428](https://github.com/aigentist/wissetty/issues/428)
 
 ## Decision
