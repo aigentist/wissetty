@@ -54,14 +54,9 @@ where
             let Ok(entry) = entry else {
                 return WalkState::Continue;
             };
-            // Links are followed only when they are named themselves. Reading
-            // a named pipe would block.
-            let is_file = if entry.depth() == 0 {
-                entry.path().is_file()
-            } else {
-                entry.file_type().is_some_and(|kind| kind.is_file())
-            };
-            if is_file {
+            // The walk follows only a link that is named itself. Reading a
+            // named pipe would block.
+            if entry.file_type().is_some_and(|kind| kind.is_file()) {
                 let mut content = Content { path: entry.path(), file: None, is_stopped };
                 if let Some(result) = visit(entry.path(), &mut content) {
                     results

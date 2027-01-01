@@ -1,4 +1,4 @@
-# 0045: The search reads files in parallel and stops within a file
+# 0044: The search reads files in parallel and stops within a file
 
 - **Date:** 2027-01-01
 - **Status:** in force
@@ -7,7 +7,7 @@
 ## Decision
 
 - `fs_search` walks and searches a directory in one parallel walk, outside the threads of the async runtime. When its future is dropped, by the time limit or an interrupt, the walk ends and the next read of each file fails.
-- In a directory, a zero byte makes a file binary, whatever its extension, as in `rg`. The search of the file ends there, and matches from blocks that were searched before stay.
+- In a directory, a zero byte makes a file binary, whatever its extension, as in `rg`. The search of the file ends there, and matches from blocks that were searched before stay. With `multiline`, only the start of the file and the matches are checked, also as in `rg`.
 - A file named in `path` is checked only by its start and extension. A zero byte later in the file does not hide its matches.
 
 ## Reasons

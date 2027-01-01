@@ -512,7 +512,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -534,7 +534,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -560,7 +560,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -588,7 +588,7 @@ mod test {
         };
 
         // Should not error - empty file_type should be treated as None
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -610,7 +610,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -632,7 +632,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -650,7 +650,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -670,7 +670,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -698,7 +698,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -724,7 +724,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -750,7 +750,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -798,7 +798,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -837,7 +837,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -876,7 +876,7 @@ mod test {
             ..Default::default()
         };
 
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let actual = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await
             .unwrap();
@@ -909,7 +909,7 @@ mod test {
     async fn search(dir: &TempDir, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
         let path = dir.path().join(params.path.unwrap_or_default());
         let params = FSSearch { path: Some(path.to_string_lossy().to_string()), ..params };
-        let result = ForgeFsSearch::new(Arc::new(MockInfra::default()))
+        let result = ForgeFsSearch::new(Arc::new(MockInfra))
             .search(params)
             .await?;
 
