@@ -652,6 +652,7 @@ mod tests {
             _working_dir: PathBuf,
             _silent: bool,
             _env_vars: Option<Vec<String>>,
+            _started: Option<tokio::sync::oneshot::Sender<()>>,
         ) -> anyhow::Result<CommandOutput> {
             unimplemented!()
         }

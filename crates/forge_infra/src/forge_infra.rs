@@ -242,14 +242,19 @@ impl CommandInfra for ForgeInfra {
         working_dir: PathBuf,
         silent: bool,
         env_vars: Option<Vec<String>>,
+        started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         match self.interaction {
             Interaction::Terminal => {
                 self.command_executor_service
-                    .execute_command(command, working_dir, silent, env_vars)
+                    .execute_command(command, working_dir, silent, env_vars, started)
                     .await
             }
             Interaction::Client(_) => {
+                // Such a command waits for no other one
+                if let Some(started) = started {
+                    let _ = started.send(());
+                }
                 // Nobody receives the live output, so the command never waits
                 let (output, _) = tokio::sync::mpsc::channel(1);
                 self.command_executor_service
@@ -545,6 +550,27 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_command_of_a_client_tells_its_start() {
+        let (fixture, _requests) = client_fixture();
+        let (started, has_started) = tokio::sync::oneshot::channel();
+        let command = fixture.execute_command(
+            "sleep 10".to_string(),
+            std::env::temp_dir(),
+            false,
+            None,
+            Some(started),
+        );
+
+        let actual = tokio::select! {
+            start = has_started => start.is_ok(),
+            _ = command => false,
+        };
+
+        assert!(actual);
+    }
+
     /// In a terminal without input a command that inherits it waits forever.
     #[cfg(unix)]
     #[tokio::test]
@@ -564,7 +590,7 @@ mod tests {
 
         let actual = tokio::time::timeout(
             Duration::from_secs(10),
-            fixture.execute_command(command.to_string(), std::env::temp_dir(), false, None),
+            fixture.execute_command(command.to_string(), std::env::temp_dir(), false, None, None),
         )
         .await
         .unwrap()

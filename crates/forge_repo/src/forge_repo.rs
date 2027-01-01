@@ -506,9 +506,10 @@ where
         working_dir: PathBuf,
         silent: bool,
         env_vars: Option<Vec<String>>,
+        started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
-            .execute_command(command, working_dir, silent, env_vars)
+            .execute_command(command, working_dir, silent, env_vars, started)
             .await
     }
 
