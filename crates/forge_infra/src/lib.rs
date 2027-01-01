@@ -13,6 +13,7 @@ mod fs_remove;
 mod fs_write;
 mod git;
 mod http;
+mod indented_output;
 mod inquire;
 mod interaction;
 mod kv_storage;

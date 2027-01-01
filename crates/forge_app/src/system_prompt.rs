@@ -4,7 +4,7 @@ use std::sync::Arc;
 use derive_setters::Setters;
 use forge_domain::{
     Agent, Conversation, Environment, Extension, ExtensionStat, File, Model, SystemContext,
-    Template, TemplateConfig, ToolCatalog, ToolDefinition, ToolUsagePrompt,
+    Template, TemplateConfig, ToolCatalog, ToolDefinition, ToolUsagePrompt, WorkspaceFiles,
 };
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
@@ -53,7 +53,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 "git ls-files".into(),
                 self.environment.cwd.clone(),
                 false,
-                true,
+                forge_domain::OutputDisplay::Silent,
                 None,
                 None,
                 Some(sender),
@@ -70,15 +70,28 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
         parse_extensions(&output.output.stdout, max_extensions)
     }
 
+    /// Returns the files that the conversation already describes, or the
+    /// current ones at its start and in another working directory.
+    async fn workspace_files(&self, stored: Option<WorkspaceFiles>) -> WorkspaceFiles {
+        let cwd = &self.environment.cwd;
+        if let Some(stored) = stored.filter(|stored| stored.cwd == *cwd) {
+            return stored;
+        }
+        WorkspaceFiles {
+            cwd: cwd.clone(),
+            files: self.files.clone(),
+            extensions: self.fetch_extensions(self.max_extensions).await,
+        }
+    }
+
     pub async fn add_system_message(
         &self,
         mut conversation: Conversation,
     ) -> anyhow::Result<Conversation> {
-        let context = conversation.context.take().unwrap_or_default();
+        let mut context = conversation.context.take().unwrap_or_default();
         let agent = &self.agent;
         let context = if let Some(system_prompt) = &agent.system_prompt {
             let env = self.environment.clone();
-            let files = self.files.clone();
 
             let tool_supported = self.is_tool_supported()?;
             let supports_parallel_tool_calls = self.is_parallel_tool_call_supported();
@@ -99,8 +112,8 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
 
             let skills = self.services.list_skills().await?;
 
-            // Fetch extension statistics from git
-            let extensions = self.fetch_extensions(self.max_extensions).await;
+            let workspace = self.workspace_files(context.workspace_files.take()).await;
+            context.workspace_files = Some(workspace.clone());
 
             // Build tool_names map filtered to only the tools this agent
             // actually has. This allows templates to use {{#if
@@ -123,14 +136,14 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 env: Some(env),
                 tool_information,
                 tool_supported,
-                files,
+                files: workspace.files,
                 custom_rules: custom_rules.join("\n\n"),
                 supports_parallel_tool_calls,
                 skills,
                 model: None,
                 text_only_model: false,
                 tool_names,
-                extensions,
+                extensions: workspace.extensions,
                 agents: vec![],
                 config: None,
             };

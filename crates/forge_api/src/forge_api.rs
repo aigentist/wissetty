@@ -280,7 +280,13 @@ impl<
         working_dir: PathBuf,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
-            .execute_command(command.to_string(), working_dir, false, None, None)
+            .execute_command(
+                command.to_string(),
+                working_dir,
+                forge_domain::OutputDisplay::Plain,
+                None,
+                None,
+            )
             .await
     }
     async fn read_mcp_config(&self, scope: Option<&Scope>) -> Result<McpConfig> {

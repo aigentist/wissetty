@@ -7,11 +7,20 @@ use crate::{ConversationId, Image, ToolCallFull, ToolCallId, ToolName};
 /// Element with the reason why a hook blocked a tool call.
 const HOOK_BLOCKED: &str = "hook_blocked";
 
+const TASK_FAILED: &str = "task_failed";
+
+/// Element with the ID that continues the session of a subagent.
+const SESSION_ID: &str = "session_id";
+
 /// Element of the result when the user cancelled a question.
 const INTERRUPTED: &str = "interrupted";
 
 const REFLECTION_PROMPT: &str =
     include_str!("../../../../templates/wissetty-partial-tool-error-reflection.md");
+
+fn session_element(id: &ConversationId) -> String {
+    Element::new(SESSION_ID).text(id).to_string()
+}
 
 /// Returns the text of an error and of its sources.
 fn error_text(err: &anyhow::Error) -> String {
@@ -115,6 +124,35 @@ impl ToolOutput {
         ToolOutput { is_error: false, values: vec![ToolValue::Image(img)] }
     }
 
+    /// Adds the ID of its session to the text of each answer of a subagent, so
+    /// that the model can continue the session. Not every provider gets the ID
+    /// of the value itself.
+    pub fn with_session_ids(mut self) -> Self {
+        for value in &mut self.values {
+            if let ToolValue::AI { value, conversation_id } = value {
+                value.push_str("\n\n");
+                value.push_str(&session_element(conversation_id));
+            }
+        }
+        self
+    }
+
+    /// Returns the IDs of the sessions that the model can continue. A fork is
+    /// not one of them.
+    pub fn session_ids(&self) -> Vec<ConversationId> {
+        self.values
+            .iter()
+            .filter_map(|value| match value {
+                ToolValue::AI { value, conversation_id }
+                    if value.contains(&session_element(conversation_id)) =>
+                {
+                    Some(*conversation_id)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Creates the output of a task that a subagent could not complete.
     ///
     /// # Arguments
@@ -123,11 +161,17 @@ impl ToolOutput {
     /// * `err` - Why it failed
     pub fn failed_task(task: &str, err: &anyhow::Error) -> Self {
         Self::text(
-            Element::new("task_failed")
+            Element::new(TASK_FAILED)
                 .append(Element::new("task").text(task))
                 .append(Element::new("cause").text(error_text(err))),
         )
         .is_error(true)
+    }
+
+    /// Returns whether the first text is about a task that failed.
+    pub fn is_failed_task(&self) -> bool {
+        self.as_str()
+            .is_some_and(|text| text.starts_with(&format!("<{TASK_FAILED}>")))
     }
 
     /// Creates the output of a call that a hook blocked.
@@ -277,6 +321,36 @@ mod tests {
             vec![image, ToolValue::Text("note".to_string())],
         ];
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_session_ids_are_in_the_text_of_each_answer() {
+        let ids = [ConversationId::generate(), ConversationId::generate()];
+        let fork = ToolOutput::ai(ConversationId::generate(), "fork");
+        let fixture = ToolOutput::ai(ids[0], "first")
+            .combine(ToolOutput::ai(ids[1], "second"))
+            .combine(ToolOutput::text("note"));
+
+        let mut actual = fixture.with_session_ids().combine(fork);
+        actual.append_text("text of a hook");
+
+        let expected = ToolOutput::default().values(vec![
+            ToolValue::AI {
+                value: format!(
+                    "first\n\n<session_id>{}</session_id>\n\ntext of a hook",
+                    ids[0]
+                ),
+                conversation_id: ids[0],
+            },
+            ToolValue::AI {
+                value: format!("second\n\n<session_id>{}</session_id>", ids[1]),
+                conversation_id: ids[1],
+            },
+            ToolValue::Text("note".to_string()),
+            actual.values[3].clone(),
+        ]);
+        assert_eq!(actual, expected);
+        assert_eq!(actual.session_ids(), ids);
     }
 
     #[test]

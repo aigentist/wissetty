@@ -7,10 +7,10 @@ use std::time::Duration;
 use anyhow::Context;
 use console::style;
 use forge_domain::{
-    Agent, AgentId, AgentInput, ChatResponse, ChatResponseContent, Environment, InputModality,
-    McpConfig, Model, PermissionOperation, ServerName, SystemContext, TaskContext, TaskInput,
-    TemplateConfig, TitleFormat, ToolCallContext, ToolCallFull, ToolCatalog, ToolDefinition,
-    ToolKind, ToolName, ToolOutput, ToolResult,
+    Agent, AgentId, AgentInput, CallHeader, CallKind, ChatResponse, ChatResponseContent,
+    ConversationId, Environment, InputModality, McpConfig, Model, PermissionOperation, ServerName,
+    SystemContext, TaskContext, TaskInput, TemplateConfig, TitleFormat, ToolCallContext,
+    ToolCallFull, ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
 };
 use forge_template::Element;
 use futures::future::join_all;
@@ -19,8 +19,9 @@ use strum::IntoEnumIterator;
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use crate::agent_executor::AgentExecutor;
+use crate::agent_executor::{AgentExecutor, agent_title};
 use crate::app::build_template_config;
+use crate::call_display::{has_layout, show_error, show_failed_agent};
 use crate::command_hooks::{ToolRun, call_with_hooks};
 use crate::dto::ToolsOverview;
 use crate::error::Error;
@@ -98,14 +99,24 @@ fn mcp_operation(name: &ToolName, cwd: PathBuf) -> PermissionOperation {
     PermissionOperation::Mcp { tool: tool.into_string(), cwd }
 }
 
-/// Describes an MCP tool call on one line: its name and shortened arguments.
-fn describe_mcp_call(input: &ToolCallFull) -> String {
+fn describe_arguments(input: &ToolCallFull) -> String {
     let arguments = input.arguments.clone().normalize().into_string();
     let mut shown: String = arguments.chars().take(MAX_SHOWN_ARGUMENTS).collect();
     if shown.len() < arguments.len() {
         shown.push('…');
     }
-    format!("{} {shown}", input.name)
+    shown
+}
+
+pub(crate) fn mcp_title(input: &ToolCallFull, has_arguments: bool) -> TitleFormat {
+    let mut header = CallHeader::new(CallKind::Mcp, input.name.as_str());
+    let mut title = input.name.to_string();
+    if has_arguments {
+        let arguments = describe_arguments(input);
+        title = format!("{title} {arguments}");
+        header = header.parameters(arguments);
+    }
+    TitleFormat::info("MCP").sub_title(title).header(header)
 }
 
 /// Returns the time limit for calls to an MCP server: its own one, or
@@ -219,6 +230,21 @@ fn fork_source(
     context.get_fork_context().ok_or(Error::ForkInSubagent)
 }
 
+/// Returns the session that a call continues. An empty text counts as none,
+/// because some models fill every optional field.
+///
+/// # Errors
+/// Fails when the ID has a wrong format.
+fn resumed_session(session_id: Option<&str>) -> Result<Option<ConversationId>, Error> {
+    session_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(|id| {
+            ConversationId::parse(id).map_err(|_| Error::SessionIdInvalid { id: id.to_string() })
+        })
+        .transpose()
+}
+
 pub struct ToolRegistry<S> {
     tool_executor: ToolExecutor<S>,
     agent_executor: AgentExecutor<S>,
@@ -241,6 +267,21 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         Ok(Duration::from_secs(
             self.services.get_config()?.tool_timeout_secs,
         ))
+    }
+
+    async fn show_task(
+        &self,
+        context: &ToolCallContext,
+        name: &str,
+        task: impl Future<Output = anyhow::Result<ToolOutput>>,
+    ) -> anyhow::Result<ToolOutput> {
+        let result = task.await;
+        if let Err(error) = &result
+            && has_layout(&*self.services)
+        {
+            show_failed_agent(context, name, error).await;
+        }
+        result
     }
 
     /// Checks the permission rules and runs a tool call, or the one that a hook
@@ -266,23 +307,21 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 if task_input.context == TaskContext::Fork {
                     let enabled = self.services.get_config()?.fork_subagent;
                     let source = fork_source(enabled, agent, &task_input, context)?;
+                    let name = agent_title(&agent.id, "Fork");
                     let output = run_tasks(task_input.tasks, |task| {
-                        executor.fork(agent, task, context, &source)
+                        let fork = executor.fork(agent, task, context, &source);
+                        self.show_task(context, &name, fork)
                     })
                     .await;
                     return Ok(ToolRun::Executed(output));
                 }
-                let session_id = task_input.session_id.clone();
+                let conversation_id = resumed_session(task_input.session_id.as_deref())?;
                 let agent_id = AgentId::new(&task_input.agent_id);
-                // Parse session_id into ConversationId if present
-                let conversation_id = session_id
-                    .map(|id| forge_domain::ConversationId::parse(&id))
-                    .transpose()
-                    .ok()
-                    .flatten();
                 // NOTE: Agents should not timeout
+                let name = agent_title(&agent_id, "Agent");
                 let output = run_tasks(task_input.tasks, |task| {
-                    executor.execute(agent_id.clone(), task, context, conversation_id)
+                    let run = executor.execute(agent_id.clone(), task, context, conversation_id);
+                    self.show_task(context, &name, run)
                 })
                 .await;
                 return Ok(ToolRun::Executed(output));
@@ -308,20 +347,32 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             // Before the permission check, so that the user is not asked about
             // a call that is refused anyway
             if let Err(error) = self.tool_executor.check_worktree(&tool_input, context) {
-                context
-                    .send(TitleFormat::error("Refused").sub_title(single_line(&error.to_string())))
-                    .await?;
+                // The new layout shows the error of every failed call
+                if !has_layout(&*self.services) {
+                    let reason = single_line(&error.to_string());
+                    context
+                        .send(TitleFormat::error("Refused").sub_title(reason))
+                        .await?;
+                }
                 return Err(error);
             }
 
             if let Some(content) = tool_input.to_content(&env) {
                 context.send(content).await?;
             }
-            if matches!(tool_input, ToolCatalog::AskUser(_)) {
-                // The text input opens an alternate screen, where a question
-                // that is printed too late would be lost
+            // The text input of a question opens an alternate screen, where a
+            // question that is printed too late would be lost. In the new
+            // layout the output of a command must stand below its title.
+            let must_follow_title = match tool_input {
+                ToolCatalog::AskUser(_) => true,
+                ToolCatalog::Shell(_) => {
+                    has_layout(&*self.services) && context.detached_thread().is_none()
+                }
+                _ => false,
+            };
+            if must_follow_title {
                 context
-                    .announce(ToolCallFull::new(tool_name.clone()))
+                    .announce_after_title(ToolCallFull::new(tool_name.clone()))
                     .await?;
             }
 
@@ -354,24 +405,23 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         } else if self.agent_executor.contains_tool(&input.name).await? {
             // Handle agent delegation tool calls
             let agent_input = AgentInput::try_from(&input)?;
+            let conversation_id = resumed_session(agent_input.session_id.as_deref())?;
             let executor = self.agent_executor.clone();
             let agent_id = AgentId::new(input.name.as_str());
             // NOTE: Agents should not timeout
+            let name = agent_title(&agent_id, "Agent");
             let output = run_tasks(agent_input.tasks, |task| {
-                executor.execute(agent_id.clone(), task, context, None)
+                let run = executor.execute(agent_id.clone(), task, context, conversation_id);
+                self.show_task(context, &name, run)
             })
             .await;
             Ok(ToolRun::Executed(output))
         } else if let Some(server) = self.mcp_executor.find_server(&input.name).await? {
             // The arguments are shown only in restricted mode, where the user
             // may have to decide about the call
-            let title = if self.services.get_config()?.restricted {
-                describe_mcp_call(&input)
-            } else {
-                input.name.to_string()
-            };
+            let has_arguments = self.services.get_config()?.restricted;
             context
-                .send_tool_input(TitleFormat::info("MCP").sub_title(title))
+                .send_tool_input(mcp_title(&input, has_arguments))
                 .await?;
 
             let operation = mcp_operation(&input.name, self.services.get_environment().cwd);
@@ -423,7 +473,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
     ) -> ToolResult {
         // A call that is not allowed fails without running a hook
         if let Err(err) = Self::validate_tool_call(agent, &call.name) {
-            return ToolResult::from(call).failure(err.into());
+            let err = err.into();
+            if has_layout(&*self.services) {
+                show_error(context, &call, &err).await;
+            }
+            return ToolResult::from(call).failure(err);
         }
         let run = async |changed: Option<ToolCallFull>| {
             self.call_inner(agent, call.clone(), changed, context).await
@@ -624,9 +678,10 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Agent, AgentId, ConfigOperation, Environment, McpConfig, ModelId, PermissionOperation,
-        ProviderId, TaskInput, TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext,
-        ToolCallFull, ToolCatalog, ToolName,
+        Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, ConversationId,
+        Environment, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
+        TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog,
+        ToolName,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -635,8 +690,9 @@ mod tests {
     use crate::error::Error;
     use crate::test_services::{Parts, TestServices};
     use crate::tool_registry::{
-        ToolRegistry, call_with_timeout, create_test_agents, denied_output, describe_mcp_call,
-        fork_source, mcp_call_limit, mcp_operation, retain_enabled_tools, tool_call_limit,
+        ToolRegistry, call_with_timeout, create_test_agents, denied_output, fork_source,
+        mcp_call_limit, mcp_operation, mcp_title, resumed_session, retain_enabled_tools,
+        tool_call_limit,
     };
     use crate::{EnvironmentInfra, PolicyDecision, PolicyService};
 
@@ -680,6 +736,25 @@ mod tests {
                 .to_string(),
             ),
             Some(Error::ForkInSubagent.to_string()),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_resumed_session_accepts_only_an_id() {
+        let id = ConversationId::generate();
+        let padded = format!(" {id}\n");
+        let fixture = [None, Some(""), Some(" "), Some(&padded), Some("look")];
+
+        let actual = fixture.map(|id| resumed_session(id).map_err(|error| error.to_string()));
+
+        let invalid = Error::SessionIdInvalid { id: "look".to_string() };
+        let expected = [
+            Ok(None),
+            Ok(None),
+            Ok(None),
+            Ok(Some(id)),
+            Err(invalid.to_string()),
         ];
         assert_eq!(actual, expected);
     }
@@ -782,7 +857,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn test_time_limit_of_a_detached_command_counts_at_once() {
         let fixture = ToolCallContext::new(Default::default())
-            .for_thread(Some(ThreadId::generate()))
+            .for_thread(Some(AgentThread::new(ThreadId::generate())))
             .is_subagent(true);
 
         let actual = [
@@ -875,12 +950,26 @@ mod tests {
     }
 
     #[test]
-    fn test_describe_mcp_call_shortens_arguments() {
+    fn test_mcp_title_shortens_the_arguments_and_shows_them_only_when_asked() {
         let fixture = ToolCallFull::new("mcp_notes_tool_add").arguments(ToolCallArguments::from(
             serde_json::json!({ "text": format!("a\n{}", "ż".repeat(300)) }),
         ));
-        let actual = describe_mcp_call(&fixture);
-        let expected = format!("mcp_notes_tool_add {{\"text\":\"a\\n{}…", "ż".repeat(188));
+
+        let actual = [true, false].map(|has_arguments| {
+            let title = mcp_title(&fixture, has_arguments);
+            (title.sub_title, title.header)
+        });
+
+        let name = "mcp_notes_tool_add";
+        let arguments = format!("{{\"text\":\"a\\n{}…", "ż".repeat(188));
+        let header = CallHeader::new(CallKind::Mcp, name);
+        let expected = [
+            (
+                Some(format!("{name} {arguments}")),
+                Some(header.clone().parameters(arguments)),
+            ),
+            (Some(name.to_string()), Some(header)),
+        ];
         assert_eq!(actual, expected);
     }
 

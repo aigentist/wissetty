@@ -89,6 +89,7 @@ max_attempts = 5
 | `inline_images` | `false` | [Experimental](experimental/README.md): show the [images of the conversation](experimental/images.md) in Kitty and Ghostty |
 | `agent_view` | `false` | [Experimental](experimental/README.md): a row and a [live view](experimental/agent-view.md) for each subagent |
 | `acp` | `false` | [Experimental](experimental/README.md): use Wissetty [in the chat of an editor](experimental/acp.md) with `wissetty acp` |
+| `tool_layout` | `false` | [Experimental](experimental/README.md): [clear headers](experimental/tool-layout.md) for tools and agents, with their output below |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |
 | `use_forge_committer` | `true` | Set Wissetty as the committer in `wissetty commit` |

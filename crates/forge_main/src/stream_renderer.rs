@@ -13,6 +13,12 @@ use percent_encoding::percent_decode_str;
 
 use crate::inline_image::Canvas;
 
+pub(crate) const REASONING_INDENT: &str = "  ";
+
+pub(crate) fn reasoning_header() -> String {
+    format!("{} {}", "✻".dimmed(), "Thinking".bold())
+}
+
 /// Shared spinner wrapper that encapsulates locking for thread-safe spinner
 /// operations.
 ///
@@ -128,7 +134,7 @@ impl Style {
     }
 }
 
-fn term_width() -> usize {
+pub(crate) fn term_width() -> usize {
     terminal_size::terminal_size()
         .map(|(w, _)| w.0 as usize)
         .unwrap_or(80)
@@ -173,6 +179,7 @@ pub struct StreamingWriter<P: ConsoleWriter + 'static> {
     spinner: SharedSpinner<P>,
     printer: Arc<P>,
     images: Option<AnswerImages>,
+    has_reasoning_header: bool,
 }
 
 impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
@@ -184,7 +191,19 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
     /// * `printer` - The output
     /// * `images` - How images are shown; without it only as placeholders
     pub fn new(spinner: SharedSpinner<P>, printer: Arc<P>, images: Option<AnswerImages>) -> Self {
-        Self { active: None, spinner, printer, images }
+        Self {
+            active: None,
+            spinner,
+            printer,
+            images,
+            has_reasoning_header: false,
+        }
+    }
+
+    /// Sets whether reasoning is shown below a header of its own.
+    pub fn has_reasoning_header(mut self, has_header: bool) -> Self {
+        self.has_reasoning_header = has_header;
+        self
     }
 
     /// Writes markdown content with normal styling.
@@ -238,14 +257,19 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
         }
 
         if self.active.is_none() {
+            let reasoning = (self.has_reasoning_header && new_style == Style::Dimmed)
+                .then(ReasoningBlock::default);
+            let indent = reasoning.as_ref().map_or(0, |_| REASONING_INDENT.len());
             let writer = StreamDirectWriter {
                 spinner: self.spinner.clone(),
                 printer: self.printer.clone(),
                 style: new_style,
+                reasoning,
             };
             // Reasoning is dimmed, which would break the picture
             let has_images = self.images.is_some() && new_style == Style::Normal;
-            let renderer = StreamdownRenderer::new(writer, term_width()).image_urls(has_images);
+            let renderer = StreamdownRenderer::new(writer, term_width().saturating_sub(indent))
+                .image_urls(has_images);
             self.active = Some(ActiveRenderer { renderer, style: new_style });
         }
         Ok(())
@@ -270,14 +294,74 @@ impl<P: ConsoleWriter + 'static> ActiveRenderer<P> {
     }
 }
 
+/// Turns rendered reasoning into a header with the text below it. An empty line
+/// stands before and after the block.
+#[derive(Default)]
+struct ReasoningBlock {
+    line: String,
+    has_text: bool,
+    has_gap: bool,
+}
+
+impl ReasoningBlock {
+    /// Returns what the text adds to the output, only whole lines.
+    fn push(&mut self, text: &str) -> String {
+        let mut output = String::new();
+        for part in text.split_inclusive('\n') {
+            self.line.push_str(part);
+            if part.ends_with('\n') {
+                self.end_line(&mut output);
+            }
+        }
+        output
+    }
+
+    fn end_line(&mut self, output: &mut String) {
+        let line = std::mem::take(&mut self.line);
+        let line = line.trim_end();
+        if strip_ansi_escapes::strip_str(line).trim().is_empty() {
+            self.has_gap = self.has_text;
+        } else {
+            if !std::mem::replace(&mut self.has_text, true) {
+                output.push_str(&format!("\n{}\n", reasoning_header()));
+            }
+            if std::mem::take(&mut self.has_gap) {
+                output.push('\n');
+            }
+            output.push_str(&format!("{REASONING_INDENT}{}\n", line.dimmed()));
+        }
+    }
+
+    fn finish(&mut self) -> String {
+        let mut output = String::new();
+        self.end_line(&mut output);
+        if self.has_text {
+            output.push('\n');
+        }
+        output
+    }
+}
+
 /// Writer for streamdown that outputs to printer and manages spinner.
-struct StreamDirectWriter<P: ConsoleWriter> {
+struct StreamDirectWriter<P: ConsoleWriter + 'static> {
     spinner: SharedSpinner<P>,
     printer: Arc<P>,
     style: Style,
+    reasoning: Option<ReasoningBlock>,
 }
 
 impl<P: ConsoleWriter + 'static> StreamDirectWriter<P> {
+    /// Prints whole lines.
+    fn print_block(&self, text: &str) -> io::Result<()> {
+        if !text.is_empty() {
+            self.pause_spinner();
+            self.printer.write(text.as_bytes())?;
+            self.printer.flush()?;
+            self.resume_spinner();
+        }
+        Ok(())
+    }
+
     fn pause_spinner(&self) {
         self.spinner.pause();
     }
@@ -287,8 +371,11 @@ impl<P: ConsoleWriter + 'static> StreamDirectWriter<P> {
     }
 }
 
-impl<P: ConsoleWriter> Drop for StreamDirectWriter<P> {
+impl<P: ConsoleWriter + 'static> Drop for StreamDirectWriter<P> {
     fn drop(&mut self) {
+        if let Some(mut reasoning) = self.reasoning.take() {
+            let _ = self.print_block(&reasoning.finish());
+        }
         let _ = self.printer.flush();
         let _ = self.printer.flush_err();
     }
@@ -296,6 +383,11 @@ impl<P: ConsoleWriter> Drop for StreamDirectWriter<P> {
 
 impl<P: ConsoleWriter + 'static> io::Write for StreamDirectWriter<P> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if let Some(reasoning) = &mut self.reasoning {
+            let output = reasoning.push(&buf.to_str_lossy());
+            self.print_block(&output)?;
+            return Ok(buf.len());
+        }
         self.pause_spinner();
 
         let content = match buf.to_str() {
@@ -322,5 +414,84 @@ impl<P: ConsoleWriter + 'static> io::Write for StreamDirectWriter<P> {
 
     fn flush(&mut self) -> io::Result<()> {
         self.printer.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct RecordingPrinter(Mutex<Vec<u8>>);
+
+    impl ConsoleWriter for RecordingPrinter {
+        fn write(&self, buf: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn write_err(&self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn flush_err(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn reason(has_header: bool, parts: &[&str]) -> String {
+        let printer = Arc::new(RecordingPrinter::default());
+        let spinner = SharedSpinner::new(SpinnerManager::new(printer.clone()));
+        let mut writer =
+            StreamingWriter::new(spinner, printer.clone(), None).has_reasoning_header(has_header);
+        for part in parts {
+            writer.write_dimmed(part).unwrap();
+        }
+        writer.write("Answer\n").unwrap();
+        writer.finish().unwrap();
+        let output = printer.0.lock().unwrap().to_vec();
+        strip_ansi_escapes::strip_str(output.to_str().unwrap())
+    }
+
+    #[test]
+    fn test_short_reasoning_has_a_header() {
+        let actual = reason(true, &["The token is ", "read twice."]);
+
+        let expected = "\n✻ Thinking\n  The token is read twice.\n\nAnswer\n";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_long_reasoning_is_shown_whole() {
+        let fixture = ["- a\n- b\n- c\n- d\n- e\n"];
+
+        let actual = reason(true, &fixture);
+
+        let expected = "\n✻ Thinking\n  • a\n  • b\n  • c\n  • d\n  • e\n\nAnswer\n";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_reasoning_keeps_its_paragraphs() {
+        let fixture = ["a\n\nb\n\nc\n\nd\n"];
+
+        let actual = reason(true, &fixture);
+
+        let expected = "\n✻ Thinking\n  a\n\n  b\n\n  c\n\n  d\n\nAnswer\n";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_reasoning_has_no_header_by_default() {
+        let actual = reason(false, &["a\n\nb\n"]);
+
+        let expected = "a\n\nb\nAnswer\n";
+        assert_eq!(actual, expected);
     }
 }

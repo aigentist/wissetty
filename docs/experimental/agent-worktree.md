@@ -129,7 +129,7 @@ Models differ. If a model does not use the tool, write `Use the worktree tool` i
 ## Limits
 
 - This protects against mistakes and is no security boundary. Shell commands and the tools of [MCP servers](../mcp.md) can still write anywhere, also into your directory. The agent is only told not to do that.
-- The instructions from `AGENTS.md` and the list of files that the agent gets at the start of a turn come from your directory, not from the worktree.
+- The instructions from `AGENTS.md` and the list of files that the agent gets in its system prompt come from your directory, not from the worktree.
 - Other ignored files, such as build output, are deleted with the worktree without a question.
 - A new worktree has no installed dependencies or build output. The agent has to set them up.
 - A conversation has one active worktree, and the agent cannot enter an existing one. To start in one, use [`--sandbox`](../usage.md#interactive-tui).

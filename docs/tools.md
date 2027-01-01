@@ -88,14 +88,18 @@ Searches file contents with ripgrep. Parameters:
 
 - `pattern`, a ripgrep regular expression, required. Literal braces need escaping: use `interface\{\}` to find `interface{}` in Go code.
 - `path`, a file or directory to search, by default the directory of the session, which is the current one or that of `-C` or `--sandbox`
-- `glob`, a file name filter such as `*.js` or `**/*.tsx`
-- `type`, a file type such as `js`, `py` or `rust`
+- `glob`, a filter with the syntax of `rg --glob`, such as `*.js`, `*.{ts,tsx}` or `src/**/*.rs`. With `!` it excludes, such as `!*.test.js` or `!vendor`. A glob with a slash is relative to the searched `path`. It never brings back ignored files, and it does not apply when `path` is a file
+- `type`, a file type such as `js`, `py` or `rust`. A file that matches `glob` is searched whatever its type
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`
 - `output_mode`: `files_with_matches`, the default, shows file paths only; `content` shows matching lines; `count` shows match counts per file
-- `head_limit` and `offset` to page through the results
-- `multiline` lets a pattern span lines
+- `head_limit` and `offset` to page through the results. They count files, or matching lines with `output_mode = "content"`; a matching line and its context lines count as one
+- `multiline` lets a pattern span lines, and `.` match a line break. Without it, `\n` in a pattern is an error
 
-The result is capped at 1000 lines (`max_search_lines`) and 10 KiB (`max_search_result_bytes`); the agent narrows the search when it is truncated.
+The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
+
+The result is capped at 1000 files or matching lines (`max_search_lines`) and 10 KiB (`max_search_result_bytes`). It contains the total number as `total_lines` and the returned range as `display_lines`, so the agent can read on with `offset` or narrow the search.
+
+A line of more than 500 characters is cut around its first match, and the result says how many characters are missing on each side.
 
 ## Shell
 
@@ -155,9 +159,11 @@ Keeps the task list of the session. `todo_write` takes `todos`, a list of `{cont
 
 Hands work to another agent, which runs in its own context and returns its result. Parameters: `tasks`, a list of task descriptions that run in parallel, `agent_id`, the agent to use, and `session_id` to continue a previous session of that agent.
 
+The result of each task ends with the `session_id` of the agent that did it. With this ID the calling agent can send a follow-up question or a correction to an agent that already knows the topic, instead of starting a new one. This also works in your next prompts of the same conversation, after a [compaction](usage.md#manage-conversations) and for agents that were started by other agents: each agent continues the ones it started itself. A session works on one task at a time. A second task for it, or an ID in a wrong format, gives the calling agent an error. An agent that failed or was interrupted does not give its ID.
+
 When some of the tasks fail, the agent still gets the results of the others, and for each failed task an error with its cause. It can then repeat only the failed ones. Wissetty does not repeat them itself.
 
-Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
+Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool, which takes `tasks` and `session_id` like `task`. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
 
 With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far.
 

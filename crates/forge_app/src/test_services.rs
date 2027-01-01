@@ -33,6 +33,7 @@ pub(crate) struct Parts {
     pieces: Vec<&'static str>,
     /// The model never answers a request without a prepared reply
     is_silent: bool,
+    exit_code: Option<i32>,
     /// How long each command waits for others before it starts
     command_wait: Duration,
     /// How long each command runs
@@ -47,6 +48,14 @@ pub(crate) struct Parts {
     /// Path of each search
     #[setters(skip)]
     searched: Mutex<Vec<PathBuf>>,
+    #[setters(skip)]
+    displays: Mutex<Vec<OutputDisplay>>,
+    /// Files of the working directory, all tracked by Git
+    #[setters(skip)]
+    files: Mutex<Vec<File>>,
+    /// Every request that the model got
+    #[setters(skip)]
+    requests: Mutex<Vec<Context>>,
 }
 
 impl Parts {
@@ -96,6 +105,32 @@ impl TestServices {
     /// Returns the path of each search.
     pub(crate) fn searched(&self) -> Vec<PathBuf> {
         self.0.searched.lock().unwrap().clone()
+    }
+
+    pub(crate) fn displays(&self) -> Vec<OutputDisplay> {
+        self.0.displays.lock().unwrap().clone()
+    }
+
+    /// Adds a file to the working directory and to Git.
+    pub(crate) fn add_file(&self, path: &str) {
+        let file = File { path: path.to_string(), is_dir: false };
+        self.0.files.lock().unwrap().push(file);
+    }
+
+    /// Returns every request that the model got.
+    pub(crate) fn requests(&self) -> Vec<Context> {
+        self.0.requests.lock().unwrap().clone()
+    }
+
+    /// Sets the answers to further requests, as [`Parts::replies`] does.
+    pub(crate) fn add_replies(&self, text: &'static str, replies: impl IntoIterator<Item = Reply>) {
+        let replies = replies.into_iter().collect();
+        self.0.replies.lock().unwrap().insert(text, replies);
+    }
+
+    /// Returns the number of saved conversations.
+    pub(crate) fn saved_count(&self) -> usize {
+        self.0.conversations.lock().unwrap().len()
     }
 
     /// Returns the saved conversation.
@@ -280,6 +315,7 @@ impl ProviderService for Parts {
         context: Context,
         _provider: Provider<Url>,
     ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
+        self.requests.lock().unwrap().push(context.clone());
         let text = context
             .messages
             .iter()
@@ -489,7 +525,7 @@ impl FileDiscoveryService for Parts {
     }
 
     async fn list_current_directory(&self) -> anyhow::Result<Vec<File>> {
-        Ok(Vec::new())
+        Ok(self.files.lock().unwrap().clone())
     }
 }
 
@@ -611,16 +647,27 @@ impl ShellService for Parts {
         command: String,
         _cwd: PathBuf,
         _keep_ansi: bool,
-        silent: bool,
+        display: OutputDisplay,
         _env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
         started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
-        let mut exit_code = 1;
+        let mut exit_code = Some(1);
+        let mut stdout = self.pieces.concat();
         // The system prompt also runs commands, but silently
-        if !silent {
-            exit_code = 0;
+        if display == OutputDisplay::Silent {
+            let files = self.files.lock().unwrap();
+            if !files.is_empty() {
+                exit_code = Some(0);
+                stdout = files
+                    .iter()
+                    .map(|file| format!("{}\n", file.path))
+                    .collect();
+            }
+        } else {
+            exit_code = self.exit_code;
+            self.displays.lock().unwrap().push(display);
             self.has_sender.lock().unwrap().push(sender.is_some());
             sleep(self.command_wait).await;
             if let Some(started) = started {
@@ -633,12 +680,7 @@ impl ShellService for Parts {
                 }
             }
         }
-        let output = CommandOutput {
-            command,
-            stdout: self.pieces.concat(),
-            stderr: String::new(),
-            exit_code: Some(exit_code),
-        };
+        let output = CommandOutput { command, stdout, stderr: String::new(), exit_code };
         Ok(ShellOutput { output, shell: "bash".to_string(), description })
     }
 }

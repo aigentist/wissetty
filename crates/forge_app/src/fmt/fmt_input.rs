@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use forge_domain::{ChatResponseContent, Environment, TitleFormat, ToolCatalog};
+use forge_domain::{
+    CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat, ToolCatalog,
+};
 
 use crate::fmt::content::FormatContent;
 use crate::utils::{format_display_path, single_line};
@@ -28,7 +30,12 @@ impl FormatContent for ToolCatalog {
                         (None, None) => {}
                     }
                 };
-                Some(TitleFormat::debug("Read").sub_title(subtitle).into())
+                Some(
+                    TitleFormat::debug("Read")
+                        .sub_title(subtitle)
+                        .kind(CallKind::Read)
+                        .into(),
+                )
             }
             ToolCatalog::Write(input) => {
                 let path = PathBuf::from(&input.file_path);
@@ -43,7 +50,12 @@ impl FormatContent for ToolCatalog {
                     }
                     (false, _) => "Create",
                 };
-                Some(TitleFormat::debug(title).sub_title(display_path).into())
+                Some(
+                    TitleFormat::debug(title)
+                        .sub_title(display_path)
+                        .kind(CallKind::Change)
+                        .into(),
+                )
             }
             ToolCatalog::FsSearch(input) => {
                 let formatted_dir = input.path.as_deref().unwrap_or(".");
@@ -66,11 +78,20 @@ impl FormatContent for ToolCatalog {
                         format!("Search for '{}' at {}", input.pattern, formatted_dir)
                     }
                 };
-                Some(TitleFormat::debug(title).into())
+                let files = input.glob.as_ref().or(input.file_type.as_ref());
+                let files = files.map(|files| format!(" {files}")).unwrap_or_default();
+                let header = CallHeader::new(CallKind::Read, "Search")
+                    .parameters(format!("'{}'{files} in {formatted_dir}", input.pattern));
+                Some(TitleFormat::debug(title).header(header).into())
             }
             ToolCatalog::Remove(input) => {
                 let display_path = display_path_for(&input.path);
-                Some(TitleFormat::debug("Remove").sub_title(display_path).into())
+                Some(
+                    TitleFormat::debug("Remove")
+                        .sub_title(display_path)
+                        .kind(CallKind::Remove)
+                        .into(),
+                )
             }
             ToolCatalog::Patch(input) => {
                 let display_path = display_path_for(&input.file_path);
@@ -82,6 +103,7 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug(operation_name)
                         .sub_title(display_path)
+                        .kind(CallKind::Change)
                         .into(),
                 )
             }
@@ -90,51 +112,71 @@ impl FormatContent for ToolCatalog {
                 Some(
                     TitleFormat::debug("Replace")
                         .sub_title(format!("{} ({} edits)", display_path, input.edits.len()))
+                        .kind(CallKind::Change)
                         .into(),
                 )
             }
             ToolCatalog::Undo(input) => {
                 let display_path = display_path_for(&input.path);
-                Some(TitleFormat::debug("Undo").sub_title(display_path).into())
+                Some(
+                    TitleFormat::debug("Undo")
+                        .sub_title(display_path)
+                        .kind(CallKind::Change)
+                        .into(),
+                )
             }
             ToolCatalog::Shell(input) => Some(
                 TitleFormat::debug(format!("Execute [{}]", env.shell))
                     .sub_title(&input.command)
+                    .header(CallHeader::new(CallKind::Run, "Execute").parameters(&input.command))
                     .into(),
             ),
-            ToolCatalog::Fetch(input) => {
-                Some(TitleFormat::debug("GET").sub_title(&input.url).into())
-            }
+            ToolCatalog::Fetch(input) => Some(
+                TitleFormat::debug("GET")
+                    .sub_title(&input.url)
+                    .kind(CallKind::Read)
+                    .into(),
+            ),
             ToolCatalog::Followup(input) => Some(
                 TitleFormat::debug("Follow-up")
                     .sub_title(&input.question)
+                    .kind(CallKind::Read)
                     .into(),
             ),
             ToolCatalog::AskUser(input) => Some(
                 TitleFormat::debug("Question")
                     .sub_title(single_line(&input.question))
+                    .kind(CallKind::Read)
                     .into(),
             ),
             ToolCatalog::Worktree(input) => Some(
                 TitleFormat::debug("Worktree")
                     .sub_title(single_line(&input.command()))
+                    .kind(CallKind::Change)
                     .into(),
             ),
             ToolCatalog::Plan(_) => None,
             ToolCatalog::Skill(input) => Some(
                 TitleFormat::debug("Skill")
                     .sub_title(input.name.to_lowercase())
+                    .kind(CallKind::Read)
                     .into(),
             ),
             ToolCatalog::TodoWrite(input) => Some(
                 TitleFormat::debug("Update Todos")
                     .sub_title(format!("{} item(s)", input.todos.len()))
+                    .kind(CallKind::Read)
                     .into(),
             ),
-            ToolCatalog::TodoRead(_) => Some(TitleFormat::debug("Read Todos").into()),
-            ToolCatalog::Task(input) => {
-                Some(TitleFormat::debug("Task").sub_title(&input.agent_id).into())
+            ToolCatalog::TodoRead(_) => {
+                Some(TitleFormat::debug("Read Todos").kind(CallKind::Read).into())
             }
+            ToolCatalog::Task(input) => Some(
+                TitleFormat::debug("Task")
+                    .sub_title(&input.agent_id)
+                    .kind(CallKind::Agent)
+                    .into(),
+            ),
         }
     }
 }
@@ -142,7 +184,7 @@ impl FormatContent for ToolCatalog {
 #[cfg(test)]
 mod tests {
     use fake::{Fake, Faker};
-    use forge_domain::AskUser;
+    use forge_domain::{AskUser, FSRemove, FSSearch, Shell};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -161,6 +203,34 @@ mod tests {
             "Question".to_string(),
             Some("Which one? \\u{1b}[2J".to_string()),
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_header_names_the_tool_and_its_parameters() {
+        let env = Environment { cwd: PathBuf::from("/project"), ..Faker.fake() };
+        let fixture = [
+            ToolCatalog::Shell(Shell { command: "cargo test".to_string(), ..Default::default() }),
+            ToolCatalog::FsSearch(FSSearch {
+                pattern: "fn main".to_string(),
+                glob: Some("*.rs".to_string()),
+                path: Some("/project/src".to_string()),
+                ..Default::default()
+            }),
+            ToolCatalog::Remove(FSRemove { path: "/project/old.rs".to_string() }),
+        ];
+
+        let actual = fixture.map(|tool| match tool.to_content(&env) {
+            Some(ChatResponseContent::ToolInput(title)) => title.header,
+            other => panic!("Expected a title, got {other:?}"),
+        });
+
+        let expected = [
+            CallHeader::new(CallKind::Run, "Execute").parameters("cargo test"),
+            CallHeader::new(CallKind::Read, "Search").parameters("'fn main' *.rs in src"),
+            CallHeader::new(CallKind::Remove, "Remove").parameters("old.rs"),
+        ]
+        .map(Some);
         assert_eq!(actual, expected);
     }
 }
