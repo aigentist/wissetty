@@ -88,12 +88,14 @@ Searches file contents with ripgrep. Parameters:
 
 - `pattern`, a ripgrep regular expression, required. Literal braces need escaping: use `interface\{\}` to find `interface{}` in Go code.
 - `path`, a file or directory to search, by default the directory of the session, which is the current one or that of `-C` or `--sandbox`
-- `glob`, a filter with the syntax of `rg --glob`, such as `*.js`, `*.{ts,tsx}` or `src/**/*.rs`. With `!` it excludes, such as `!*.test.js` or `!vendor`. A glob with a slash is relative to the searched `path`. It never brings back ignored files, and it does not apply when `path` is a file
+- `glob`, a filter with the syntax of `rg --glob`, such as `*.js`, `*.{ts,tsx}` or `src/**/*.rs`. With `!` it excludes, such as `!*.test.js` or `!vendor`. A glob with a slash is relative to the searched `path`. It never brings back ignored files or `.git`, and it does not apply when `path` is a file
 - `type`, a file type such as `js`, `py` or `rust`. A file that matches `glob` is searched whatever its type
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`
 - `output_mode`: `files_with_matches`, the default, shows file paths only; `content` shows matching lines; `count` shows match counts per file
 - `head_limit` and `offset` to page through the results. They count files, or matching lines with `output_mode = "content"`; a matching line and its context lines count as one
 - `multiline` lets a pattern span lines, and `.` match a line break. Without it, `\n` in a pattern is an error
+
+Hidden files, such as those in `.github`, are searched. `.git` and files excluded by ignore rules, such as `.gitignore` and `.ignore`, are left out, unless `path` names them. When nothing matches, the result says so.
 
 The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
 

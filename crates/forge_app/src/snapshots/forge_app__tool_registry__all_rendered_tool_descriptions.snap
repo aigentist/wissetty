@@ -38,7 +38,8 @@ Usage:
 A powerful search tool built on ripgrep
 
 Usage:
-- ALWAYS use `fs_search` for search tasks. NEVER invoke `grep` or `rg` as a Bash command. The `fs_search` tool has been optimized for correct permissions and access.
+- ALWAYS use `fs_search` to search the contents of files. NEVER invoke `grep` or `rg` as a Bash command.
+- Does not find files by name. Hidden files such as `.github` are included. `.git` and files excluded by ignore rules such as `.gitignore` are searched only when `path` names them
 - Supports full regex syntax (e.g., "log.*Error", "function\\s+\\w+")
 - Filter files with glob parameter (e.g., "*.js", "**/*.tsx") or type parameter (e.g., "js", "py", "rust")
 - Output modes: "content" shows matching lines, "files_with_matches" shows only file paths (default), "count" shows match counts
@@ -125,7 +126,7 @@ Executes shell commands. The `cwd` parameter sets the working directory for comm
 
 CRITICAL: Do NOT use `cd` commands in the command string. This is FORBIDDEN. Always use the `cwd` parameter to set the working directory instead. Any use of `cd` in the command is redundant, incorrect, and violates the tool contract.
 
-IMPORTANT: This tool is for terminal operations like git, npm, docker, etc. DO NOT use it for file operations (reading, writing, editing, searching, finding files) - use the specialized tools for this instead.
+IMPORTANT: This tool is for terminal operations like git, npm, docker, etc. DO NOT use it for file operations (reading, writing, editing, searching file contents) - use the specialized tools for this instead.
 
 Before executing the command, please follow these steps:
 
@@ -147,8 +148,7 @@ Usage notes:
   - The command argument is required.
   - It is very helpful if you write a clear, concise description of what this command does in 5-10 words.
   - If the output exceeds 200 prefix lines or 200 suffix lines, or if a line exceeds 2000 characters, it will be truncated and the full output will be written to a temporary file. You can use read with start_line/end_line to read specific sections or fs_search to search the full content. Because of this, you should NOT use `head`, `tail`, or other truncation commands to limit output - just run the command directly.
-  - Do not use shell with the `find`, `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or when these commands are truly necessary for the task. Instead, always prefer using the dedicated tools for these commands:
-    - File search: Use `fs_search` (NOT find or ls)
+  - Do not use shell with the `grep`, `cat`, `head`, `tail`, `sed`, `awk`, or `echo` commands, unless explicitly instructed or when these commands are truly necessary for the task. Instead, always prefer using the dedicated tools for these commands:
     - Content search: Use `fs_search` with regex (NOT grep or rg)
     - Read files: Use `read` (NOT cat/head/tail)
     - Edit files: Use `patch`(NOT sed/awk)

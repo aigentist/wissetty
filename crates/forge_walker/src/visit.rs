@@ -10,7 +10,7 @@ use tokio::task::spawn_blocking;
 
 use crate::walker::walk_builder;
 
-/// Visits a file, or all files of a directory except hidden and ignored ones,
+/// Visits a file, or all files of a directory except `.git` and ignored ones,
 /// on several threads. Returns what the visitors return, in no fixed order.
 /// When the returned future is dropped, the visit stops, also within a file.
 ///
@@ -43,7 +43,7 @@ where
 {
     let results = Mutex::new(Vec::new());
 
-    walk_builder(path).build_parallel().run(|| {
+    walk_builder(path).hidden(false).build_parallel().run(|| {
         let mut visit = new_visitor();
         let results = &results;
 
@@ -112,7 +112,6 @@ mod tests {
     use tempfile::{TempDir, tempdir};
 
     use super::*;
-    use crate::Walker;
 
     fn fixture_files(files: &[&str]) -> Result<TempDir> {
         let dir = tempdir()?;
@@ -137,30 +136,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_visits_the_files_of_the_walker() {
+    async fn test_visits_all_files_except_git_and_ignored_ones() {
         let fixture =
             fixture_files(&["a.txt", "b/c.txt", ".hidden", ".git/config", "b/ignored"]).unwrap();
         std::fs::write(fixture.path().join(".gitignore"), "ignored").unwrap();
 
         let actual = visited(fixture.path().to_path_buf()).await.unwrap();
 
-        let mut expected = Walker::max_all()
-            .hidden(true)
-            .cwd(fixture.path().to_path_buf())
-            .get()
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|file| !file.is_dir())
-            .map(|file| {
-                (
-                    fixture.path().join(&file.path),
-                    file.path.replace('\\', "/"),
-                )
-            })
-            .collect::<Vec<_>>();
-        expected.sort();
-        assert_eq!(expected.len(), 2);
+        let expected = [
+            (".gitignore", "ignored"),
+            (".hidden", ".hidden"),
+            ("a.txt", "a.txt"),
+            ("b/c.txt", "b/c.txt"),
+        ]
+        .map(|(path, text)| (fixture.path().join(path), text.to_string()))
+        .to_vec();
         assert_eq!(actual, expected);
     }
 

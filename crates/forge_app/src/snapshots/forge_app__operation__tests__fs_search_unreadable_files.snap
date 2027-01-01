@@ -9,5 +9,5 @@ expression: to_value(actual)
   display_lines="0-0"
   unreadable_files="2"
   pattern="search"
-><![CDATA[]]>
+>No matches found. Files excluded by ignore rules such as .gitignore, and .git, are searched only when path names them.
 </search_results>

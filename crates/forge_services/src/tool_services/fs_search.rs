@@ -1295,6 +1295,67 @@ mod test {
     }
 
     #[tokio::test]
+    async fn test_hidden_files_are_searched_but_not_git_and_ignored_files() {
+        let fixture = fixture_files(&[
+            (".github/workflows/ci.yml", b"hit"),
+            (".env", b"hit"),
+            ("a.txt", b"hit"),
+            (".git/config", b"hit"),
+            ("sub/.git", b"hit"),
+            (".gitignore", b"build\n.secret"),
+            ("build/out.txt", b"hit"),
+            (".secret", b"hit"),
+        ])
+        .unwrap();
+        let all = vec![".env", ".github/workflows/ci.yml", "a.txt"];
+        let cases = [
+            (None, all.clone()),
+            (Some("*"), all),
+            (Some(".env"), vec![".env"]),
+            (Some(".github/**"), vec![".github/workflows/ci.yml"]),
+            (Some(".secret"), vec![]),
+        ];
+
+        for (glob, expected) in cases {
+            let actual = search_paths(
+                &fixture,
+                FSSearch {
+                    pattern: "hit".to_string(),
+                    glob: glob.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_eq!(actual, expected, "{glob:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_named_git_and_ignored_directories_are_searched() {
+        let fixture = fixture_files(&[
+            (".git/config", b"hit"),
+            (".gitignore", b"build/"),
+            ("build/out.txt", b"hit"),
+        ])
+        .unwrap();
+
+        for (path, expected) in [(".git", ".git/config"), ("build", "build/out.txt")] {
+            let actual = search_paths(
+                &fixture,
+                FSSearch {
+                    pattern: "hit".to_string(),
+                    path: Some(path.to_string()),
+                    ..Default::default()
+                },
+            )
+            .await;
+
+            assert_eq!(actual, vec![expected]);
+        }
+    }
+
+    #[tokio::test]
     async fn test_unreadable_files_outside_the_glob_are_not_counted() {
         let fixture = fixture_files(&[(UNREADABLE, b"hit"), ("ok.rs", b"hit")]).unwrap();
 
