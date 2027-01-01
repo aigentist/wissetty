@@ -64,26 +64,30 @@ pub fn format_display_path(path: &Path, cwd: &Path) -> String {
 /// * A truncated version of the key for safe display
 pub use forge_domain::truncate_key;
 
+/// Formats a result of a search for the model, with the path relative to the
+/// searched directory, or the name of the file if only that was searched
+///
+/// # Arguments
+/// * `matched` - The result to format
+/// * `base_dir` - The searched directory or file
 pub fn format_match(matched: &Match, base_dir: &Path) -> String {
+    let path = Path::new(&matched.path);
+    let path = match path.file_name() {
+        // The searched path is the file itself
+        Some(name) if path == base_dir => name.to_string_lossy().into_owned(),
+        _ => format_display_path(path, base_dir),
+    };
     match &matched.result {
         Some(MatchResult::Error(err)) => format!("Error reading {}: {}", matched.path, err),
-        Some(MatchResult::Found { line_number, line }) => {
-            let path = format_display_path(Path::new(&matched.path), base_dir);
-            match line_number {
-                Some(num) => format!("{}:{}:{}", path, num, line),
-                None => format!("{}:{}", path, line),
-            }
-        }
+        Some(MatchResult::Found { line_number, line }) => match line_number {
+            Some(num) => format!("{}:{}:{}", path, num, line),
+            None => format!("{}:{}", path, line),
+        },
         Some(MatchResult::Count { count }) => {
-            format!(
-                "{}:{}",
-                format_display_path(Path::new(&matched.path), base_dir),
-                count
-            )
+            format!("{path}:{count}")
         }
-        Some(MatchResult::FileMatch) => format_display_path(Path::new(&matched.path), base_dir),
+        Some(MatchResult::FileMatch) | None => path,
         Some(MatchResult::ContextMatch { line_number, line, before_context, after_context }) => {
-            let path = format_display_path(Path::new(&matched.path), base_dir);
             let mut output = String::new();
 
             // Add before context lines
@@ -104,7 +108,6 @@ pub fn format_match(matched: &Match, base_dir: &Path) -> String {
 
             output
         }
-        None => format_display_path(Path::new(&matched.path), base_dir),
     }
 }
 
@@ -958,6 +961,20 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn test_format_match_names_the_searched_file() {
+        let fixture = Match {
+            path: "/project/a.rs".to_string(),
+            result: Some(MatchResult::Found { line_number: Some(1), line: "hit".to_string() }),
+        };
+
+        let actual = ["/project", "/project/a.rs", "/other"]
+            .map(|base_dir| format_match(&fixture, Path::new(base_dir)));
+
+        let expected = ["a.rs:1:hit", "a.rs:1:hit", "/project/a.rs:1:hit"].map(str::to_string);
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn test_normalize_json_schema_anthropic_mode() {

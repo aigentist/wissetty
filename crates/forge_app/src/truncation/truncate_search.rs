@@ -35,18 +35,12 @@ impl From<Vec<String>> for TruncatedSearchOutput {
 }
 
 impl TruncatedSearchOutput {
+    /// Keeps the page of `max_lines` entries that begins after `start` entries
     fn truncate_by_lines(mut self, start: usize, max_lines: usize) -> Self {
-        let total_lines = self.data.len();
-        let is_truncated = total_lines > max_lines;
-        self.data = if is_truncated {
-            self.data.into_iter().skip(start).take(max_lines).collect()
-        } else {
-            self.data
-        };
-
-        if total_lines != self.data.len() {
-            self.start = start;
-            self.end = self.start.saturating_add(max_lines);
+        self.data = self.data.into_iter().skip(start).take(max_lines).collect();
+        self.start = start;
+        self.end = start.saturating_add(self.data.len());
+        if self.end < self.total {
             self.strategy = TruncationMode::Line;
         }
 
@@ -54,25 +48,28 @@ impl TruncatedSearchOutput {
     }
 
     fn truncate_by_bytes(mut self, max_bytes: usize) -> Self {
-        let total_lines = self.data.len();
-        let input = self.data;
-
         let mut total_bytes = 0;
-        let mut truncated = Vec::new();
-        for item in input.into_iter() {
-            let current_bytes = item.len();
-            total_bytes += current_bytes;
-            if total_bytes >= max_bytes {
-                break;
-            }
-            truncated.push(item);
+        let fitting = self
+            .data
+            .iter()
+            .take_while(|item| {
+                total_bytes += item.len();
+                total_bytes < max_bytes
+            })
+            .count();
+        if fitting == self.data.len() {
+            return self;
         }
-        self.data = truncated;
 
-        if self.data.len() != total_lines {
-            self.end = self.start.saturating_add(self.data.len());
-            self.strategy = TruncationMode::Byte;
+        // Without an entry on the page, the next page would be the same
+        if fitting == 0 {
+            let entry = &mut self.data[0];
+            entry.truncate(entry.floor_char_boundary(max_bytes));
+            entry.push_str("...[truncated]");
         }
+        self.data.truncate(fitting.max(1));
+        self.end = self.start.saturating_add(self.data.len());
+        self.strategy = TruncationMode::Byte;
 
         self
     }
@@ -200,8 +197,47 @@ mod tests {
         let actual = TruncatedSearchOutput::from(data.clone())
             .truncate_by_lines(0, 10)
             .truncate_by_bytes(120);
-        let expected = TruncatedSearchOutput::from(vec![])
-            .with_total(5)
+        let expected =
+            TruncatedSearchOutput::from(vec![format!("{}...[truncated]", "A".repeat(120))])
+                .with_end(1)
+                .with_total(5)
+                .with_strategy(TruncationMode::Byte);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_pages_have_their_offset_and_range() {
+        let fixture =
+            || TruncatedSearchOutput::from((0..30).map(|n| n.to_string()).collect::<Vec<_>>());
+        let cases = [
+            // (offset, limit, returned range, is there more)
+            (0, 100, 0..30, TruncationMode::Full),
+            (20, 100, 20..30, TruncationMode::Full),
+            (20, 20, 20..30, TruncationMode::Full),
+            (10, 10, 10..20, TruncationMode::Line),
+            (100, 10, 100..100, TruncationMode::Full),
+        ];
+
+        for (offset, limit, range, strategy) in cases {
+            let actual = fixture().truncate_by_lines(offset, limit);
+
+            let data = range.clone().map(|n| n.to_string()).collect::<Vec<_>>();
+            let expected = TruncatedSearchOutput::from(data)
+                .with_start(range.start)
+                .with_end(range.end)
+                .with_total(30)
+                .with_strategy(strategy);
+            assert_eq!(actual, expected, "offset {offset}, limit {limit}");
+        }
+    }
+
+    #[test]
+    fn test_single_entry_over_the_byte_limit_is_cut() {
+        let fixture = vec!["ż".repeat(10)];
+
+        let actual = TruncatedSearchOutput::from(fixture).truncate_by_bytes(5);
+
+        let expected = TruncatedSearchOutput::from(vec!["żż...[truncated]".to_string()])
             .with_strategy(TruncationMode::Byte);
         assert_eq!(actual, expected);
     }

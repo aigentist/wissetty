@@ -13,18 +13,18 @@ An agent that reads a long search result in pages gets every result once, and th
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 6
+- Next: compare with `rg` on real data, review
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Apply `offset` always and report the real range, in `crates/forge_app/src/truncation/truncate_search.rs`. A reason is given only when more results follow. Tests in the same file.
-- [ ] 2. Cut the first entry of a page at the byte limit instead of returning nothing, in the same file, so that a page always has a result and paging goes on. Tests in the same file.
-- [ ] 3. Show the name of the file when `path` is a file, in `crates/forge_app/src/utils.rs`. Test in the same file.
-- [ ] 4. Give each match its own context in `ContextSink`, in `crates/forge_services/src/tool_services/fs_search.rs`. Test in the same file.
-- [ ] 5. Shorten lines of more than 500 characters around the first match, with a mark on each cut side, in the same file. Test in the same file.
-- [ ] 6. Correct the descriptions of `head_limit` and `offset` in `crates/forge_domain/src/tools/catalog.rs` and the section about `fs_search` in `docs/tools.md`.
+- [x] 1. Apply `offset` always and report the real range, in `crates/forge_app/src/truncation/truncate_search.rs`. A reason is given only when more results follow. Tests in the same file.
+- [x] 2. Cut the first entry of a page at the byte limit instead of returning nothing, in the same file, so that a page always has a result and paging goes on. Tests in the same file.
+- [x] 3. Show the name of the file when `path` is a file, in `crates/forge_app/src/utils.rs`. Test in the same file.
+- [x] 4. Give each match its own context in `ContextSink`, in `crates/forge_services/src/tool_services/fs_search.rs`. Test in the same file.
+- [x] 5. Shorten lines of more than 500 characters around the first match, with a mark on each cut side, in the same file. Test in the same file.
+- [x] 6. Correct the descriptions of `head_limit` and `offset` in `crates/forge_domain/src/tools/catalog.rs` and the section about `fs_search` in `docs/tools.md`.
 
 ## Verification Criteria
 

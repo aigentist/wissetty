@@ -216,7 +216,7 @@ expression: actual.tools
           ]
         },
         "head_limit": {
-          "description": "Limit output to first N lines/entries, equivalent to \"| head -N\". Works\nacross all output modes: content (limits output lines),\nfiles_with_matches (limits file paths), count (limits count entries).\nWhen unspecified, shows all results from ripgrep.",
+          "description": "Limit output to first N entries. Works across all output modes: content\n(limits matches, each with its context lines), files_with_matches\n(limits file paths), count (limits count entries). A long result also\nends at a fixed size when this is unspecified; display_lines shows which\nof the total_lines entries were returned.",
           "anyOf": [
             {
               "minimum": 0,
@@ -228,7 +228,7 @@ expression: actual.tools
           ]
         },
         "offset": {
-          "description": "Skip first N lines/entries before applying head_limit",
+          "description": "Skip first N entries before applying head_limit. To continue a result,\nuse the last number of its display_lines.",
           "anyOf": [
             {
               "minimum": 0,
