@@ -71,7 +71,7 @@ An `allow` rule with a wildcard, such as `git status*`, does not allow a command
 
 How file paths are matched:
 
-- A pattern can be relative to the current directory, such as `src/**`, or absolute. How the agent wrote the path makes no difference. Do not use `..` in a pattern, because it never matches.
+- A pattern can be relative to the current directory, such as `src/**`, or absolute. How the agent wrote the path makes no difference. `.` and `..` are resolved in the path as it is written, before symbolic links, also when a tool opens the file. Do not use `..` in a pattern, because it never matches.
 - For a symbolic link, the link and the file it leads to are both checked, and the stricter result counts. A link that is replaced between the check and the operation is not noticed.
 
 For a web page, the address that the agent asks for is checked. `fetch` follows redirects only within the same scheme, host and port. For any other target the agent gets the address and has to fetch it with a new call, which is checked again. A redirect within a site is not checked, so a rule for single pages of a site can be bypassed.
