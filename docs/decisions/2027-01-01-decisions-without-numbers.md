@@ -2,7 +2,7 @@
 
 - **Date:** 2027-01-01
 - **Status:** in force
-- **Source:** PR_LINK
+- **Source:** [#469](https://github.com/aigentist/wissetty/pull/469)
 
 ## Decision
 
