@@ -132,10 +132,14 @@ impl FileFilter {
     fn new(dir: &Path, params: &FSSearch) -> anyhow::Result<Self> {
         let glob = params.glob.as_deref().unwrap_or_default();
         // Paths never start with `./`, so such a glob would match nothing
-        let anchored = glob.strip_prefix("./").map(|rest| format!("/{rest}"));
+        let anchored = if glob.starts_with("./") || glob.starts_with("!./") {
+            glob.replacen("./", "/", 1)
+        } else {
+            glob.to_string()
+        };
         let mut globs = OverrideBuilder::new(dir);
         globs
-            .add(anchored.as_deref().unwrap_or(glob))
+            .add(&anchored)
             .with_context(|| format!("Invalid glob pattern: {glob}"))?;
 
         // Models send an empty string for a parameter that they do not use
@@ -245,16 +249,21 @@ fn search_file(
         }
         OutputMode::Count => {
             let mut count = 0;
+            // Without a line break in its matches, a pattern is counted by line
+            let multiline = searcher.multi_line_with_matcher(matcher);
             searcher.search_slice(
                 matcher,
                 content,
                 Bytes(|_, block| {
-                    if params.multiline.unwrap_or(false) {
-                        // Adjacent matches arrive as one block
-                        matcher.find_iter(block, |_| {
-                            count += 1;
+                    if multiline {
+                        // Adjacent matches arrive as one block. Its end is not
+                        // the end of a line, so an empty match there is not real.
+                        let mut in_block = 0;
+                        matcher.find_iter(block, |found| {
+                            in_block += usize::from(found.start() < block.len());
                             true
                         })?;
+                        count += in_block.max(1);
                     } else {
                         count += 1;
                     }
@@ -268,7 +277,7 @@ fn search_file(
         OutputMode::Content if has_context => {
             let mut sink = ContextSink::new(path, show_line_numbers);
             searcher.search_slice(matcher, content, &mut sink)?;
-            matches = sink.into_matches(true);
+            matches = sink.into_matches();
         }
         OutputMode::Content => {
             searcher.search_slice(
@@ -335,38 +344,24 @@ impl ContextSink {
         }
     }
 
-    fn into_matches(mut self, has_context: bool) -> Vec<Match> {
-        // If we have a pending match, flush it
-        if let Some((line_num, line)) = self.current_match.take() {
-            if has_context {
-                self.matches.push(Match {
-                    path: self.path.clone(),
-                    result: Some(MatchResult::ContextMatch {
-                        line_number: if self.show_line_numbers {
-                            Some(line_num)
-                        } else {
-                            None
-                        },
-                        line,
-                        before_context: self.before_context.clone(),
-                        after_context: self.current_after_context.clone(),
-                    }),
-                });
-            } else {
-                self.matches.push(Match {
-                    path: self.path.clone(),
-                    result: Some(MatchResult::Found {
-                        line_number: if self.show_line_numbers {
-                            Some(line_num)
-                        } else {
-                            None
-                        },
-                        line,
-                    }),
-                });
-            }
-        }
+    fn into_matches(mut self) -> Vec<Match> {
+        self.flush();
         self.matches
+    }
+
+    /// Stores the pending match, which now has all its context
+    fn flush(&mut self) {
+        if let Some((line_number, line)) = self.current_match.take() {
+            self.matches.push(Match {
+                path: self.path.clone(),
+                result: Some(MatchResult::ContextMatch {
+                    line_number: self.show_line_numbers.then_some(line_number),
+                    line,
+                    before_context: std::mem::take(&mut self.before_context),
+                    after_context: std::mem::take(&mut self.current_after_context),
+                }),
+            });
+        }
     }
 }
 
@@ -374,27 +369,7 @@ impl Sink for ContextSink {
     type Error = std::io::Error;
 
     fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
-        // If we have a pending match, save it first (it's now complete with all
-        // after context)
-        if let Some((line_num, line)) = self.current_match.take() {
-            self.matches.push(Match {
-                path: self.path.clone(),
-                result: Some(MatchResult::ContextMatch {
-                    line_number: if self.show_line_numbers {
-                        Some(line_num)
-                    } else {
-                        None
-                    },
-                    line,
-                    before_context: self.before_context.clone(),
-                    after_context: self.current_after_context.clone(),
-                }),
-            });
-
-            // Clear contexts now that we've used them
-            self.before_context.clear();
-            self.current_after_context.clear();
-        }
+        self.flush();
 
         // Store the current match (before_context is already accumulated,
         // after_context will be added via context() calls)
@@ -1072,6 +1047,7 @@ mod test {
             ("/a.rs", None, vec!["a.rs"]),
             ("!*.rs", None, vec!["b.ts", "src/deep/d.ts"]),
             ("!src", None, vec!["a.rs", "b.ts"]),
+            ("!./src/**", None, vec!["a.rs", "b.ts"]),
             ("!a.rs", Some("rust"), vec!["src/c.rs"]),
             ("", Some("rust"), vec!["a.rs", "src/c.rs"]),
             ("*.ts", Some("rust"), vec!["b.ts", "src/deep/d.ts"]),
@@ -1140,20 +1116,22 @@ mod test {
     async fn test_filters_do_not_apply_to_a_file_as_path() {
         let fixture = fixture_files(&[("a.rs", b"needle")]).unwrap();
 
-        let actual = search_paths(
-            &fixture,
-            FSSearch {
-                pattern: "needle".to_string(),
-                path: Some("a.rs".to_string()),
-                glob: Some("*.ts".to_string()),
-                file_type: Some("py".to_string()),
-                ..Default::default()
-            },
-        )
-        .await;
+        for (glob, file_type) in [(Some("*.ts"), None), (None, Some("py"))] {
+            let actual = search_paths(
+                &fixture,
+                FSSearch {
+                    pattern: "needle".to_string(),
+                    path: Some("a.rs".to_string()),
+                    glob: glob.map(str::to_string),
+                    file_type: file_type.map(str::to_string),
+                    ..Default::default()
+                },
+            )
+            .await;
 
-        let expected = vec!["a.rs"];
-        assert_eq!(actual, expected);
+            let expected = vec!["a.rs"];
+            assert_eq!(actual, expected);
+        }
     }
 
     #[tokio::test]
@@ -1190,6 +1168,38 @@ mod test {
 
             let expected = Some(SearchResult { matches, ..Default::default() });
             assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_multiline_counts_like_ripgrep() {
+        let fixture = fixture_files(&[
+            ("blank.txt", b"header\n\nfooter\n"),
+            ("no_newline.txt", b"end end"),
+        ])
+        .unwrap();
+        let cases = [
+            ("^$", vec![count("blank.txt", 1)]),
+            (r"^\s*$", vec![count("blank.txt", 1)]),
+            (r"r\s*$", vec![count("blank.txt", 2)]),
+            ("end", vec![count("no_newline.txt", 1)]),
+        ];
+
+        for (pattern, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: pattern.to_string(),
+                    output_mode: Some(OutputMode::Count),
+                    multiline: Some(true),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = Some(SearchResult { matches, ..Default::default() });
+            assert_eq!(actual, expected, "pattern: {pattern}");
         }
     }
 
