@@ -391,6 +391,11 @@
       "type": "boolean",
       "default": false
     },
+    "tool_layout": {
+      "description": "Experimental: whether each call of a tool or an agent has a header with\nits output indented below, calls of subagents are indented, failed calls\nare marked and reasoning has a header. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "paste_image": {
       "description": "Experimental: whether Alt+V attaches the image of the clipboard to the\nmessage, in the interactive mode and in the shells. Defaults to `false`.",
       "type": "boolean",

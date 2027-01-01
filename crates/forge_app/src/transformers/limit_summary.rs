@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use forge_domain::{
-    ContextSummary, Role, SummaryMessage, SummaryTool, SummaryToolCall, TodoChange, TodoChangeKind,
-    TodoStatus,
+    ContextSummary, ConversationId, Role, SummaryMessage, SummaryTool, SummaryToolCall, TodoChange,
+    TodoChangeKind, TodoStatus,
 };
 
 /// Number of recent texts of the agent that are removed last
@@ -21,8 +21,8 @@ enum Stage {
     Failure,
     /// Messages of the user and answers to questions of the agent
     UserMessage,
-    /// The last change of each file, the task list and the recent texts of the
-    /// agent
+    /// The last change of each file, the last mention of each session of a
+    /// subagent, the task list and the recent texts of the agent
     Essential,
 }
 
@@ -110,6 +110,7 @@ fn merge_task_changes(summary: &mut ContextSummary) {
 /// which they are removed
 fn removal_order(summary: &ContextSummary) -> Vec<(usize, usize)> {
     let mut changed_files = HashSet::new();
+    let mut sessions: HashSet<ConversationId> = HashSet::new();
     let mut texts = 0_usize;
     let mut entries = vec![];
 
@@ -142,6 +143,15 @@ fn removal_order(summary: &ContextSummary) -> Vec<(usize, usize)> {
                             Stage::Lookup
                         }
                     }
+                    SummaryTool::Task { session_ids, .. } => {
+                        let known = sessions.len();
+                        sessions.extend(session_ids.iter().copied());
+                        if sessions.len() > known {
+                            Stage::Essential
+                        } else {
+                            Stage::Operation
+                        }
+                    }
                     SummaryTool::Followup { .. } => Stage::UserMessage,
                     SummaryTool::FileRead { .. }
                     | SummaryTool::Search { .. }
@@ -150,7 +160,6 @@ fn removal_order(summary: &ContextSummary) -> Vec<(usize, usize)> {
                     SummaryTool::Shell { .. }
                     | SummaryTool::Plan { .. }
                     | SummaryTool::Skill { .. }
-                    | SummaryTool::Task { .. }
                     | SummaryTool::Mcp { .. } => Stage::Operation,
                 },
             };
@@ -381,6 +390,37 @@ mod tests {
         let expected = ContextSummary::new(vec![assistant(vec![
             SummaryToolCall::followup("Which database?").into(),
         ])]);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_last_mention_of_each_session_stays() {
+        let ids = [ConversationId::generate(), ConversationId::generate()];
+        let task = |session_ids: Vec<ConversationId>| -> SummaryMessage {
+            SummaryToolCall::read("")
+                .tool(SummaryTool::Task { agent_id: "sage".to_string(), session_ids })
+                .into()
+        };
+        let setup = ContextSummary::new(vec![
+            assistant(vec![
+                task(vec![ids[0]]),
+                task(vec![ids[0], ids[1]]),
+                task(vec![]),
+            ]),
+            user(vec![text("Correction")]),
+            assistant(vec![task(vec![ids[0]])]),
+        ]);
+
+        let actual = limit_summary(setup, |summary| {
+            let count: usize = summary.messages.iter().map(|b| b.contents.len()).sum();
+            Ok(count <= 2)
+        })
+        .unwrap();
+
+        let expected = ContextSummary::new(vec![
+            assistant(vec![task(vec![ids[0], ids[1]])]),
+            assistant(vec![task(vec![ids[0]])]),
+        ]);
         assert_eq!(actual, expected);
     }
 

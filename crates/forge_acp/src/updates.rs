@@ -84,7 +84,7 @@ impl Updates {
                     content.into(),
                 ))]
             }
-            ChatResponse::ToolCallStart { tool_call, notifier } => {
+            ChatResponse::ToolCallStart { tool_call, notifier, .. } => {
                 let updates = self.start_call(&tool_call);
                 notifier.notify_one();
                 updates
@@ -362,7 +362,11 @@ mod tests {
     }
 
     fn start(call: ToolCallFull) -> ChatResponse {
-        ChatResponse::ToolCallStart { tool_call: call, notifier: Arc::new(Notify::new()) }
+        ChatResponse::ToolCallStart {
+            tool_call: call,
+            notifier: Arc::new(Notify::new()),
+            has_title: false,
+        }
     }
 
     fn end(text: &str) -> ChatResponse {
@@ -514,7 +518,11 @@ mod tests {
         let notifier = Arc::new(Notify::new());
         let mut actual = Vec::new();
         for tool_call in [shell(), ToolCallFull::new("shell")] {
-            let response = ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone() };
+            let response = ChatResponse::ToolCallStart {
+                tool_call,
+                notifier: notifier.clone(),
+                has_title: false,
+            };
             actual.push(fixture.response(response).len());
             notifier.notified().await;
         }

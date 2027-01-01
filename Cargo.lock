@@ -2533,10 +2533,12 @@ dependencies = [
  "serde_json",
  "serde_urlencoded",
  "tempfile",
+ "terminal_size",
  "thiserror 2.0.24",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "unicode-width 0.2.3",
  "url",
 ]
 
@@ -2750,6 +2752,7 @@ dependencies = [
  "futures",
  "glob",
  "gray_matter",
+ "grep-matcher",
  "grep-regex",
  "grep-searcher",
  "handlebars",

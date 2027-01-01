@@ -658,6 +658,22 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn test_result_of_an_agent_contains_its_session_id() {
+        use forge_app::domain::{ConversationId, ToolOutput, ToolResult};
+
+        let id = ConversationId::generate();
+        let result = ToolResult::new("task")
+            .call_id(ToolCallId::new("call_1"))
+            .output(Ok(ToolOutput::ai(id, "answer").with_session_ids()));
+        let fixture = ChatContext::default().add_message(ContextMessage::tool_result(result));
+
+        let request = oai::CreateResponse::from_domain(fixture).unwrap();
+        let actual = serde_json::to_string(&request.input).unwrap();
+
+        assert!(actual.contains(&format!("<session_id>{id}</session_id>")));
+    }
+
     // Common fixture functions
     fn fixture_tool_definition(name: &str) -> forge_app::domain::ToolDefinition {
         forge_app::domain::ToolDefinition::new(name).description("Test tool")

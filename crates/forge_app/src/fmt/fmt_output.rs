@@ -1,5 +1,5 @@
 use forge_display::DiffFormat;
-use forge_domain::{ChatResponseContent, Environment, TitleFormat};
+use forge_domain::{CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat};
 
 use crate::UserAnswer;
 use crate::fmt::content::FormatContent;
@@ -33,10 +33,9 @@ impl FormatContent for ToolOperation {
                 ))
             }
             ToolOperation::PlanCreate { input: _, output } => Some({
-                let title = TitleFormat::debug(format!(
-                    "Create {}",
-                    format_display_path(&output.path, &env.cwd)
-                ));
+                let path = format_display_path(&output.path, &env.cwd);
+                let title = TitleFormat::debug(format!("Create {path}"))
+                    .header(CallHeader::new(CallKind::Change, "Create").parameters(path));
                 title.into()
             }),
             ToolOperation::TodoWrite { before, after } => Some(ChatResponseContent::ToolOutput(
@@ -269,6 +268,7 @@ mod tests {
                         }),
                     },
                 ],
+                ..Default::default()
             }),
         };
         let env = fixture_environment();
@@ -292,6 +292,7 @@ mod tests {
                     path: "file1.txt".to_string(),
                     result: Some(MatchResult::Error("Permission denied".to_string())),
                 }],
+                ..Default::default()
             }),
         };
         let env = fixture_environment();

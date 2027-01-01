@@ -49,6 +49,16 @@ pub enum Error {
     ForkFinished { id: ConversationId },
 
     #[error(
+        "The session ID '{id}' is not valid. Use the `session_id` from an earlier result, or leave it out to start a new agent"
+    )]
+    SessionIdInvalid { id: String },
+
+    #[error(
+        "The session '{id}' is still working on another task. Wait for its result before you continue it"
+    )]
+    SessionBusy { id: ConversationId },
+
+    #[error(
         "A fork always starts from this conversation. Leave out `session_id`, or use `context: \"fresh\"` to continue an earlier agent"
     )]
     ForkWithSession,

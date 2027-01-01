@@ -157,7 +157,7 @@ pub trait CommandInfra: Send + Sync {
     ///
     /// * `command` - The command line for the shell
     /// * `working_dir` - The directory in which the command runs
-    /// * `silent` - Whether the output is not printed
+    /// * `display` - How the output is printed
     /// * `env_vars` - Names of additional environment variables
     /// * `started` - Is told when the wait is over and the command starts
     ///
@@ -168,7 +168,7 @@ pub trait CommandInfra: Send + Sync {
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput>;

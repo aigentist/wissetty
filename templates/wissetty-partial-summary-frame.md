@@ -35,7 +35,7 @@ Use the following summary of our earlier work as the authoritative reference for
 {{else if tool_call.tool.fetch}}
 **Fetch:** `{{tool_call.tool.fetch.url}}`{{> status}}
 {{else if tool_call.tool.task}}
-**Subagent:** `{{tool_call.tool.task.agent_id}}`{{> status}}
+**Subagent:** `{{tool_call.tool.task.agent_id}}`{{> status}}{{#each tool_call.tool.task.session_ids}} (`session_id`: `{{this}}`){{/each}}
 {{else if tool_call.tool.plan}}
 **Create Plan:** `{{tool_call.tool.plan.plan_name}}`{{> status}}
 {{else if tool_call.tool.undo}}

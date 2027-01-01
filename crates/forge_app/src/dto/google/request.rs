@@ -1065,6 +1065,20 @@ mod tests {
     }
 
     #[test]
+    fn test_result_of_an_agent_contains_its_session_id() {
+        use forge_domain::{ConversationId, ToolOutput};
+
+        let id = ConversationId::generate();
+        let fixture = ToolResult::new("task")
+            .call_id(ToolCallId::new("call_1"))
+            .output(Ok(ToolOutput::ai(id, "answer").with_session_ids()));
+
+        let actual = serde_json::to_string(&Part::from(fixture)).unwrap();
+
+        assert!(actual.contains(&format!("<session_id>{id}</session_id>")));
+    }
+
+    #[test]
     fn test_tool_result_part_conversion() {
         use forge_domain::{ToolCallId, ToolName, ToolResult};
 

@@ -33,6 +33,7 @@ agent_worktree = false
 inline_images = false
 agent_view = false
 acp = false
+tool_layout = false
 paste_image = false
 currency_symbol = "$"
 currency_conversion_rate = 1.0

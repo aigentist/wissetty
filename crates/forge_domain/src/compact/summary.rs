@@ -5,8 +5,8 @@ use derive_more::From;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Context, ContextMessage, Role, TextMessage, Todo, ToolCallFull, ToolCallId, ToolCatalog,
-    ToolResult,
+    Context, ContextMessage, ConversationId, Role, TextMessage, Todo, ToolCallFull, ToolCallId,
+    ToolCatalog, ToolResult,
 };
 
 /// A simplified summary of a context, focusing on messages and their tool calls
@@ -241,6 +241,9 @@ pub enum SummaryTool {
     },
     Task {
         agent_id: String,
+        /// The sessions of the agent that can be continued
+        #[serde(default)]
+        session_ids: Vec<ConversationId>,
     },
     Mcp {
         name: String,
@@ -391,6 +394,17 @@ impl From<&Context> for ContextSummary {
                         }
                         SummaryTool::Followup { answer, .. } => {
                             *answer = followup_answer(result);
+                        }
+                        SummaryTool::Task { session_ids, .. } => {
+                            *session_ids = result.output.session_ids();
+                        }
+                        // An agent can also be called directly as a tool
+                        SummaryTool::Mcp { name } => {
+                            let session_ids = result.output.session_ids();
+                            if !session_ids.is_empty() {
+                                let agent_id = std::mem::take(name);
+                                tool_data.tool = SummaryTool::Task { agent_id, session_ids };
+                            }
                         }
                         _ => {}
                     }
@@ -554,7 +568,9 @@ fn extract_tool_info(call: &ToolCallFull, current_todos: &[Todo]) -> Option<Summ
                 Some(SummaryTool::TodoWrite { changes })
             }
             ToolCatalog::TodoRead(_) => Some(SummaryTool::TodoRead),
-            ToolCatalog::Task(input) => Some(SummaryTool::Task { agent_id: input.agent_id }),
+            ToolCatalog::Task(input) => {
+                Some(SummaryTool::Task { agent_id: input.agent_id, session_ids: Vec::new() })
+            }
         };
     }
 
@@ -1605,6 +1621,61 @@ mod tests {
             is_success: Some(true),
         });
 
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_sessions_of_agents_are_kept() {
+        let ids = [ConversationId::generate(), ConversationId::generate()];
+        let calls = [
+            ToolCallFull::new("task").arguments(ToolCallArguments::from_json(
+                r#"{"agent_id": "sage", "tasks": ["Read"]}"#,
+            )),
+            ToolCallFull::new("muse")
+                .arguments(ToolCallArguments::from_json(r#"{"tasks": ["Plan"]}"#)),
+        ];
+        let calls: Vec<_> = calls
+            .into_iter()
+            .zip(["call_1", "call_2"])
+            .map(|(call, id)| call.call_id(ToolCallId::new(id)))
+            .collect();
+        let results = calls.iter().zip(ids).map(|(call, id)| {
+            let output = ToolOutput::ai(id, "answer").with_session_ids();
+            ToolResult::from(call.clone()).output(Ok(output))
+        });
+        let fixture = Context::default()
+            .add_message(ContextMessage::assistant(
+                "",
+                None,
+                None,
+                Some(calls.clone()),
+            ))
+            .add_tool_results(results.collect());
+
+        let summary = ContextSummary::from(&fixture);
+        let actual: Vec<_> = summary.messages[0]
+            .contents
+            .iter()
+            .filter_map(|content| match content {
+                Block::ToolCall(call) => Some(call.tool.clone()),
+                Block::Text(_) => None,
+            })
+            .collect();
+
+        let expected = vec![
+            SummaryTool::Task { agent_id: "sage".to_string(), session_ids: vec![ids[0]] },
+            SummaryTool::Task { agent_id: "muse".to_string(), session_ids: vec![ids[1]] },
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_stored_task_without_sessions_can_be_read() {
+        let fixture = r#"{"task": {"agent_id": "sage"}}"#;
+
+        let actual: SummaryTool = serde_json::from_str(fixture).unwrap();
+
+        let expected = SummaryTool::Task { agent_id: "sage".to_string(), session_ids: vec![] };
         assert_eq!(actual, expected);
     }
 

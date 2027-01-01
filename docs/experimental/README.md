@@ -20,6 +20,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Images in the terminal](images.md) | Images of the conversation are shown in Kitty and Ghostty | `inline_images` |
 | [Agent view](agent-view.md) | You see each subagent in a row and can watch it work | `agent_view` |
 | [Agent for editors](acp.md) | You use Wissetty in the chat of an editor that supports ACP | `acp` |
+| [Tool layout](tool-layout.md) | Clear headers for tools and agents, with their output below | `tool_layout` |
 | [Images from the clipboard](paste-image.md) | Alt+V attaches the image of the clipboard to your message | `paste_image` |
 
 ## Turn an experiment on or off
@@ -36,6 +37,7 @@ Experiments ❯
 ▌ [off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty
 ▌ [off]  Agent view                      You see each subagent in a row and can watch it work
 ▌ [off]  Agent for editors               You use Wissetty in the chat of an editor that supports ACP
+▌ [off]  Tool layout                     Clear headers for tools and agents, with their output below
 ▌ [off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message
 ```
 

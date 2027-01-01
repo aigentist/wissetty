@@ -68,18 +68,20 @@ impl Content {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default, PartialEq)]
 pub struct SearchResult {
     pub matches: Vec<Match>,
+    /// Number of files that were skipped because they could not be read
+    pub unreadable_files: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Match {
     pub path: String,
     pub result: Option<MatchResult>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum MatchResult {
     Error(String),
     Found {
@@ -568,7 +570,7 @@ pub trait ShellService: Send + Sync {
         command: String,
         cwd: PathBuf,
         keep_ansi: bool,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
@@ -1096,7 +1098,7 @@ impl<I: Services> ShellService for I {
         command: String,
         cwd: PathBuf,
         keep_ansi: bool,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
@@ -1107,7 +1109,7 @@ impl<I: Services> ShellService for I {
                 command,
                 cwd,
                 keep_ansi,
-                silent,
+                display,
                 env_vars,
                 description,
                 sender,

@@ -913,6 +913,24 @@ mod tests {
     }
 
     #[test]
+    fn test_result_of_an_agent_contains_its_session_id() {
+        let id = ConversationId::generate();
+        let fixture = ToolResult::new("task")
+            .call_id(ToolCallId::new("call_1"))
+            .output(Ok(ToolOutput::ai(id, "answer").with_session_ids()));
+
+        let actual = serde_json::to_value(Content::try_from(fixture).unwrap()).unwrap();
+
+        let expected = serde_json::json!({
+            "type": "tool_result",
+            "tool_use_id": "call_1",
+            "content": format!("answer\n\n<session_id>{id}</session_id>"),
+            "is_error": false
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_thinking_without_text_is_sent_back() {
         let fixture = ContextMessage::assistant(
             "answer",
