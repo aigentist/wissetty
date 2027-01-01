@@ -124,6 +124,11 @@ pub struct SystemContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<Model>,
 
+    /// Whether the selected model is known to accept only text. It is `false`
+    /// if the model or its input modalities are not known.
+    #[serde(default)]
+    pub text_only_model: bool,
+
     /// Map of tool names for template rendering.
     /// Keys are tool identifiers (e.g., "read", "write"), values are display
     /// names. Accessed in templates as {{tool_names.read}},

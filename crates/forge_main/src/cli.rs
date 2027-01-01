@@ -176,6 +176,10 @@ pub enum TopLevelCommand {
     /// Show the experimental features and turn them on or off.
     Experiments,
 
+    /// Run as the agent of an editor over the Agent Client Protocol
+    /// (experimental).
+    Acp,
+
     /// Suggest shell commands from natural language.
     Suggest {
         /// Natural language description of the desired command.

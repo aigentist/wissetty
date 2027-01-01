@@ -75,9 +75,10 @@ pub enum ModelListConfig {
 
 /// A single provider entry defined inline in `.wissetty.toml`.
 ///
-/// Inline providers are merged with the built-in provider list; entries with
-/// the same `id` override the corresponding built-in entry field-by-field,
-/// while entries with a new `id` are appended to the list.
+/// Inline providers are merged with the built-in provider list. An entry with
+/// the `id` of a built-in provider overrides it: an omitted `response_type` is
+/// kept, but omitted `models`, `api_key_var` and `custom_headers` are not.
+/// Entries with a new `id` are appended to the list.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Dummy)]
 #[serde(rename_all = "snake_case")]
 pub struct ProviderEntry {
@@ -93,7 +94,8 @@ pub struct ProviderEntry {
     /// list of models defined inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<ModelListConfig>,
-    /// Wire protocol used by this provider.
+    /// Wire protocol used by this provider. When omitted, an entry that
+    /// overrides another one keeps its protocol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_type: Option<ProviderResponseType>,
     /// Environment variables whose values are substituted into `{{VAR}}`
@@ -346,6 +348,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub agent_view: bool,
 
+    /// Experimental: whether `wissetty acp` runs the agent for an editor over
+    /// the Agent Client Protocol. Defaults to `false`.
+    #[serde(default)]
+    pub acp: bool,
+
     /// Experimental: whether Alt+V attaches the image of the clipboard to the
     /// message, in the interactive mode and in the shells. Defaults to `false`.
     #[serde(default)]
@@ -394,6 +401,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
+            Experiment::Acp => self.acp,
             Experiment::PasteImage => self.paste_image,
         }
     }
@@ -412,6 +420,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
+            Experiment::Acp => self.acp = on,
             Experiment::PasteImage => self.paste_image = on,
         }
     }

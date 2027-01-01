@@ -10,6 +10,9 @@ use tiny_http::{Header, Request, Response, Server};
 #[derive(Clone)]
 pub enum Reply {
     Text(&'static str),
+    /// Thoughts and the answer after them
+    #[allow(dead_code)] // Not every test that includes this module uses it
+    Reasoning(&'static str, &'static str),
     /// Names and arguments of parallel tool calls
     Calls(Vec<(&'static str, Value)>),
     /// The request fails, so the prompt stays without an answer
@@ -77,6 +80,10 @@ impl Provider {
 fn respond(request: Request, reply: &Reply, number: usize) {
     let (delta, reason) = match reply {
         Reply::Text(text) => (json!({ "content": text }), "stop"),
+        Reply::Reasoning(thought, text) => (
+            json!({ "reasoning_content": thought, "content": text }),
+            "stop",
+        ),
         Reply::Calls(calls) => {
             let calls: Vec<_> = calls
                 .iter()

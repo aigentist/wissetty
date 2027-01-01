@@ -85,7 +85,7 @@ struct ProviderConfig {
     #[merge(strategy = merge::vec::append)]
     url_param_vars: Vec<UrlParamVarConfig>,
     #[serde(default)]
-    #[merge(strategy = overwrite)]
+    #[merge(strategy = overwrite_if_set)]
     response_type: Option<ProviderResponse>,
     #[merge(strategy = overwrite)]
     url: String,
@@ -128,6 +128,12 @@ fn default_url_param_value(name: &str) -> Option<&'static str> {
 
 fn overwrite<T>(base: &mut T, other: T) {
     *base = other;
+}
+
+fn overwrite_if_set<T>(base: &mut Option<T>, other: Option<T>) {
+    if other.is_some() {
+        *base = other;
+    }
 }
 
 /// Transparent wrapper for Vec<ProviderConfig> that implements custom merge
@@ -1257,6 +1263,65 @@ mod tests {
             custom_headers: None,
         };
 
+        assert_eq!(actual, expected);
+    }
+
+    fn built_in_provider_fixture() -> ProviderConfig {
+        ProviderConfig::from(forge_config::ProviderEntry {
+            id: "vllm".to_string(),
+            url: "http://built-in.example/v1/chat/completions".to_string(),
+            api_key_var: Some("BUILT_IN_KEY".to_string()),
+            models: Some(forge_config::ModelListConfig::Url(
+                "http://built-in.example/v1/models".to_string(),
+            )),
+            response_type: Some(forge_config::ProviderResponseType::OpenAI),
+            custom_headers: Some([("X-Team".to_string(), "docs".to_string())].into()),
+            ..Default::default()
+        })
+    }
+
+    fn override_fixture() -> forge_config::ProviderEntry {
+        forge_config::ProviderEntry {
+            id: "vllm".to_string(),
+            url: "http://own.example/v1/chat/completions".to_string(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_override_without_response_type_keeps_only_the_built_in_format() {
+        let mut fixture = ProviderConfigs(vec![built_in_provider_fixture()]);
+
+        fixture.merge(ProviderConfigs(vec![override_fixture().into()]));
+        let actual = fixture.0;
+
+        // The key variable and the headers must not follow to another address
+        let expected = vec![ProviderConfig {
+            id: ProviderId::from("vllm".to_string()),
+            provider_type: forge_domain::ProviderType::Llm,
+            api_key_vars: None,
+            url_param_vars: vec![],
+            response_type: Some(ProviderResponse::OpenAI),
+            url: "http://own.example/v1/chat/completions".to_string(),
+            models: None,
+            auth_methods: vec![AuthMethod::ApiKey, AuthMethod::ApiKey],
+            custom_headers: None,
+        }];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_override_with_response_type_replaces_the_built_in_format() {
+        let mut fixture = ProviderConfigs(vec![built_in_provider_fixture()]);
+        let entry = forge_config::ProviderEntry {
+            response_type: Some(forge_config::ProviderResponseType::Anthropic),
+            ..override_fixture()
+        };
+
+        fixture.merge(ProviderConfigs(vec![entry.into()]));
+        let actual = fixture.0[0].response_type.clone();
+
+        let expected = Some(ProviderResponse::Anthropic);
         assert_eq!(actual, expected);
     }
 }

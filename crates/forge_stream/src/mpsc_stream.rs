@@ -18,6 +18,16 @@ impl<T> MpscStream<T> {
         let (tx, rx) = tokio::sync::mpsc::channel(1);
         MpscStream { join_handle: tokio::spawn(f(tx)), receiver: rx }
     }
+
+    /// Aborts the task like a drop, and waits until it has ended. Everything
+    /// that the task owns is then dropped too.
+    pub async fn cancel(mut self) {
+        // The receiver stays open until then, so that the task does not handle
+        // a failed send
+        self.join_handle.abort();
+        // The error only says that the task was aborted
+        let _ = (&mut self.join_handle).await;
+    }
 }
 
 impl<T> Stream for MpscStream<T> {
@@ -58,6 +68,32 @@ mod test {
 
         let result = stream.next().await;
         assert_eq!(result, Some("test message"));
+    }
+
+    #[tokio::test]
+    async fn test_cancel_waits_for_the_end_of_the_task() {
+        /// Reports when the task drops it, after a moment of blocking work.
+        struct SlowDrop(Arc<AtomicBool>);
+
+        impl Drop for SlowDrop {
+            fn drop(&mut self) {
+                std::thread::sleep(Duration::from_millis(50));
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let ended = Arc::new(AtomicBool::new(false));
+        let owned = SlowDrop(ended.clone());
+        let mut fixture = MpscStream::spawn(|tx| async move {
+            let _owned = owned;
+            tx.send(1).await.unwrap();
+            std::future::pending::<()>().await;
+        });
+        fixture.next().await.unwrap();
+
+        fixture.cancel().await;
+
+        assert!(ended.load(Ordering::SeqCst));
     }
 
     #[tokio::test]
