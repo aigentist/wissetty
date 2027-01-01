@@ -6,9 +6,9 @@ use forge_domain::{
     ActiveWorktree, AgentId, AnyProvider, AskUser, Attachment, AuthContextRequest,
     AuthContextResponse, AuthMethod, ChatCompletionMessage, CommandHookFile, CommandHookInput,
     CommandHookOutcome, CommandOutput, Context, Conversation, ConversationId, CreatedWorktree,
-    File, FileInfo, Image, ListedWorktree, McpConfig, McpServers, Model, ModelId, NewWorktree,
-    Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template, ToolCallFull,
-    ToolOutput, WorktreeLosses, WorktreeRemoval,
+    File, FileInfo, Image, ListedWorktree, McpConfig, McpServers, MessageEntry, Model, ModelId,
+    NewWorktree, Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template,
+    ToolCallFull, ToolOutput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -292,6 +292,30 @@ pub trait ConversationService: Send + Sync {
     async fn find_conversation(&self, id: &ConversationId) -> anyhow::Result<Option<Conversation>>;
 
     async fn upsert_conversation(&self, conversation: Conversation) -> anyhow::Result<()>;
+
+    /// Saves a compacted conversation together with the messages that its
+    /// summary replaced. Either both are saved or none.
+    ///
+    /// # Arguments
+    /// * `conversation` - The compacted conversation
+    /// * `replaced` - The messages that are no longer part of its context
+    ///
+    /// # Errors
+    /// Fails when the conversation cannot be saved
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()>;
+
+    /// Reads the messages that compactions replaced, oldest first.
+    ///
+    /// # Arguments
+    /// * `id` - The conversation
+    ///
+    /// # Errors
+    /// Fails when the messages cannot be read
+    async fn replaced_messages(&self, id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>>;
 
     /// This is useful when you want to perform several operations on a
     /// conversation atomically.
@@ -777,6 +801,20 @@ impl<I: Services> ConversationService for I {
         self.conversation_service()
             .upsert_conversation(conversation)
             .await
+    }
+
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.conversation_service()
+            .save_compacted_conversation(conversation, replaced)
+            .await
+    }
+
+    async fn replaced_messages(&self, id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>> {
+        self.conversation_service().replaced_messages(id).await
     }
 
     async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>

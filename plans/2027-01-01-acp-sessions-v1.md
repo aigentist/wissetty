@@ -9,28 +9,30 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 - Forking, renaming and deleting conversations from the editor
 - The older `modes` of the protocol
 - Restoring the agent and model that a loaded conversation used last: defaults apply
-- Messages replaced by a summary before this change: they were never stored
+- Messages replaced by a summary before this change
 - Reasoning that a compaction copied (`crates/forge_app/src/compact.rs:244`) can be shown twice
 - Old conversations without a stored directory: only the list with `cwd` has them
 - A save still running when a turn is cancelled can miss in a history loaded at that moment
 - Two programs in the same conversation at once: the last save wins, as today
+- Piped input is hidden like other attached context
+- Importing an older dump of a conversation (`--conversation`) keeps its later archive
 
 ## Status
 
-- Done: analysis, three reviews
-- Next: task 1
+- Done: analysis, four reviews, tasks 1-2
+- Next: task 3
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
 
-- [ ] 1. Store the messages that a compaction replaces
-  - Why: compaction overwrites them (`crates/forge_app/src/hooks/compaction.rs:53`, `crates/forge_app/src/app.rs:373`)
+- [x] 1. Store the messages that a compaction replaces
+  - Why: compaction overwrites them (`crates/forge_app/src/hooks/compaction.rs`, `crates/forge_app/src/app.rs:373`)
   - New table `conversation_history` (row number, conversation ID, messages as JSON) with a migration in `crates/forge_repo/src/database/migrations`
   - `ConversationRepository` (`crates/forge_domain/src/repo.rs:42`) and `ConversationService` (`crates/forge_app/src/services.rs:291`) get two methods: save a compacted conversation with its replaced messages in one transaction, and read the replaced messages in order
   - `delete_conversation` removes the rows in the same transaction, only if the conversation belongs to the workspace
   - Tests in `conversation_repo.rs`: order of two compactions, deletion, deletion from a foreign workspace keeps the rows
-- [ ] 2. Use it in both compactions (depends on 1)
-  - The compactor also returns the messages it cuts (`crates/forge_app/src/compact.rs:150`), including a previous summary. Droppable ones, such as the terminal excerpt, are not archived
+- [x] 2. Use it in both compactions (depends on 1)
+  - The compactor also returns the messages it cuts (`crates/forge_app/src/compact.rs:150`), including a previous summary. Droppable ones are not archived
   - `CompactionHandler` gets the services; the hook and `compact_conversation` save through the new method, and the hook changes the running conversation only after that save, because the error path saves it again (`crates/forge_app/src/app.rs:312`)
   - Tests: first and second compaction, nothing replaced, the hook and the manual compaction store the messages, a failed save leaves the conversation unchanged
 - [ ] 3. Override model and effort in one application instance
@@ -43,16 +45,16 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - New module `crates/forge_acp/src/options.rs` builds three selections: agent, model grouped by provider, reasoning level with "default"
   - Answers to `session/new` and `session/load` contain them; `session/set_config_option` changes one and returns all. Unknown values are an invalid parameter
   - The model list comes from `get_all_provider_models` (`crates/forge_app/src/app.rs:411`), which gets an optional time limit for each provider: 10 seconds here, none in the terminal. The current model is always offered, also when no list can be loaded. The list stays in the session
-  - A change is only noted in the session. The next prompt applies the noted values to the instance before it starts, so a running turn and its subagents keep theirs
+  - A change is only noted in the session. A prompt takes the noted values when its turn is reserved (`begin`) and applies them before it starts, so an accepted turn and its subagents keep theirs
   - Tests: unit tests for the options; in `crates/forge_main/tests/acp.rs` the provider gets the chosen model and effort, a second session does not, a change during a turn waits for the next prompt, and the configuration file is unchanged
 - [ ] 5. List conversations (`session/list`, advertised in `initialize_response`, `crates/forge_acp/src/server.rs:126`)
   - Move `user_initiated_conversations` (`crates/forge_main/src/ui.rs:3113`) to `forge_domain` and use it in both places
-  - With `cwd`: the conversations of that directory, found by its hash. Without it, as the import of Zed asks: those of all directories in the table `workspaces` that still exist, through one new repository method
-  - One page, at most `max_conversations`, newest first, with title and time. Works without a login. An unreadable record is skipped in the list of all directories
+  - With `cwd`: the conversations of that directory. Without it, as the import of Zed asks: those of all directories in the table `workspaces` that still exist, through one new repository method
+  - One page, at most `max_conversations`, newest first, with title and time. An unreadable record is skipped in the list of all directories
   - Tests: repository test for the directories; integration test with a conversation started by `wissetty -p`
 - [ ] 6. Load a conversation (`session/load`, advertised as `loadSession`) (depends on 1, 4)
   - `Session::new` (`crates/forge_acp/src/session.rs:33`) takes the conversation ID. An unknown ID is "session not found"
-  - If the session is open, it is closed first, which cancels its turn and waits for the save
+  - If the session is open, it is closed first, which cancels its turn
   - New module `crates/forge_acp/src/replay.rs` turns the history into updates, all sent before the answer: messages before the summary, the archived ones, the rest. It shows what the user typed (`raw_content`), images, answers, reasoning, and tool calls with result and status. System, droppable and internal messages stay hidden.
   - Where a summary has nothing archived, a short note says that earlier messages were summarized
   - Tests: unit tests for the order, hidden messages and the note; integration tests: history after a compaction, the next prompt contains the history, a conversation from the editor continues in the terminal
@@ -77,12 +79,12 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 
 ## Potential Risks and Mitigations
 
-1. **The database grows because replaced messages are kept**
-   Mitigation: each is stored once, deletion removes it; documented
+1. **The database grows**
+   Mitigation: each message is stored once, deletion removes it
 2. **A slow provider delays a new chat**
    Mitigation: time limit for each provider; the models of the others are offered
 3. **A copy of a compacted conversation has no archive**
-   Mitigation: known limit, the note is shown
+   Mitigation: the note is shown
 
 ## Alternative Approaches
 

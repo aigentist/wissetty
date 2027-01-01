@@ -3,10 +3,12 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use diesel::prelude::*;
-use forge_domain::{Conversation, ConversationId, ConversationRepository, WorkspaceHash};
+use forge_domain::{
+    Conversation, ConversationId, ConversationRepository, MessageEntry, WorkspaceHash,
+};
 
-use crate::conversation::conversation_record::ConversationRecord;
-use crate::database::schema::{conversations, workspaces};
+use crate::conversation::conversation_record::{ContextMessageRecord, ConversationRecord};
+use crate::database::schema::{conversation_history, conversations, workspaces};
 use crate::database::{DatabasePool, PooledSqliteConnection};
 
 pub struct ConversationRepositoryImpl {
@@ -56,38 +58,89 @@ impl ConversationRepositoryImpl {
     }
 }
 
+/// Saves a conversation and the directory of its workspace.
+fn upsert(
+    connection: &mut SqliteConnection,
+    record: &ConversationRecord,
+    path: &str,
+) -> anyhow::Result<()> {
+    let now = Utc::now().naive_utc();
+    diesel::insert_into(conversations::table)
+        .values(record)
+        .on_conflict(conversations::conversation_id)
+        .do_update()
+        .set((
+            conversations::title.eq(&record.title),
+            conversations::context.eq(&record.context),
+            conversations::updated_at.eq(record.updated_at),
+            conversations::metrics.eq(&record.metrics),
+        ))
+        .execute(connection)?;
+    diesel::insert_into(workspaces::table)
+        .values((
+            workspaces::workspace_id.eq(record.workspace_id),
+            workspaces::path.eq(path),
+            workspaces::created_at.eq(now),
+            workspaces::last_accessed_at.eq(now),
+        ))
+        .on_conflict(workspaces::workspace_id)
+        .do_update()
+        .set(workspaces::last_accessed_at.eq(now))
+        .execute(connection)?;
+    Ok(())
+}
+
 #[async_trait::async_trait]
 impl ConversationRepository for ConversationRepositoryImpl {
     async fn upsert_conversation(&self, conversation: Conversation) -> anyhow::Result<()> {
+        self.save_compacted_conversation(conversation, Vec::new())
+            .await
+    }
+
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
         let path = self.workspace_path.to_string_lossy().into_owned();
         self.run_with_connection(move |connection, wid| {
             let record = ConversationRecord::new(conversation, wid);
-            let now = Utc::now().naive_utc();
+            let replaced: Vec<_> = replaced.iter().map(ContextMessageRecord::from).collect();
             connection.transaction(|connection| {
-                diesel::insert_into(conversations::table)
-                    .values(&record)
-                    .on_conflict(conversations::conversation_id)
-                    .do_update()
-                    .set((
-                        conversations::title.eq(&record.title),
-                        conversations::context.eq(&record.context),
-                        conversations::updated_at.eq(record.updated_at),
-                        conversations::metrics.eq(&record.metrics),
-                    ))
-                    .execute(connection)?;
-                diesel::insert_into(workspaces::table)
-                    .values((
-                        workspaces::workspace_id.eq(wid.id() as i64),
-                        workspaces::path.eq(path),
-                        workspaces::created_at.eq(now),
-                        workspaces::last_accessed_at.eq(now),
-                    ))
-                    .on_conflict(workspaces::workspace_id)
-                    .do_update()
-                    .set(workspaces::last_accessed_at.eq(now))
-                    .execute(connection)?;
+                upsert(connection, &record, &path)?;
+                if !replaced.is_empty() {
+                    diesel::insert_into(conversation_history::table)
+                        .values((
+                            conversation_history::conversation_id.eq(&record.conversation_id),
+                            conversation_history::messages.eq(serde_json::to_string(&replaced)?),
+                        ))
+                        .execute(connection)?;
+                }
                 Ok(())
             })
+        })
+        .await
+    }
+
+    async fn get_replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> anyhow::Result<Vec<MessageEntry>> {
+        let conversation_id = *conversation_id;
+        self.run_with_connection(move |connection, _wid| {
+            let rows: Vec<String> = conversation_history::table
+                .filter(conversation_history::conversation_id.eq(conversation_id.into_string()))
+                .order(conversation_history::id)
+                .select(conversation_history::messages)
+                .load(connection)?;
+
+            let mut messages = Vec::new();
+            for row in rows {
+                for record in serde_json::from_str::<Vec<ContextMessageRecord>>(&row)? {
+                    messages.push(record.try_into()?);
+                }
+            }
+            Ok(messages)
         })
         .await
     }
@@ -163,21 +216,27 @@ impl ConversationRepository for ConversationRepositoryImpl {
         self.run_with_connection(move |connection, wid| {
             let workspace_id = wid.id() as i64;
 
-            // Security: Ensure users can only delete conversations within their
-            // workspace
-            let deleted = diesel::delete(conversations::table)
-                .filter(conversations::workspace_id.eq(&workspace_id))
-                .filter(conversations::conversation_id.eq(conversation_id.into_string()))
-                .execute(connection)?;
+            connection.transaction(|connection| {
+                // Security: Ensure users can only delete conversations within their
+                // workspace
+                let deleted = diesel::delete(conversations::table)
+                    .filter(conversations::workspace_id.eq(&workspace_id))
+                    .filter(conversations::conversation_id.eq(conversation_id.into_string()))
+                    .execute(connection)?;
 
-            // Callers forget the conversation after a success, so a row that
-            // stayed must not be reported as deleted
-            anyhow::ensure!(
-                deleted > 0,
-                "Conversation '{conversation_id}' does not belong to this directory. Delete it in the directory where it was started."
-            );
+                // Callers forget the conversation after a success, so a row that
+                // stayed must not be reported as deleted
+                anyhow::ensure!(
+                    deleted > 0,
+                    "Conversation '{conversation_id}' does not belong to this directory. Delete it in the directory where it was started."
+                );
 
-            Ok(())
+                diesel::delete(conversation_history::table)
+                    .filter(conversation_history::conversation_id.eq(conversation_id.into_string()))
+                    .execute(connection)?;
+
+                Ok(())
+            })
         })
         .await
     }
@@ -268,9 +327,12 @@ mod tests {
         repo.upsert_conversation(fixture.clone()).await?;
         {
             let mut connection = pool.get_connection()?;
-            connection
-                .revert_last_migration(MIGRATIONS)
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
+            // The newer one creates the table for replaced messages
+            for _ in 0..2 {
+                connection
+                    .revert_last_migration(MIGRATIONS)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+            }
             connection
                 .run_pending_migrations(MIGRATIONS)
                 .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -282,6 +344,57 @@ mod tests {
         );
 
         let expected = (fixture.title, vec![]);
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    fn replaced(text: &str) -> Vec<MessageEntry> {
+        vec![
+            ContextMessage::user(text, None).into(),
+            ContextMessage::assistant(format!("Answer to {text}"), None, None, None).into(),
+        ]
+    }
+
+    #[tokio::test]
+    async fn test_replaced_messages_are_read_in_the_order_of_the_compactions() -> anyhow::Result<()>
+    {
+        let repo = repository()?;
+        let fixture = Conversation::new(ConversationId::generate());
+        let other = Conversation::new(ConversationId::generate());
+        repo.save_compacted_conversation(fixture.clone(), replaced("first"))
+            .await?;
+        repo.save_compacted_conversation(other, replaced("other"))
+            .await?;
+        repo.save_compacted_conversation(fixture.clone(), replaced("second"))
+            .await?;
+        repo.upsert_conversation(fixture.clone()).await?;
+
+        let actual = repo.get_replaced_messages(&fixture.id).await?;
+
+        let expected = [replaced("first"), replaced("second")].concat();
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_only_the_own_workspace_deletes_replaced_messages() -> anyhow::Result<()> {
+        let pool = Arc::new(DatabasePool::in_memory()?);
+        let repo = repository_for(pool.clone(), 1, "/work/app");
+        let foreign = repository_for(pool, 2, "/work/lib");
+        let fixture = Conversation::new(ConversationId::generate());
+        repo.save_compacted_conversation(fixture.clone(), replaced("first"))
+            .await?;
+
+        let is_refused = foreign.delete_conversation(&fixture.id).await.is_err();
+        let kept = repo.get_replaced_messages(&fixture.id).await?;
+        repo.delete_conversation(&fixture.id).await?;
+        let actual = (
+            is_refused,
+            kept,
+            repo.get_replaced_messages(&fixture.id).await?,
+        );
+
+        let expected = (true, replaced("first"), vec![]);
         assert_eq!(actual, expected);
         Ok(())
     }

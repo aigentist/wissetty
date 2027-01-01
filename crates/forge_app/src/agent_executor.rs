@@ -1410,7 +1410,7 @@ mod tests {
         let settings = Compact::new().retention_window(0usize);
         let compactor = crate::compact::Compactor::new(settings, services.get_environment());
         let context = conversation.context.take().unwrap();
-        conversation.context = Some(compactor.compact(context, true).unwrap());
+        conversation.context = Some(compactor.compact(context, true).unwrap().context);
         services.upsert_conversation(conversation).await.unwrap();
     }
 

@@ -14,8 +14,9 @@ use forge_config::ForgeConfig;
 use forge_domain::{
     AnyProvider, AuthCredential, ChatCompletionMessage, ChatRepository, CommandOutput, Context,
     Conversation, ConversationId, ConversationRepository, Environment, FileInfo, McpServerConfig,
-    MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider, ProviderId,
-    ProviderRepository, ResultStream, Skill, SkillRepository, Snapshot, SnapshotRepository,
+    MessageEntry, MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider,
+    ProviderId, ProviderRepository, ResultStream, Skill, SkillRepository, Snapshot,
+    SnapshotRepository,
 };
 use forge_eventsource::EventSource;
 // Re-export CacacheStorage from forge_infra
@@ -116,6 +117,25 @@ impl<F: Send + Sync> ConversationRepository for ForgeRepo<F> {
     async fn upsert_conversation(&self, conversation: Conversation) -> anyhow::Result<()> {
         self.conversation_repository
             .upsert_conversation(conversation)
+            .await
+    }
+
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.conversation_repository
+            .save_compacted_conversation(conversation, replaced)
+            .await
+    }
+
+    async fn get_replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> anyhow::Result<Vec<MessageEntry>> {
+        self.conversation_repository
+            .get_replaced_messages(conversation_id)
             .await
     }
 

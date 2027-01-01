@@ -271,7 +271,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
                 // summarized
                 tracing_handler
                     .clone()
-                    .and(CompactionHandler::new(agent.clone(), environment.clone()))
+                    .and(CompactionHandler::new(
+                        services.clone(),
+                        agent.clone(),
+                        environment.clone(),
+                    ))
                     .and(DoomLoopDetector::default()),
             )
             .on_response(tracing_handler.clone())
@@ -365,15 +369,16 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
 
         // Apply compaction using the Compactor
         let environment = working_environment(self.services.get_environment(), &conversation);
-        let compacted_context =
-            Compactor::new(compact, environment).compact(context.clone(), true)?;
-        let result = CompactionResult::from_contexts(&context, &compacted_context);
+        let compaction = Compactor::new(compact, environment).compact(context.clone(), true)?;
+        let result = CompactionResult::from_contexts(&context, &compaction.context);
 
         // Update the conversation with the compacted context
-        conversation.context = Some(compacted_context);
+        conversation.context = Some(compaction.context);
 
-        // Save the updated conversation
-        self.services.upsert_conversation(conversation).await?;
+        // Save the updated conversation and keep the replaced messages
+        self.services
+            .save_compacted_conversation(conversation, compaction.replaced)
+            .await?;
 
         Ok(result)
     }
@@ -578,6 +583,35 @@ mod tests {
         let expected = WorkspaceFiles::new("/project/topic")
             .files(vec![File { path: "main.rs".to_string(), is_dir: false }])
             .extensions(Extension::new(Vec::new(), 0, 1, 1, "100"));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_saves_the_replaced_messages() {
+        let context = (0..20).fold(
+            Context::default().add_message(ContextMessage::user("first", None)),
+            |context, index| {
+                context.add_message(ContextMessage::assistant(
+                    format!("answer {index}"),
+                    None,
+                    None,
+                    None,
+                ))
+            },
+        );
+        let conversation = Conversation::generate().context(context.clone());
+        let fixture = TestServices::new(services(&conversation));
+
+        let result = ForgeApp::new(Arc::new(fixture.clone()))
+            .compact_conversation(AgentId::WISSETTY, &conversation.id)
+            .await
+            .unwrap();
+        let actual = fixture.replaced();
+
+        // The summary takes the place of the replaced messages
+        let count = result.original_messages + 1 - result.compacted_messages;
+        let expected = context.messages[1..=count].to_vec();
+        assert!(count > 1);
         assert_eq!(actual, expected);
     }
 

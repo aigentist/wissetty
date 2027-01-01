@@ -7,6 +7,22 @@ use tracing::info;
 use crate::TemplateEngine;
 use crate::transformers::{SummaryTransformer, limit_summary};
 
+/// Result of a compaction.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Compaction {
+    /// The context after the compaction
+    pub context: Context,
+    /// The messages that the summary replaced, with a previous summary, but
+    /// without droppable messages. Empty if the context is unchanged.
+    pub replaced: Vec<MessageEntry>,
+}
+
+impl Compaction {
+    fn unchanged(context: Context) -> Self {
+        Self { context, replaced: Vec::new() }
+    }
+}
+
 /// A service dedicated to handling context compaction.
 pub struct Compactor {
     compact: Compact,
@@ -64,7 +80,7 @@ impl Compactor {
     /// # Errors
     ///
     /// Returns an error if the summary cannot be rendered.
-    pub fn compact(&self, context: Context, max: bool) -> anyhow::Result<Context> {
+    pub fn compact(&self, context: Context, max: bool) -> anyhow::Result<Compaction> {
         let retention = self
             .compact
             .retention_window
@@ -73,7 +89,7 @@ impl Compactor {
         if max {
             return match CompactionStrategy::retain(retention).eviction_range(&context) {
                 Some(sequence) => self.compress_single_sequence(context, sequence),
-                None => Ok(context),
+                None => Ok(Compaction::unchanged(context)),
             };
         }
 
@@ -82,7 +98,7 @@ impl Compactor {
             .eviction_window
             .unwrap_or(Compact::DEFAULT_EVICTION_WINDOW);
         if share <= 0.0 {
-            return Ok(context);
+            return Ok(Compaction::unchanged(context));
         }
 
         let token_count = *context.token_count();
@@ -91,7 +107,7 @@ impl Compactor {
             if share >= 1.0
                 || self
                     .compact
-                    .is_sufficient(&context, token_count, &compacted)
+                    .is_sufficient(&context, token_count, &compacted.context)
             {
                 return Ok(compacted);
             }
@@ -107,7 +123,7 @@ impl Compactor {
         context: &Context,
         share: f64,
         retention: usize,
-    ) -> anyhow::Result<Context> {
+    ) -> anyhow::Result<Compaction> {
         let mut context = context.clone();
         let answered = context
             .messages
@@ -119,13 +135,13 @@ impl Compactor {
         let strategy = CompactionStrategy::evict(share)
             .max(CompactionStrategy::retain(retention.max(unanswered)));
         let Some(sequence) = strategy.eviction_range(&context) else {
-            return Ok(context);
+            return Ok(Compaction::unchanged(context));
         };
 
         let unanswered = context.messages.split_off(answered);
-        let mut context = self.compress_single_sequence(context, sequence)?;
-        context.messages.extend(unanswered);
-        Ok(context)
+        let mut compaction = self.compress_single_sequence(context, sequence)?;
+        compaction.context.messages.extend(unanswered);
+        Ok(compaction)
     }
 
     /// Compress a single identified sequence of assistant messages, together
@@ -134,7 +150,7 @@ impl Compactor {
         &self,
         mut context: Context,
         sequence: (usize, usize),
-    ) -> anyhow::Result<Context> {
+    ) -> anyhow::Result<Compaction> {
         let (start, end) = sequence;
         // The new summary replaces the previous one. User messages can stand
         // between it and the first assistant message.
@@ -256,7 +272,7 @@ impl Compactor {
             msg.reasoning_details = Some(reasoning);
         }
 
-        Ok(context)
+        Ok(Compaction { context, replaced: compaction_sequence })
     }
 }
 
@@ -273,6 +289,55 @@ mod tests {
         use fake::{Fake, Faker};
         let env: Environment = Faker.fake();
         env.cwd(std::path::PathBuf::from("/test/working/dir"))
+    }
+
+    #[test]
+    fn test_replaced_messages_include_the_previous_summary() {
+        let compactor = Compactor::new(Compact::new(), test_environment());
+        let answer = |text: &str| ContextMessage::assistant(text, None, None, None);
+        let excerpt = TextMessage::new(Role::User, "terminal excerpt").droppable(true);
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("M1", None))
+            .add_message(answer("R1"))
+            .add_message(ContextMessage::Text(excerpt))
+            .add_message(ContextMessage::user("M2", None))
+            .add_message(answer("R2"));
+
+        let first = compactor.compress_single_sequence(fixture, (1, 4)).unwrap();
+        let summary = first.context.messages[1].clone();
+        let continued = first
+            .context
+            .add_message(ContextMessage::user("M3", None))
+            .add_message(answer("R3"));
+        let second = compactor
+            .compress_single_sequence(continued, (3, 3))
+            .unwrap();
+
+        let actual = [first.replaced, second.replaced];
+        let expected = [
+            vec![
+                answer("R1").into(),
+                ContextMessage::user("M2", None).into(),
+                answer("R2").into(),
+            ],
+            vec![
+                summary,
+                ContextMessage::user("M3", None).into(),
+                answer("R3").into(),
+            ],
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_nothing_is_replaced_without_an_answer() {
+        let compactor = Compactor::new(Compact::new(), test_environment());
+        let fixture = Context::default().add_message(ContextMessage::user("M1", None));
+
+        let actual = compactor.compact(fixture.clone(), true).unwrap();
+
+        let expected = Compaction::unchanged(fixture);
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -312,7 +377,10 @@ mod tests {
             .add_message(ContextMessage::user("M3", None))
             .add_message(ContextMessage::assistant("R3", None, None, None));
 
-        let actual = compactor.compress_single_sequence(context, (0, 3)).unwrap();
+        let actual = compactor
+            .compress_single_sequence(context, (0, 3))
+            .unwrap()
+            .context;
 
         // Verify only LAST reasoning_details were preserved
         let assistant_msg = actual
@@ -357,7 +425,10 @@ mod tests {
             .add_message(ContextMessage::user("M2", None))
             .add_message(ContextMessage::assistant("R2", None, None, None));
 
-        let context = compactor.compress_single_sequence(context, (0, 1)).unwrap();
+        let context = compactor
+            .compress_single_sequence(context, (0, 1))
+            .unwrap()
+            .context;
 
         // Verify first assistant has the reasoning
         let first_assistant = context
@@ -375,7 +446,10 @@ mod tests {
             .add_message(ContextMessage::user("M3", None))
             .add_message(ContextMessage::assistant("R3", None, None, None));
 
-        let context = compactor.compress_single_sequence(context, (0, 2)).unwrap();
+        let context = compactor
+            .compress_single_sequence(context, (0, 2))
+            .unwrap()
+            .context;
 
         // Verify reasoning didn't accumulate - should still be just 1 reasoning
         // block
@@ -422,7 +496,10 @@ mod tests {
             .add_message(ContextMessage::user("M3", None))
             .add_message(ContextMessage::assistant("R3", None, None, None)); // Outside range
 
-        let actual = compactor.compress_single_sequence(context, (0, 3)).unwrap();
+        let actual = compactor
+            .compress_single_sequence(context, (0, 3))
+            .unwrap()
+            .context;
 
         // After compression: [U-summary, U3, A3]
         // The reasoning from R1 (non-empty) should be injected into A3
@@ -792,7 +869,7 @@ mod tests {
         insta::assert_snapshot!(summary);
 
         // Perform a full compaction
-        let compacted_context = compactor.compact(context, true).unwrap();
+        let compacted_context = compactor.compact(context, true).unwrap().context;
 
         insta::assert_yaml_snapshot!(compacted_context);
     }
@@ -810,7 +887,7 @@ mod tests {
             .add_message(ContextMessage::user("Do not change file X after all", None))
             .add_message(ContextMessage::assistant("Answer 2", None, None, None));
 
-        let actual = compactor.compact(fixture, true).unwrap();
+        let actual = compactor.compact(fixture, true).unwrap().context;
 
         let block = |role, texts: &[&str]| {
             let contents = texts.iter().map(|text| SummaryMessage::content(*text));
@@ -862,13 +939,13 @@ mod tests {
             .add_message(ContextMessage::user("Task", None))
             .add_entry(answer("Answer 1", 0.5));
 
-        let first = compactor.compact(fixture, true).unwrap();
+        let first = compactor.compact(fixture, true).unwrap().context;
         // The user message stands between the summary and the next answer
         let second = first
             .add_message(ContextMessage::user("Correction", None))
             .add_entry(answer("Answer 2", 1.0));
         let usage = second.accumulate_usage();
-        let actual = compactor.compact(second, true).unwrap();
+        let actual = compactor.compact(second, true).unwrap().context;
 
         let block = |role, text: &str| SummaryBlock::new(role, vec![SummaryMessage::content(text)]);
         let expected = ContextSummary::new(vec![
@@ -913,7 +990,7 @@ mod tests {
                 ));
 
             if compact.should_compact(&context, context.token_count_approx()) {
-                context = compactor.compact(context, false).unwrap();
+                context = compactor.compact(context, false).unwrap().context;
                 compactions.push(turn);
                 assert_eq!(summaries(&context).len(), 1);
                 let summary = context.messages[1].token_count_approx();
@@ -958,7 +1035,10 @@ mod tests {
                 None,
             ));
 
-        let actual = compactor.compress_single_sequence(context, (0, 1)).unwrap();
+        let actual = compactor
+            .compress_single_sequence(context, (0, 1))
+            .unwrap()
+            .context;
 
         // The compaction should remove the droppable message
         // Expected: [U-summary, U2, A2]
@@ -1027,7 +1107,10 @@ mod tests {
             .add_entry(entry5); // index 5: usage OUTSIDE range
 
         // Compact the sequence (first 4 messages, indices 0-3)
-        let compacted = compactor.compress_single_sequence(context, (0, 3)).unwrap();
+        let compacted = compactor
+            .compress_single_sequence(context, (0, 3))
+            .unwrap()
+            .context;
 
         // Expected: [summary-entry, U3, A3] — 3 messages remain
         assert_eq!(
@@ -1084,7 +1167,7 @@ mod tests {
             .add_entry(answer(7000, 1.0));
         let compactor = Compactor::new(Compact::new(), test_environment());
 
-        let actual = compactor.compact(fixture.clone(), true).unwrap();
+        let actual = compactor.compact(fixture.clone(), true).unwrap().context;
 
         // The summary is the last message and has the usage of all answers
         assert_eq!(actual.messages.len(), 2);

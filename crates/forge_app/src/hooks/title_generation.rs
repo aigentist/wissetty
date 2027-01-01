@@ -159,6 +159,14 @@ mod tests {
             Ok(())
         }
 
+        async fn save_compacted(
+            &self,
+            _conversation: Conversation,
+            _replaced: Vec<forge_domain::MessageEntry>,
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+
         async fn add_message(
             &self,
             _agent: &Agent,

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use forge_app::ConversationService;
 use forge_app::domain::{Conversation, ConversationId};
-use forge_domain::ConversationRepository;
+use forge_domain::{ConversationRepository, MessageEntry};
 
 /// Service for managing conversations, including creation, retrieval, and
 /// updates
@@ -49,6 +49,20 @@ impl<S: ConversationRepository> ConversationService for ForgeConversationService
             .upsert_conversation(conversation)
             .await?;
         Ok(())
+    }
+
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> Result<()> {
+        self.conversation_repository
+            .save_compacted_conversation(conversation, replaced)
+            .await
+    }
+
+    async fn replaced_messages(&self, id: &ConversationId) -> Result<Vec<MessageEntry>> {
+        self.conversation_repository.get_replaced_messages(id).await
     }
 
     async fn get_conversations(&self, limit: Option<usize>) -> Result<Option<Vec<Conversation>>> {
