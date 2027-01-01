@@ -29,4 +29,5 @@ Wissetty is an AI assistant for the terminal. These pages describe how to use it
 - [Security and privacy](security-and-privacy.md): what the agent can do, what is sent and what is stored
 - [Troubleshooting](troubleshooting.md): solve common problems and collect logs
 - [Try a development build](development.md): start your own change of Wissetty next to the installed version
+- [Architecture](architecture.md): how the code is organized and where to start a change
 - [Community and contributing](../README.md#community-and-contributing): ask a question or help with the project

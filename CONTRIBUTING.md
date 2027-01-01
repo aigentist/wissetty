@@ -4,6 +4,7 @@
 
 - Open an issue before a larger change, so the approach can be agreed first.
 - Read `AGENTS.md`. Its code, test and documentation rules apply to everyone.
+- See [Architecture](docs/architecture.md) for how the code is organized and where to start a change.
 - Read the [tool guidelines](crates/forge_domain/TOOL_GUIDELINES.md) before you add or change a tool of the agent.
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
