@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use chrono::Local;
@@ -411,9 +412,16 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
     ///
     /// Providers that fail are reported in [`AllProviderModels::failures`].
     ///
+    /// # Arguments
+    /// * `limit` - Longest time to wait for each provider, or none to wait for
+    ///   its answer
+    ///
     /// # Errors
     /// Returns the first failure if every configured provider fails.
-    pub async fn get_all_provider_models(&self) -> Result<AllProviderModels> {
+    pub async fn get_all_provider_models(
+        &self,
+        limit: Option<Duration>,
+    ) -> Result<AllProviderModels> {
         let futures = self
             .services
             .get_all_providers()
@@ -422,7 +430,14 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .filter_map(|any_provider| any_provider.into_configured())
             .map(|provider| async move {
                 let provider_id = provider.id.clone();
-                (provider_id, self.fetch_models(provider).await)
+                let models = self.fetch_models(provider);
+                let result = match limit {
+                    Some(limit) => tokio::time::timeout(limit, models)
+                        .await
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("The provider did not answer"))),
+                    None => models.await,
+                };
+                (provider_id, result)
             });
 
         AllProviderModels::from_results(futures::future::join_all(futures).await)

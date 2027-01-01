@@ -1,9 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
 use forge_app::AllProviderModels;
 use forge_app::dto::ToolsOverview;
-use forge_domain::{AgentId, Effort, ModelId};
+use forge_domain::{AgentId, AgentOverride, Effort, ModelId};
 use forge_stream::MpscStream;
 use futures::stream::BoxStream;
 use url::Url;
@@ -27,7 +28,11 @@ pub trait API: Sync + Send {
     /// providers that failed. If every configured provider fails (e.g. due to
     /// an invalid API key), the first error is returned so the caller sees the
     /// real underlying cause rather than an empty list.
-    async fn get_all_provider_models(&self) -> Result<AllProviderModels>;
+    ///
+    /// # Arguments
+    /// * `limit` - Longest time to wait for each provider, or none to wait for
+    ///   its answer
+    async fn get_all_provider_models(&self, limit: Option<Duration>) -> Result<AllProviderModels>;
 
     /// Provides models of a single configured provider without contacting any
     /// other provider's model endpoint
@@ -224,6 +229,13 @@ pub trait API: Sync + Send {
 
     /// Sets the active agent
     async fn set_active_agent(&self, agent_id: AgentId) -> anyhow::Result<()>;
+
+    /// Replaces the model and the reasoning level of the agents in this
+    /// application instance, without changing the configuration
+    ///
+    /// # Arguments
+    /// * `agent_override` - The new settings, which replace the earlier ones
+    async fn set_agent_override(&self, agent_override: AgentOverride);
 
     /// Gets the model for the specified agent
     async fn get_agent_model(&self, agent_id: AgentId) -> Option<ModelId>;

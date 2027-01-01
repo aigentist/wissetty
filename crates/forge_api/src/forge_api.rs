@@ -112,8 +112,8 @@ impl<
         self.app().get_models().await
     }
 
-    async fn get_all_provider_models(&self) -> Result<AllProviderModels> {
-        self.app().get_all_provider_models().await
+    async fn get_all_provider_models(&self, limit: Option<Duration>) -> Result<AllProviderModels> {
+        self.app().get_all_provider_models(limit).await
     }
 
     async fn get_provider_models(&self, provider_id: &ProviderId) -> Result<Vec<Model>> {
@@ -363,6 +363,10 @@ impl<
 
     async fn set_active_agent(&self, agent_id: AgentId) -> anyhow::Result<()> {
         self.services.set_active_agent_id(agent_id).await
+    }
+
+    async fn set_agent_override(&self, agent_override: AgentOverride) {
+        self.services.set_agent_override(agent_override).await
     }
 
     async fn get_agent_model(&self, agent_id: AgentId) -> Option<ModelId> {

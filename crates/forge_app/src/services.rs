@@ -639,6 +639,15 @@ pub trait AgentRegistry: Send + Sync {
 
     /// Reload agents by invalidating the cache
     async fn reload_agents(&self) -> anyhow::Result<()>;
+
+    /// Replaces the model and the reasoning level of the agents in this
+    /// application instance. It stays after a reload of the agents and is
+    /// never saved.
+    ///
+    /// # Arguments
+    ///
+    /// * `agent_override` - The new settings, which replace the earlier ones
+    async fn set_agent_override(&self, agent_override: forge_domain::AgentOverride);
 }
 
 #[async_trait::async_trait]
@@ -1204,6 +1213,12 @@ impl<I: Services> AgentRegistry for I {
 
     async fn reload_agents(&self) -> anyhow::Result<()> {
         self.agent_registry().reload_agents().await
+    }
+
+    async fn set_agent_override(&self, agent_override: forge_domain::AgentOverride) {
+        self.agent_registry()
+            .set_agent_override(agent_override)
+            .await
     }
 }
 

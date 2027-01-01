@@ -19,8 +19,8 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 
 ## Status
 
-- Done: analysis, four reviews, tasks 1-2
-- Next: task 3
+- Done: analysis, four reviews, tasks 1-3
+- Next: task 4
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
@@ -35,7 +35,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - The compactor also returns the messages it cuts (`crates/forge_app/src/compact.rs:150`), including a previous summary. Droppable ones are not archived
   - `CompactionHandler` gets the services; the hook and `compact_conversation` save through the new method, and the hook changes the running conversation only after that save, because the error path saves it again (`crates/forge_app/src/app.rs:312`)
   - Tests: first and second compaction, nothing replaced, the hook and the manual compaction store the messages, a failed save leaves the conversation unchanged
-- [ ] 3. Override model and effort in one application instance
+- [x] 3. Override model and effort in one application instance
   - `ForgeAgentRegistryService` (`crates/forge_services/src/agent_registry.rs:13`) keeps an optional provider with model and an optional effort and applies them in `get_agent` and `get_agents`
   - They apply to the active agent, and to other agents only where these use the configured default, so a subagent with its own model keeps it. Naming exactly the default counts as using it (known limit)
   - A chosen level other than `none` also enables reasoning, because `enabled = false` would win (`crates/forge_domain/src/context.rs:694`)

@@ -747,6 +747,10 @@ impl AgentRegistry for Parts {
             .cloned())
     }
 
+    async fn set_agent_override(&self, _agent_override: forge_domain::AgentOverride) {
+        unimplemented!()
+    }
+
     async fn reload_agents(&self) -> anyhow::Result<()> {
         unimplemented!()
     }

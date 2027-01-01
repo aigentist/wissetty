@@ -1,4 +1,5 @@
 mod agent;
+mod agent_override;
 mod attachment;
 mod auth;
 mod chat_request;
@@ -60,6 +61,7 @@ mod worktree;
 mod xml;
 
 pub use agent::*;
+pub use agent_override::*;
 pub use attachment::*;
 pub use chat_request::*;
 pub use chat_response::*;
