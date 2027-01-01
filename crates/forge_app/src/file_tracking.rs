@@ -61,14 +61,12 @@ impl<F: FsReadService> FileChangeDetector<F> {
                 async move {
                     // Get current hash from the full raw file content (not the
                     // truncated/formatted content returned to the LLM).
-                    // ReadOutput.info.content_hash is always computed from the
-                    // unprocessed file, so it is directly comparable with the
-                    // stored hash.
+                    // It is always computed from the unprocessed file, so it is
+                    // directly comparable with the stored hash.
                     let current_hash = fs
-                        .read(file_path.to_string_lossy().to_string(), None, None)
+                        .content_hash(file_path.to_string_lossy().to_string())
                         .await
-                        .ok()
-                        .map(|o| o.info.content_hash);
+                        .ok();
 
                     // Check if hash has changed
                     if current_hash != last_hash {

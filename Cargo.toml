@@ -52,6 +52,7 @@ htmd = "0.8"
 http = "1.2.0"
 ignore = "0.4.23"
 is_ci = "1.2.0"
+image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 indexmap = "2.13.0"
 infer = "0.22.0"
 insta = { version = "1.47.2", features = ["json", "yaml"] }

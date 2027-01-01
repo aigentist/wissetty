@@ -1,15 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::ensure;
-use forge_app::domain::{
-    Attachment, AttachmentContent, DirectoryEntry, FileTag, Image, LineNumbers,
-};
+use anyhow::{Context, ensure};
+use forge_app::domain::{Attachment, AttachmentContent, DirectoryEntry, FileTag, LineNumbers};
 use forge_app::utils::format_display_path;
 use forge_app::{
     AttachmentService, DirectoryReaderInfra, EnvironmentInfra, FileInfoInfra, FileReaderInfra,
 };
 
+use crate::image_scale::fit_image;
 use crate::range::resolve_range;
 
 /// Attached paths that do not exist, in the order they appear in the prompt.
@@ -146,7 +145,11 @@ impl<
         //NOTE: Apply the same slicing as file reads for text content
         let content = match mime_type {
             Some(mime_type) => {
-                AttachmentContent::Image(Image::new_bytes(self.infra.read(&path).await?, mime_type))
+                let limit = self.infra.get_config()?.max_image_size_bytes;
+                let image = fit_image(self.infra.read(&path).await?, &mime_type, limit)
+                    .await
+                    .with_context(|| format!("Failed to attach {}", path.display()))?;
+                AttachmentContent::Image(image)
             }
             None => {
                 let start = tag.loc.as_ref().and_then(|loc| loc.start);
@@ -209,9 +212,11 @@ pub mod tests {
     };
     use forge_domain::{ConfigOperation, FileInfo};
     use futures::stream;
+    use image::ImageFormat;
     use pretty_assertions::assert_eq;
 
     use crate::attachment::ForgeChatRequest;
+    use crate::image_scale::tests::{file, noise};
 
     #[derive(Debug)]
     pub struct MockEnvironmentInfra {}
@@ -284,9 +289,9 @@ pub mod tests {
             }
         }
 
-        pub fn add_file(&self, path: PathBuf, content: String) {
+        pub fn add_file(&self, path: PathBuf, content: impl Into<Vec<u8>>) {
             let mut files = self.files.lock().unwrap();
-            files.push((path, Bytes::from_owner(content)));
+            files.push((path, Bytes::from(content.into())));
         }
 
         pub fn add_dir(&self, path: PathBuf) {
@@ -538,7 +543,7 @@ pub mod tests {
             }
         }
 
-        pub fn add_file(&self, path: PathBuf, content: String) {
+        pub fn add_file(&self, path: PathBuf, content: impl Into<Vec<u8>>) {
             self.file_service.add_file(path, content);
         }
     }
@@ -653,6 +658,40 @@ pub mod tests {
         }
 
         let expected = vec![true, false];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_large_image_is_reduced() {
+        let content = file(&noise(400, 300), ImageFormat::Png);
+        let before = content.len() as u64;
+        let infra = Arc::new(MockCompositeService::new());
+        infra.add_file(PathBuf::from("/test/large.png"), content);
+        let fixture = ForgeChatRequest::new(infra);
+
+        let attachments = fixture
+            .attachments("@[large.png]", Path::new("/test"))
+            .await
+            .unwrap();
+
+        let image = attachments[0].content.as_image().unwrap();
+        let (size, after) = image.reduction().unwrap();
+        assert!(size == before && after <= 262_144, "{size} {after}");
+    }
+
+    #[tokio::test]
+    async fn test_damaged_large_image_is_not_attached() {
+        let infra = Arc::new(MockCompositeService::new());
+        infra.add_file(PathBuf::from("/test/bad.png"), vec![0; 300_000]);
+        let fixture = ForgeChatRequest::new(infra);
+
+        let actual = fixture
+            .attachments("@[bad.png]", Path::new("/test"))
+            .await
+            .unwrap_err()
+            .to_string();
+
+        let expected = "Failed to attach /test/bad.png";
         assert_eq!(actual, expected);
     }
 

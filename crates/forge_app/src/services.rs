@@ -407,6 +407,16 @@ pub trait FsReadService: Send + Sync {
         start_line: Option<u64>,
         end_line: Option<u64>,
     ) -> anyhow::Result<ReadOutput>;
+
+    /// Returns the content hash that [`FsReadService::read`] gives for a file,
+    /// without preparing its content for the model.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be read.
+    async fn content_hash(&self, path: String) -> anyhow::Result<String> {
+        Ok(self.read(path, None, None).await?.info.content_hash)
+    }
 }
 
 #[async_trait::async_trait]
@@ -1003,6 +1013,10 @@ impl<I: Services> FsReadService for I {
         self.fs_read_service()
             .read(path, start_line, end_line)
             .await
+    }
+
+    async fn content_hash(&self, path: String) -> anyhow::Result<String> {
+        self.fs_read_service().content_hash(path).await
     }
 }
 #[async_trait::async_trait]

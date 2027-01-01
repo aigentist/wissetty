@@ -2761,6 +2761,7 @@ dependencies = [
  "htmd",
  "http",
  "ignore",
+ "image",
  "infer",
  "merge",
  "pretty_assertions",

@@ -42,6 +42,7 @@ url.workspace = true
 forge_domain.workspace = true
 forge_config.workspace = true
 http.workspace = true
+image.workspace = true
 infer.workspace = true
 
 [dev-dependencies]

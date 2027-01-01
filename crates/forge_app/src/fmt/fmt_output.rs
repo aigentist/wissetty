@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use forge_display::DiffFormat;
 use forge_domain::{CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat};
 
@@ -31,6 +33,11 @@ impl FormatContent for ToolOperation {
                         .diff()
                         .to_string(),
                 ))
+            }
+            ToolOperation::FsRead { input, output } => {
+                let name = format_display_path(Path::new(&input.file_path), &env.cwd);
+                let notice = output.content.as_image()?.reduction_notice(&name)?;
+                Some(TitleFormat::warning(notice).into())
             }
             ToolOperation::PlanCreate { input: _, output } => Some({
                 let path = format_display_path(&output.path, &env.cwd);
@@ -69,7 +76,6 @@ impl FormatContent for ToolOperation {
                     .into(),
             ),
             ToolOperation::AskUser { output: UserAnswer::Cancelled | UserAnswer::Unavailable }
-            | ToolOperation::FsRead { input: _, output: _ }
             | ToolOperation::FsRemove { input: _, output: _ }
             | ToolOperation::FsSearch { input: _, output: _ }
             | ToolOperation::FsUndo { input: _, output: _ }
@@ -86,7 +92,7 @@ mod tests {
     use std::path::PathBuf;
 
     use console::strip_ansi_codes;
-    use forge_domain::{ChatResponseContent, Environment, FileInfo};
+    use forge_domain::{Category, ChatResponseContent, Environment, FileInfo, Image};
     use insta::assert_snapshot;
     use pretty_assertions::assert_eq;
 
@@ -103,6 +109,37 @@ mod tests {
     fn fixture_environment() -> Environment {
         use fake::{Fake, Faker};
         Faker.fake()
+    }
+
+    #[test]
+    fn test_fs_read_names_a_reduced_image() {
+        let image = Image::new_base64("AAAA".to_string(), "image/jpeg");
+        let env = fixture_environment().cwd(PathBuf::from("/home/user"));
+        let fixture = |image| ToolOperation::FsRead {
+            input: forge_domain::FSRead {
+                file_path: "/home/user/a.png".to_string(),
+                range: None,
+                show_line_numbers: true,
+            },
+            output: ReadOutput {
+                content: Content::image(image),
+                info: FileInfo::new(0, 0, 0, "hash".to_string()),
+            },
+        };
+
+        let actual =
+            [image.clone(), image.reduced(3_145_728, 245_000)].map(|image| {
+                match fixture(image).to_content(&env) {
+                    Some(ChatResponseContent::ToolInput(title)) => {
+                        Some((title.category, title.title))
+                    }
+                    _ => None,
+                }
+            });
+
+        let notice = "Image a.png reduced from 3.0 MiB to 240 KiB, small text may be hard to read";
+        let expected = [None, Some((Category::Warning, notice.to_string()))];
+        assert_eq!(actual, expected);
     }
 
     #[test]
