@@ -39,6 +39,7 @@ fn is_ssh() -> bool {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadImageError {
     /// The clipboard is empty or has something else.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     #[error("There is no image on the clipboard.{}", ssh_hint(*.ssh))]
     NoImage {
         /// Whether the session runs over SSH
