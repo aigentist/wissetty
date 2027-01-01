@@ -1,5 +1,8 @@
 <system_information>
 {{> wissetty-partial-system-info.md }}
+{{#if files}}
+The file list and the statistics are from the start of the conversation and may be out of date.
+{{/if}}
 </system_information>
 
 {{#if (not tool_supported)}}

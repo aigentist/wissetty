@@ -772,6 +772,8 @@ pub(super) struct ContextRecord {
     initiator: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     fork: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace_files: Option<forge_domain::WorkspaceFiles>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     messages: Vec<ContextMessageRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -798,6 +800,7 @@ impl From<&Context> for ContextRecord {
             conversation_id: context.conversation_id.as_ref().map(|id| id.into_string()),
             initiator: context.initiator.clone(),
             fork: context.fork,
+            workspace_files: context.workspace_files.clone(),
             messages: context
                 .messages
                 .iter()
@@ -855,6 +858,7 @@ impl TryFrom<ContextRecord> for Context {
             conversation_id,
             initiator: record.initiator,
             fork: record.fork,
+            workspace_files: record.workspace_files,
             messages: messages?,
             tools: tools?,
             tool_choice: record.tool_choice.map(Into::into),
@@ -1083,7 +1087,9 @@ impl TryFrom<ConversationRecord> for forge_domain::Conversation {
 
 #[cfg(test)]
 mod tests {
-    use forge_domain::{MessagePhase, Role, TextMessage};
+    use forge_domain::{
+        Extension, ExtensionStat, File, MessagePhase, Role, TextMessage, WorkspaceFiles,
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -1091,6 +1097,38 @@ mod tests {
     fn save_and_load(message: &TextMessage) -> anyhow::Result<TextMessage> {
         let json = serde_json::to_string(&TextMessageRecord::from(message))?;
         serde_json::from_str::<TextMessageRecord>(&json)?.try_into()
+    }
+
+    #[test]
+    fn test_context_keeps_the_workspace_files() {
+        let fixture = Context::default().workspace_files(
+            WorkspaceFiles::new("/project")
+                .files(vec![File { path: "main.rs".to_string(), is_dir: false }])
+                .extensions(Extension::new(
+                    vec![ExtensionStat::new("rs", 1, "100")],
+                    15,
+                    1,
+                    1,
+                    "0",
+                )),
+        );
+
+        let json = serde_json::to_string(&ContextRecord::from(&fixture)).unwrap();
+        let record: ContextRecord = serde_json::from_str(&json).unwrap();
+        let actual = Context::try_from(record).unwrap();
+
+        let expected = fixture;
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_older_context_has_no_workspace_files() {
+        let fixture: ContextRecord = serde_json::from_str("{}").unwrap();
+
+        let actual = Context::try_from(fixture).unwrap();
+
+        let expected = Context::default();
+        assert_eq!(actual, expected);
     }
 
     #[test]

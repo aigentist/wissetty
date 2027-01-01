@@ -438,6 +438,10 @@ pub struct Context {
     /// is stored, so that the fork is still known after it has finished.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub fork: bool,
+    /// Files that the system prompt describes, read at the start of the
+    /// conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_files: Option<crate::WorkspaceFiles>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<MessageEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

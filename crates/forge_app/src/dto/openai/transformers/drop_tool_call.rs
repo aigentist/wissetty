@@ -73,6 +73,7 @@ mod tests {
             response_format: None,
             initiator: None,
             fork: false,
+            workspace_files: None,
         };
 
         let request = Request::from(context);
