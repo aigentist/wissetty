@@ -257,7 +257,7 @@ fn search_file(
                 Bytes(|_, block| {
                     if multiline {
                         // Adjacent matches arrive as one block. Its end is not
-                        // the end of a line, so an empty match there is not real.
+                        // the end of a line: ignore an empty match there.
                         let mut in_block = 0;
                         matcher.find_iter(block, |found| {
                             in_block += usize::from(found.start() < block.len());
