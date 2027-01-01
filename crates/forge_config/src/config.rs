@@ -348,6 +348,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub agent_view: bool,
 
+    /// Experimental: whether `wissetty acp` runs the agent for an editor over
+    /// the Agent Client Protocol. Defaults to `false`.
+    #[serde(default)]
+    pub acp: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -391,6 +396,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
+            Experiment::Acp => self.acp,
         }
     }
 
@@ -408,6 +414,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
+            Experiment::Acp => self.acp = on,
         }
     }
 

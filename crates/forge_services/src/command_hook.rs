@@ -6,7 +6,7 @@ use anyhow::Context;
 use bytes::Bytes;
 use forge_app::domain::{
     CommandHook, CommandHookConfig, CommandHookFile, CommandHookInput, CommandHookOutcome,
-    CommandHookStatus,
+    CommandHookStatus, escape_invisible,
 };
 use forge_app::{
     CommandHookService, CommandInfra, EnvironmentInfra, FileInfoInfra, FileReaderInfra,
@@ -16,8 +16,6 @@ use forge_config::ForgeConfig;
 use serde_json::json;
 use strum_macros::Display;
 use tokio::sync::OnceCell;
-
-use crate::trust::escape_invisible;
 
 /// Answers for the hooks of one file: the hash of a hook and whether the user
 /// accepted it.

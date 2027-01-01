@@ -11,7 +11,7 @@ To see which tools an agent has, run `/tools` in the session (see [Usage](usage.
 
 | Tool | What it does | Checked against |
 | --- | --- | --- |
-| `read` | Reads a file, shows images and PDFs to models that accept images | `read` |
+| `read` | Reads a file, shows images and PDFs to the model unless it is known to accept only text | `read` |
 | `fs_search` | Searches file contents with ripgrep | `read` |
 | `write` | Creates a file or completely replaces one | `write` |
 | `patch` | Replaces text in an existing file | `write` |
@@ -56,7 +56,9 @@ Reads a file and returns it with line numbers. Parameters:
 
 Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a range wider than that is an error. Lines longer than 2000 characters are cut. Text files have to be UTF-8.
 
-Images, for example PNG and JPG, and PDFs are sent to the model as images instead, if the model accepts images. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
+Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
+
+Many local servers, such as vLLM, do not say whether a model accepts images. `wissetty list model` then shows `[empty]` in the column for images, and the tool sends them. If the server rejects the image, every later request of the conversation fails too. Declare the model as text-only with `input_modalities = ["text"]` in the [model list of the provider](providers.md#configure-custom-endpoints), and start a new conversation if the error stays.
 
 ### write
 
@@ -85,7 +87,7 @@ Reverts the most recent change to the file at `path`: a create, a modify or a de
 Searches file contents with ripgrep. Parameters:
 
 - `pattern`, a ripgrep regular expression, required. Literal braces need escaping: use `interface\{\}` to find `interface{}` in Go code.
-- `path`, a file or directory to search, the current working directory by default
+- `path`, a file or directory to search, by default the directory of the session, which is the current one or that of `-C` or `--sandbox`
 - `glob`, a file name filter such as `*.js` or `**/*.tsx`
 - `type`, a file type such as `js`, `py` or `rust`
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`

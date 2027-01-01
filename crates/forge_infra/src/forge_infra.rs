@@ -11,7 +11,8 @@ use forge_app::{
     StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
-    AuthMethod, CommandOutput, FileInfo as FileInfoData, McpServerConfig, ProviderId, URLParamSpec,
+    AuthMethod, CommandOutput, FileInfo as FileInfoData, McpServerConfig, PermissionQuestion,
+    PolicyPermission, ProviderId, URLParamSpec,
 };
 use forge_eventsource::EventSource;
 use reqwest::header::HeaderMap;
@@ -30,6 +31,7 @@ use crate::fs_write::ForgeFileWriteService;
 use crate::git::run_git;
 use crate::http::ForgeHttpInfra;
 use crate::inquire::ForgeInquire;
+use crate::interaction::{Interaction, ask_client};
 use crate::mcp_client::ForgeMcpClient;
 use crate::mcp_server::ForgeMcpServer;
 use crate::walker::ForgeWalkerService;
@@ -52,6 +54,7 @@ pub struct ForgeInfra {
     http_service: Arc<ForgeHttpInfra<ForgeFileWriteService>>,
     strategy_factory: Arc<ForgeAuthStrategyFactory>,
     output_printer: Arc<StdConsoleWriter>,
+    interaction: Interaction,
 }
 
 impl ForgeInfra {
@@ -101,7 +104,15 @@ impl ForgeInfra {
             strategy_factory: Arc::new(ForgeAuthStrategyFactory::new(config.http)),
             http_service,
             output_printer,
+            interaction: Interaction::default(),
         }
+    }
+
+    /// Sets who answers the questions of this session, by default the user in
+    /// the terminal.
+    pub fn interaction(mut self, interaction: Interaction) -> Self {
+        self.interaction = interaction;
+        self
     }
 }
 
@@ -233,9 +244,24 @@ impl CommandInfra for ForgeInfra {
         env_vars: Option<Vec<String>>,
         started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
-        self.command_executor_service
-            .execute_command(command, working_dir, silent, env_vars, started)
-            .await
+        match self.interaction {
+            Interaction::Terminal => {
+                self.command_executor_service
+                    .execute_command(command, working_dir, silent, env_vars, started)
+                    .await
+            }
+            Interaction::Client(_) => {
+                // Such a command waits for no other one
+                if let Some(started) = started {
+                    let _ = started.send(());
+                }
+                // Nobody receives the live output, so the command never waits
+                let (output, _) = tokio::sync::mpsc::channel(1);
+                self.command_executor_service
+                    .execute_command_detached(command, working_dir, env_vars, output)
+                    .await
+            }
+        }
     }
 
     async fn execute_command_raw(
@@ -284,11 +310,17 @@ impl GitInfra for ForgeInfra {
 #[async_trait::async_trait]
 impl UserInfra for ForgeInfra {
     fn can_prompt(&self) -> bool {
-        self.inquire_service.can_prompt()
+        match self.interaction {
+            Interaction::Terminal => self.inquire_service.can_prompt(),
+            Interaction::Client(_) => false,
+        }
     }
 
     async fn prompt_question(&self, question: &str) -> anyhow::Result<Option<String>> {
-        self.inquire_service.prompt_question(question).await
+        match self.interaction {
+            Interaction::Terminal => self.inquire_service.prompt_question(question).await,
+            Interaction::Client(_) => Ok(None),
+        }
     }
 
     async fn select_one<T: Clone + std::fmt::Display + Send + 'static>(
@@ -296,7 +328,10 @@ impl UserInfra for ForgeInfra {
         message: &str,
         options: Vec<T>,
     ) -> anyhow::Result<Option<T>> {
-        self.inquire_service.select_one(message, options).await
+        match self.interaction {
+            Interaction::Terminal => self.inquire_service.select_one(message, options).await,
+            Interaction::Client(_) => Ok(None),
+        }
     }
 
     async fn select_one_with_details<T: Clone + std::fmt::Display + Send + 'static>(
@@ -305,9 +340,24 @@ impl UserInfra for ForgeInfra {
         details: &str,
         options: Vec<T>,
     ) -> anyhow::Result<Option<T>> {
-        self.inquire_service
-            .select_one_with_details(message, details, options)
-            .await
+        match self.interaction {
+            Interaction::Terminal => {
+                self.inquire_service
+                    .select_one_with_details(message, details, options)
+                    .await
+            }
+            Interaction::Client(_) => Ok(None),
+        }
+    }
+
+    async fn confirm_permission(
+        &self,
+        question: PermissionQuestion,
+    ) -> anyhow::Result<Option<PolicyPermission>> {
+        match &self.interaction {
+            Interaction::Terminal => self.inquire_service.confirm_permission(question).await,
+            Interaction::Client(client) => Ok(ask_client(client, question).await),
+        }
     }
 
     async fn select_many<T: std::fmt::Display + Clone + Send + 'static>(
@@ -315,7 +365,10 @@ impl UserInfra for ForgeInfra {
         message: &str,
         options: Vec<T>,
     ) -> anyhow::Result<Option<Vec<T>>> {
-        self.inquire_service.select_many(message, options).await
+        match self.interaction {
+            Interaction::Terminal => self.inquire_service.select_many(message, options).await,
+            Interaction::Client(_) => Ok(None),
+        }
     }
 }
 
@@ -418,5 +471,137 @@ impl forge_domain::ConsoleWriter for ForgeInfra {
 
     fn flush_err(&self) -> std::io::Result<()> {
         self.output_printer.flush_err()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_domain::PermissionOperation;
+    use pretty_assertions::assert_eq;
+    use tokio::sync::mpsc::{Receiver, channel};
+
+    use super::*;
+    use crate::interaction::PermissionRequest;
+    #[cfg(unix)]
+    use crate::test_process::{is_in_terminal, run_in_terminal};
+
+    fn client_fixture() -> (ForgeInfra, Receiver<PermissionRequest>) {
+        let (client, requests) = channel(1);
+        let config = forge_config::ForgeConfig::default();
+        let infra =
+            ForgeInfra::new(std::env::temp_dir(), config).interaction(Interaction::Client(client));
+        (infra, requests)
+    }
+
+    fn question_fixture() -> PermissionQuestion {
+        let operation =
+            PermissionOperation::Execute { command: "make".to_string(), cwd: PathBuf::from("/w") };
+        PermissionQuestion::new("Run command?", operation)
+    }
+
+    #[tokio::test]
+    async fn test_client_answers_a_permission_question() {
+        let (fixture, mut requests) = client_fixture();
+        let client = async {
+            let request = requests.recv().await.unwrap();
+            request.answer.send(PolicyPermission::Accept).unwrap();
+            request.question
+        };
+
+        let (answer, question) =
+            tokio::join!(fixture.confirm_permission(question_fixture()), client);
+
+        let actual = (answer.unwrap(), question);
+        let expected = (Some(PolicyPermission::Accept), question_fixture());
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_permission_question_without_an_answer() {
+        let (fixture, mut requests) = client_fixture();
+        let client = async { drop(requests.recv().await) };
+        let (dropped, ()) = tokio::join!(fixture.confirm_permission(question_fixture()), client);
+        drop(requests);
+        let closed = fixture.confirm_permission(question_fixture()).await;
+
+        let actual = [dropped.unwrap(), closed.unwrap()];
+
+        let expected = [None, None];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_client_gets_no_other_question() {
+        let (fixture, _requests) = client_fixture();
+        let options = || vec!["a".to_string()];
+
+        let actual = (
+            fixture.can_prompt(),
+            fixture.prompt_question("?").await.unwrap(),
+            fixture.select_one("?", options()).await.unwrap(),
+            fixture
+                .select_one_with_details("?", "", options())
+                .await
+                .unwrap(),
+            fixture.select_many("?", options()).await.unwrap(),
+        );
+
+        let expected = (false, None, None, None, None);
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_command_of_a_client_tells_its_start() {
+        let (fixture, _requests) = client_fixture();
+        let (started, has_started) = tokio::sync::oneshot::channel();
+        let command = fixture.execute_command(
+            "sleep 10".to_string(),
+            std::env::temp_dir(),
+            false,
+            None,
+            Some(started),
+        );
+
+        let actual = tokio::select! {
+            start = has_started => start.is_ok(),
+            _ = command => false,
+        };
+
+        assert!(actual);
+    }
+
+    /// In a terminal without input a command that inherits it waits forever.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_commands_of_a_client_have_no_input_and_complete_output() {
+        if !is_in_terminal() {
+            let actual = run_in_terminal(
+                "forge_infra::tests::test_commands_of_a_client_have_no_input_and_complete_output",
+            )
+            .unwrap();
+            let expected = "0";
+            assert_eq!(actual, expected);
+            return;
+        }
+
+        let (fixture, _requests) = client_fixture();
+        let command = "cat; head -c 300000 /dev/zero | tr '\\0' x";
+
+        let actual = tokio::time::timeout(
+            Duration::from_secs(10),
+            fixture.execute_command(command.to_string(), std::env::temp_dir(), false, None, None),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        let expected = CommandOutput {
+            command: command.to_string(),
+            stdout: "x".repeat(300_000),
+            stderr: String::new(),
+            exit_code: Some(0),
+        };
+        assert_eq!(actual, expected);
     }
 }

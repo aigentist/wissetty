@@ -6,7 +6,7 @@ use derive_setters::Setters;
 use forge_api::{AgentInfo, Model, Template};
 use forge_config::ForgeConfig;
 use forge_domain::{AgentId, ConversationId, Experiment, UserCommand};
-use strum::{EnumProperty, IntoEnumIterator};
+use strum::{EnumProperty as _, IntoEnumIterator};
 use strum_macros::{EnumIter, EnumProperty};
 
 use crate::cli::WorktreeCommand;

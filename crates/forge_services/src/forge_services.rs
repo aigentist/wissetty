@@ -6,7 +6,7 @@ use forge_app::{
     KVStore, McpServerInfra, Services, StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
-    ChatRepository, ConversationRepository, ProviderRepository, SkillRepository,
+    ChatRepository, ConversationRepository, McpConfig, ProviderRepository, SkillRepository,
     SnapshotRepository, ValidationRepository,
 };
 
@@ -104,9 +104,19 @@ impl<
         + ValidationRepository,
 > ForgeServices<F>
 {
-    pub fn new(infra: Arc<F>) -> Self {
-        let mcp_manager = Arc::new(ForgeMcpManager::new(infra.clone()));
-        let mcp_service = Arc::new(ForgeMcpService::new(mcp_manager.clone(), infra.clone()));
+    /// Creates the services.
+    ///
+    /// # Arguments
+    /// * `infra` - The infrastructure
+    /// * `session_servers` - MCP servers that only this session uses, in
+    ///   addition to the configured ones. They are never stored.
+    pub fn new(infra: Arc<F>, session_servers: McpConfig) -> Self {
+        let session_names = session_servers.mcp_servers.keys().cloned().collect();
+        let mcp_manager =
+            Arc::new(ForgeMcpManager::new(infra.clone()).session_servers(session_servers));
+        let mcp_service = Arc::new(
+            ForgeMcpService::new(mcp_manager.clone(), infra.clone()).session_servers(session_names),
+        );
         let template_service = Arc::new(ForgeTemplateService::new(infra.clone()));
         let attachment_service = Arc::new(ForgeChatRequest::new(infra.clone()));
         let suggestion_service = Arc::new(ForgeDiscoveryService::new(infra.clone()));

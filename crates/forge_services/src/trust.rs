@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bytes::Bytes;
-use forge_app::domain::{McpTrustResponse, McpTrustStore};
+use forge_app::domain::{McpTrustResponse, McpTrustStore, escape_invisible};
 use forge_app::{FileInfoInfra, FileReaderInfra, FileWriterInfra, UserInfra};
 use tokio::sync::Mutex;
 
@@ -119,15 +119,4 @@ pub fn trust_details(path: &Path, advice: &str, content: &str, changed: bool) ->
         escape_invisible(&path.display().to_string().replace('\n', "\\n")),
         escape_invisible(content)
     )
-}
-
-/// Replaces control and invisible characters, except line breaks, with their
-/// escape sequences, so that a text cannot hide or reorder what is shown.
-pub fn escape_invisible(text: &str) -> String {
-    text.chars()
-        .map(|ch| match ch {
-            '\n' | '"' | '\'' | '\\' => ch.to_string(),
-            _ => ch.escape_debug().to_string(),
-        })
-        .collect()
 }

@@ -131,6 +131,9 @@ jobs:
     - name: Test Setup and Previews
       if: runner.os == 'Windows'
       run: 'cargo test --locked -p forge_main -p forge_select --lib -- shell:: completer:: conversation_selector:: preview::'
+    - name: Test the Agent for Editors
+      if: runner.os == 'Windows' && matrix.powershell == '7.7.1'
+      run: cargo test --locked -p forge_main --test acp
     - name: Test the Installation
       if: runner.os == 'Windows'
       run: |-

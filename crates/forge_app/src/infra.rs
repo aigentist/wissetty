@@ -7,7 +7,8 @@ use anyhow::Result;
 use bytes::Bytes;
 use forge_domain::{
     AuthCodeParams, CommandOutput, ConfigOperation, Environment, FileInfo, McpServerConfig,
-    OAuthConfig, OAuthTokenResponse, ToolDefinition, ToolName, ToolOutput,
+    OAuthConfig, OAuthTokenResponse, PermissionQuestion, PolicyPermission, ToolDefinition,
+    ToolName, ToolOutput,
 };
 use forge_eventsource::EventSource;
 use reqwest::Response;
@@ -288,6 +289,23 @@ pub trait UserInfra: Send + Sync {
         let options: Vec<T> = T::iter().collect();
         let selected = self.select_one(message, options).await?;
         Ok(selected)
+    }
+
+    /// Asks the user whether an operation may run. Returns None if there is no
+    /// answer, which does not allow the operation.
+    ///
+    /// # Arguments
+    ///
+    /// * `question` - The question with the operation it is about
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the question cannot be shown.
+    async fn confirm_permission(
+        &self,
+        question: PermissionQuestion,
+    ) -> anyhow::Result<Option<PolicyPermission>> {
+        self.select_one_enum(&question.message).await
     }
 
     /// Prompts the user to select multiple options from a list

@@ -31,6 +31,8 @@ pub(crate) struct Parts {
     config: ForgeConfig,
     /// Output of each command
     pieces: Vec<&'static str>,
+    /// The model never answers a request without a prepared reply
+    is_silent: bool,
     /// How long each command waits for others before it starts
     command_wait: Duration,
     /// How long each command runs
@@ -42,6 +44,9 @@ pub(crate) struct Parts {
     /// Whether each command got a sender for its output
     #[setters(skip)]
     has_sender: Mutex<Vec<bool>>,
+    /// Path of each search
+    #[setters(skip)]
+    searched: Mutex<Vec<PathBuf>>,
 }
 
 impl Parts {
@@ -86,6 +91,11 @@ impl TestServices {
     /// Returns whether each command got a sender for its output.
     pub(crate) fn has_sender(&self) -> Vec<bool> {
         self.0.has_sender.lock().unwrap().clone()
+    }
+
+    /// Returns the path of each search.
+    pub(crate) fn searched(&self) -> Vec<PathBuf> {
+        self.0.searched.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -277,12 +287,17 @@ impl ProviderService for Parts {
             .and_then(|message| message.content())
             .unwrap_or_default()
             .to_string();
-        let mut replies = self.replies.lock().unwrap();
-        let reply = replies
+        let reply = self
+            .replies
+            .lock()
+            .unwrap()
             .iter_mut()
             .find(|(key, _)| text.contains(*key))
-            .and_then(|(_, replies)| replies.pop_front())
-            .with_context(|| format!("No reply for {text}"))?;
+            .and_then(|(_, replies)| replies.pop_front());
+        if reply.is_none() && self.is_silent {
+            std::future::pending::<()>().await;
+        }
+        let reply = reply.with_context(|| format!("No reply for {text}"))?;
         let messages = reply.map_err(|error| anyhow::anyhow!(error))?;
         Ok(Box::pin(tokio_stream::iter(messages.into_iter().map(Ok))))
     }
@@ -552,8 +567,10 @@ impl FsRemoveService for Parts {
 
 #[async_trait::async_trait]
 impl FsSearchService for Parts {
-    async fn search(&self, _params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
-        unimplemented!()
+    async fn search(&self, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
+        let path = params.path.context("The search has no path")?;
+        self.searched.lock().unwrap().push(path.into());
+        Ok(None)
     }
 }
 
@@ -744,10 +761,12 @@ impl ProviderAuthService for Parts {
 impl WorktreeService for Parts {
     async fn create_worktree(
         &self,
-        _request: NewWorktree,
-        _cwd: &Path,
+        request: NewWorktree,
+        cwd: &Path,
     ) -> anyhow::Result<CreatedWorktree> {
-        unimplemented!()
+        let path = cwd.join(&request.branch);
+        let worktree = ActiveWorktree::new(path, request.branch, cwd);
+        Ok(CreatedWorktree { worktree, uncommitted: Vec::new() })
     }
 
     async fn discard_worktree(&self, _worktree: &ActiveWorktree) -> anyhow::Result<()> {
