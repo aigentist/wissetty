@@ -1,17 +1,19 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 use bstr::ByteSlice;
 use forge_app::{
-    FileInfoInfra, FileReaderInfra, FsSearchService, Match, MatchResult, SearchResult, Walker,
-    WalkerInfra,
+    FileInfoInfra, FileVisitorInfra, FsSearchService, Match, MatchResult, SearchResult,
 };
 use forge_domain::{FSSearch, OutputMode};
 use grep_matcher::Matcher;
 use grep_regex::{ErrorKind, RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::sinks::{Bytes, Lossy};
-use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch};
+use grep_searcher::{
+    BinaryDetection, Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKind, SinkMatch,
+};
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::types::{Types, TypesBuilder};
 
@@ -32,7 +34,7 @@ impl<W> ForgeFsSearch<W> {
 }
 
 #[async_trait::async_trait]
-impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> FsSearchService for ForgeFsSearch<W> {
+impl<W: FileVisitorInfra + FileInfoInfra> FsSearchService for ForgeFsSearch<W> {
     async fn search(&self, params: FSSearch) -> anyhow::Result<Option<SearchResult>> {
         let search_path = params
             .path
@@ -46,33 +48,48 @@ impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> FsSearchService for Forge
         }
 
         let matcher = build_matcher(&params)?;
-        let mut searcher = build_searcher(&params);
-        let filter = FileFilter::new(&search_path, &params)?;
+        let filter = Arc::new(FileFilter::new(&search_path, &params)?);
 
         // As in ripgrep, the filters do not apply to a file that is named
-        // itself
+        // itself, and a zero byte does not hide its matches
         let is_single_file = self.infra.is_file(&search_path).await?;
-        let paths = if is_single_file {
-            vec![search_path]
-        } else {
-            self.walk_directory(&search_path, &filter).await?
-        };
+        if is_single_file && self.infra.is_binary(&search_path).await? {
+            return Ok(None);
+        }
+
+        let root = Arc::new(search_path.clone());
+        let params = Arc::new(params);
+        let mut files = self
+            .infra
+            .visit_files(search_path, move || {
+                let (root, params, filter) = (root.clone(), params.clone(), filter.clone());
+                let matcher = matcher.clone();
+                let mut searcher = build_searcher(&params);
+                if !is_single_file {
+                    searcher.set_binary_detection(BinaryDetection::quit(b'\0'));
+                }
+
+                move |path: &Path, content: &mut dyn Read| {
+                    let relative_path = path.strip_prefix(root.as_path()).unwrap_or(path);
+                    if !is_single_file && !filter.matches(relative_path) {
+                        return None;
+                    }
+                    let result = search_file(&mut searcher, &matcher, path, content, &params);
+                    let has_no_match = result.as_ref().is_ok_and(Vec::is_empty);
+                    (!has_no_match).then(|| (path.to_path_buf(), result))
+                }
+            })
+            .await?;
+        files.sort_by(|(left, _), (right, _)| left.cmp(right));
 
         let mut matches = Vec::new();
         let mut unreadable_files = 0;
-        for path in &paths {
-            match self.read_text(path).await {
-                Ok(Some(content)) => {
-                    matches.extend(search_file(
-                        &mut searcher,
-                        &matcher,
-                        path,
-                        &content,
-                        &params,
-                    )?);
+        for (path, result) in files {
+            match result {
+                Ok(found) => matches.extend(found),
+                Err(error) if is_single_file => {
+                    return Err(error.context(format!("Failed to read file '{}'", path.display())));
                 }
-                Ok(None) => {}
-                Err(error) if is_single_file => return Err(error),
                 Err(error) => {
                     tracing::debug!(path = %path.display(), %error, "Skipped a file in the search");
                     unreadable_files += 1;
@@ -85,42 +102,6 @@ impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> FsSearchService for Forge
         } else {
             Ok(Some(SearchResult { matches, unreadable_files }))
         }
-    }
-}
-
-impl<W: WalkerInfra + FileReaderInfra + FileInfoInfra> ForgeFsSearch<W> {
-    /// Returns the files of a directory that pass the filter, sorted by path
-    async fn walk_directory(
-        &self,
-        dir: &Path,
-        filter: &FileFilter,
-    ) -> anyhow::Result<Vec<PathBuf>> {
-        let walked_files = self
-            .infra
-            .walk(Walker::unlimited().cwd(dir.to_path_buf()))
-            .await
-            .with_context(|| format!("Failed to walk directory '{}'", dir.display()))?;
-
-        let mut paths = walked_files
-            .into_iter()
-            .filter(|file| !file.is_dir() && filter.matches(Path::new(&file.path)))
-            .map(|file| dir.join(file.path))
-            .collect::<Vec<_>>();
-        paths.sort();
-
-        Ok(paths)
-    }
-
-    /// Reads a file, or returns nothing if it is binary
-    async fn read_text(&self, path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-        // Reading a named pipe would block
-        if !self.infra.is_file(path).await? {
-            bail!("Not a readable file: {}", path.display());
-        }
-        if self.infra.is_binary(path).await? {
-            return Ok(None);
-        }
-        self.infra.read(path).await.map(Some)
     }
 }
 
@@ -223,7 +204,7 @@ fn search_file(
     searcher: &mut Searcher,
     matcher: &RegexMatcher,
     path: &Path,
-    content: &[u8],
+    content: &mut dyn Read,
     params: &FSSearch,
 ) -> anyhow::Result<Vec<Match>> {
     let path = path.to_string_lossy().to_string();
@@ -240,7 +221,7 @@ fn search_file(
         .unwrap_or(&OutputMode::FilesWithMatches)
     {
         OutputMode::FilesWithMatches => {
-            searcher.search_slice(
+            searcher.search_reader(
                 matcher,
                 content,
                 Bytes(|_, _| {
@@ -252,35 +233,20 @@ fn search_file(
             )?;
         }
         OutputMode::Count => {
-            let mut count = 0;
-            if searcher.multi_line_with_matcher(matcher) {
-                // The searcher joins adjacent matches, so count them here. An
-                // empty match after the last line is not a match in a line.
-                matcher.find_iter(content, |found| {
-                    count += usize::from(found.start() < content.len());
-                    true
-                })?;
-            } else {
-                searcher.search_slice(
-                    matcher,
-                    content,
-                    Bytes(|_, _| {
-                        count += 1;
-                        Ok(true)
-                    }),
-                )?;
-            }
+            let mut sink = CountSink { matcher, count: 0 };
+            searcher.search_reader(matcher, content, &mut sink)?;
+            let count = sink.count;
             if count > 0 {
                 matches.push(Match { path, result: Some(MatchResult::Count { count }) });
             }
         }
         OutputMode::Content if has_context => {
             let mut sink = ContextSink::new(path, show_line_numbers, matcher);
-            searcher.search_slice(matcher, content, &mut sink)?;
+            searcher.search_reader(matcher, content, &mut sink)?;
             matches = sink.matches;
         }
         OutputMode::Content => {
-            searcher.search_slice(
+            searcher.search_reader(
                 matcher,
                 content,
                 // With `multiline` a block can have several lines
@@ -301,6 +267,35 @@ fn search_file(
     }
 
     Ok(matches)
+}
+
+/// Counts the lines with a match, or with `multiline` the matches
+struct CountSink<'a> {
+    matcher: &'a RegexMatcher,
+    count: usize,
+}
+
+impl Sink for CountSink<'_> {
+    type Error = std::io::Error;
+
+    fn matched(&mut self, searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
+        if !searcher.multi_line_with_matcher(self.matcher) {
+            self.count += 1;
+            return Ok(true);
+        }
+
+        // The searcher joins adjacent matches to one block. An empty match
+        // after the last line is not a match in a line.
+        let block = mat.bytes_range_in_buffer();
+        self.matcher
+            .find_iter_at(mat.buffer(), block.start, |found| {
+                let is_in_block = found.start() < block.end;
+                self.count += usize::from(is_in_block);
+                is_in_block
+            })
+            .map_err(std::io::Error::other)?;
+        Ok(true)
+    }
 }
 
 /// Collects matches with their context lines, which the sinks of grep-searcher
@@ -416,10 +411,8 @@ fn shorten_line(line: &str, matcher: &RegexMatcher) -> String {
 
 #[cfg(test)]
 mod test {
-    use std::collections::HashSet;
     use std::sync::Arc;
 
-    use forge_app::{WalkedFile, Walker};
     use forge_domain::{FSSearch, OutputMode};
     use pretty_assertions::assert_eq;
     use tokio::fs;
@@ -428,56 +421,42 @@ mod test {
     use crate::utils::TempDir;
 
     const UNREADABLE: &str = "unreadable.txt";
-    const UNREADABLE_IN_BINARY_CHECK: &str = "unreadable_in_binary_check";
 
     // Mock infrastructure for testing
-    struct MockInfra {
-        binary_exts: HashSet<String>,
-    }
+    #[derive(Default)]
+    struct MockInfra;
 
-    impl Default for MockInfra {
-        fn default() -> Self {
-            let binary_exts = [
-                "exe", "dll", "so", "dylib", "bin", "obj", "o", "class", "pyc", "jar", "war",
-                "ear", "zip", "tar", "gz", "rar", "7z", "iso", "img", "pdf", "doc", "docx", "xls",
-                "xlsx", "ppt", "pptx", "bmp", "ico", "mp3", "mp4", "avi", "mov", "sqlite", "db",
-            ];
-            Self {
-                binary_exts: HashSet::from_iter(binary_exts.into_iter().map(|ext| ext.to_string())),
-            }
+    struct UnreadableContent;
+
+    impl Read for UnreadableContent {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
         }
     }
 
     #[async_trait::async_trait]
-    impl FileReaderInfra for MockInfra {
-        async fn read_utf8(&self, _path: &Path) -> anyhow::Result<String> {
-            unimplemented!()
-        }
-
-        fn read_batch_utf8(
+    impl FileVisitorInfra for MockInfra {
+        async fn visit_files<T, V, N>(
             &self,
-            _batch_size: usize,
-            _paths: Vec<PathBuf>,
-        ) -> impl futures::Stream<Item = (PathBuf, anyhow::Result<String>)> + Send {
-            futures::stream::empty()
-        }
-
-        async fn read(&self, path: &Path) -> anyhow::Result<Vec<u8>> {
-            if path.ends_with(UNREADABLE) {
-                bail!("Permission denied");
-            }
-            fs::read(path)
-                .await
-                .with_context(|| format!("Failed to read file '{}'", path.display()))
-        }
-
-        async fn range_read_utf8(
-            &self,
-            _path: &Path,
-            _start_line: u64,
-            _end_line: u64,
-        ) -> anyhow::Result<(String, forge_domain::FileInfo)> {
-            unimplemented!()
+            path: PathBuf,
+            new_visitor: N,
+        ) -> anyhow::Result<Vec<T>>
+        where
+            T: Send + 'static,
+            V: FnMut(&Path, &mut dyn Read) -> Option<T> + Send + 'static,
+            N: Fn() -> V + Send + 'static,
+        {
+            forge_walker::visit_files(path, move || {
+                let mut visit = new_visitor();
+                move |path: &Path, content: &mut dyn Read| {
+                    if path.ends_with(UNREADABLE) {
+                        visit(path, &mut UnreadableContent)
+                    } else {
+                        visit(path, content)
+                    }
+                }
+            })
+            .await
         }
     }
 
@@ -492,11 +471,7 @@ mod test {
         }
 
         async fn is_binary(&self, path: &Path) -> anyhow::Result<bool> {
-            if path.ends_with(UNREADABLE_IN_BINARY_CHECK) {
-                bail!("Permission denied");
-            }
-            let ext = path.extension().and_then(|s| s.to_str());
-            Ok(self.binary_exts.contains(ext.unwrap_or("")))
+            Ok(path.extension().is_some_and(|extension| extension == "exe"))
         }
 
         async fn exists(&self, path: &Path) -> anyhow::Result<bool> {
@@ -505,31 +480,6 @@ mod test {
 
         async fn file_size(&self, _path: &Path) -> anyhow::Result<u64> {
             unreachable!()
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl WalkerInfra for MockInfra {
-        async fn walk(&self, config: Walker) -> anyhow::Result<Vec<WalkedFile>> {
-            let mut files = Vec::new();
-            for entry in ignore::WalkBuilder::new(&config.cwd)
-                .sort_by_file_path(|a, b| b.cmp(a))
-                .build()
-            {
-                let entry = entry?;
-                if entry.path().is_file() {
-                    files.push(WalkedFile {
-                        path: entry
-                            .path()
-                            .strip_prefix(&config.cwd)?
-                            .to_string_lossy()
-                            .to_string(),
-                        file_name: Some(entry.file_name().to_string_lossy().to_string()),
-                        size: entry.metadata()?.len(),
-                    });
-                }
-            }
-            Ok(files)
         }
     }
 
@@ -780,35 +730,6 @@ mod test {
             .unwrap();
 
         assert!(actual.is_none());
-    }
-
-    #[tokio::test]
-    async fn test_skip_binary_files() {
-        let fixture = TempDir::new().unwrap();
-        fs::write(fixture.path().join("text.txt"), "hello world")
-            .await
-            .unwrap();
-        fs::write(fixture.path().join("binary.exe"), "hello world")
-            .await
-            .unwrap();
-
-        let params = FSSearch {
-            pattern: "hello".to_string(),
-            path: Some(fixture.path().to_string_lossy().to_string()),
-            output_mode: Some(OutputMode::FilesWithMatches),
-            ..Default::default()
-        };
-
-        let actual = ForgeFsSearch::new(Arc::new(MockInfra::default()))
-            .search(params)
-            .await
-            .unwrap();
-
-        assert!(actual.is_some());
-        let result = actual.unwrap();
-        // Should only find text.txt, not binary.exe
-        assert_eq!(result.matches.len(), 1);
-        assert!(result.matches[0].path.ends_with("text.txt"));
     }
 
     #[tokio::test]
@@ -1301,13 +1222,63 @@ mod test {
     }
 
     #[tokio::test]
-    async fn test_unreadable_files_are_counted() {
+    async fn test_binary_files_of_a_directory_are_skipped() {
+        let late = format!("hit\n{}\0more hit\n", "a".repeat(600));
+        let utf_16 = "\u{feff}hit\n"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
         let fixture = fixture_files(&[
-            (UNREADABLE, b"hit"),
-            (UNREADABLE_IN_BINARY_CHECK, b"hit"),
-            ("ok.txt", b"hit"),
+            ("late.dat", late.as_bytes()),
+            ("text_extension.txt", b"hit\0"),
+            ("text.txt", b"hit\n"),
+            ("utf_16.txt", &utf_16),
         ])
         .unwrap();
+
+        for multiline in [None, Some(true)] {
+            let actual = search_paths(
+                &fixture,
+                FSSearch { pattern: "hit".to_string(), multiline, ..Default::default() },
+            )
+            .await;
+
+            let expected = vec!["text.txt", "utf_16.txt"];
+            assert_eq!(actual, expected, "multiline: {multiline:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_late_zero_byte_does_not_hide_the_matches_of_a_named_file() {
+        let late = format!("hit\n{}\0more hit\n", "a".repeat(600));
+        let fixture =
+            fixture_files(&[("late.dat", late.as_bytes()), ("binary.exe", b"hit")]).unwrap();
+        let cases = [
+            ("late.dat", Some(vec![count("late.dat", 2)])),
+            ("binary.exe", None),
+        ];
+
+        for (path, matches) in cases {
+            let actual = search(
+                &fixture,
+                FSSearch {
+                    pattern: "hit".to_string(),
+                    path: Some(path.to_string()),
+                    output_mode: Some(OutputMode::Count),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+
+            let expected = matches.map(|matches| SearchResult { matches, ..Default::default() });
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_unreadable_files_are_counted() {
+        let fixture = fixture_files(&[(UNREADABLE, b"hit"), ("ok.txt", b"hit")]).unwrap();
         let cases = [("hit", vec![file_match("ok.txt")]), ("absent", vec![])];
 
         for (pattern, matches) in cases {
@@ -1318,7 +1289,7 @@ mod test {
             .await
             .unwrap();
 
-            let expected = Some(SearchResult { matches, unreadable_files: 2 });
+            let expected = Some(SearchResult { matches, unreadable_files: 1 });
             assert_eq!(actual, expected);
         }
     }
@@ -1362,7 +1333,6 @@ mod test {
 
     #[tokio::test]
     async fn test_matches_are_sorted_by_path() {
-        // The walk of the mock returns the files in reverse order
         let fixture =
             fixture_files(&[("b.txt", b"hit"), ("a.txt", b"hit"), ("a/c.txt", b"hit")]).unwrap();
 

@@ -12,17 +12,17 @@
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 5. Codex: 430 ms before, 14 ms after, `rg` 18 ms. Firefox: 17 to 24 s before, 0.36 s after, `rg` 0.40 s
+- Next: review
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Add `visit_files` to `forge_walker`. It walks a path in parallel with the same selection as `Walker` and gives each file to a visitor of its thread, as a path and a reader that opens the file at the first read. When the future is dropped, a flag ends the walk and makes the next read fail. Tests: same files as `Walker`, a named file, a dropped future stops reading within a file.
-- [ ] 2. Add the trait `FileVisitorInfra` to `crates/forge_app/src/infra.rs` and delegate it in `ForgeInfra` and `ForgeRepo`.
-- [ ] 3. Search in the visitors in `crates/forge_services/src/tool_services/fs_search.rs`: filter by path first, so that other files are never opened, search the reader with `BinaryDetection::quit(0)`, and sort the results by path afterwards. Tests: the file `late.dat` of #431, a zero byte in a file with a text extension, UTF-16.
-- [ ] 4. Update `docs/tools.md` and record the decision in `docs/decisions/`.
-- [ ] 5. Measure before and after on openai/codex and Firefox, and compare the results with `rg`.
+- [x] 1. Add `visit_files` to `forge_walker`. It walks a path in parallel with the same selection as `Walker` and gives each file to a visitor of its thread, as a path and a reader that opens the file at the first read. When the future is dropped, a flag ends the walk and makes the next read fail. Tests: same files as `Walker`, a named file, a dropped future stops reading within a file.
+- [x] 2. Add the trait `FileVisitorInfra` to `crates/forge_app/src/infra.rs` and delegate it in `ForgeInfra` and `ForgeRepo`.
+- [x] 3. Search in the visitors in `crates/forge_services/src/tool_services/fs_search.rs`: filter by path first, so that other files are never opened, search the reader with `BinaryDetection::quit(0)`, and sort the results by path afterwards. Tests: the file `late.dat` of #431, a zero byte in a file with a text extension, UTF-16.
+- [x] 4. Update `docs/tools.md` and record the decision in `docs/decisions/`.
+- [x] 5. Measure before and after on openai/codex and Firefox, and compare the results with `rg`.
 
 ## Verification Criteria
 

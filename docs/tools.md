@@ -97,6 +97,8 @@ Searches file contents with ripgrep. Parameters:
 
 The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
 
+Binary files of a directory are skipped. As in `rg`, a file is binary when it contains a zero byte; if that byte comes late in a large file, matches before it can still be in the result. A file named in `path` is skipped only when its start or its extension shows that it is binary.
+
 The result is capped at 1000 files or matching lines (`max_search_lines`) and 10 KiB (`max_search_result_bytes`). It contains the total number as `total_lines` and the returned range as `display_lines`, so the agent can read on with `offset` or narrow the search.
 
 A line of more than 500 characters is cut around its first match, and the result says how many characters are missing on each side.
