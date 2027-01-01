@@ -2,7 +2,9 @@
 
 use agent_client_protocol::v1::schema::StopReason;
 use forge_api::{API, PermissionRequest};
-use forge_domain::{ChatRequest, Conversation, ConversationId, Event, EventValue, ThreadId};
+use forge_domain::{
+    AgentThread, ChatRequest, Conversation, ConversationId, Event, EventValue, ThreadId,
+};
 use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
 
@@ -103,7 +105,8 @@ impl<A: API> Session<A> {
                 .await?;
         }
         let event = Event::new(EventValue::text(text));
-        let request = ChatRequest::new(event, self.id).thread(ThreadId::generate());
+        let thread = AgentThread::new(ThreadId::generate()).is_detached(true);
+        let request = ChatRequest::new(event, self.id).thread(thread);
         self.api.chat(request).await
     }
 }

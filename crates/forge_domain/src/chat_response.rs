@@ -65,6 +65,32 @@ impl ThreadId {
     }
 }
 
+/// The run of an agent whose subagents the UI shows on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, derive_setters::Setters)]
+pub struct AgentThread {
+    pub id: ThreadId,
+    /// The main agent has depth 0.
+    pub depth: usize,
+    /// Whether the commands of its subagents run without the terminal.
+    pub is_detached: bool,
+}
+
+impl AgentThread {
+    /// Creates the thread of a main agent whose subagents use the terminal.
+    pub fn new(id: ThreadId) -> Self {
+        Self { id, depth: 0, is_detached: false }
+    }
+
+    /// Creates the thread of a subagent that this agent starts.
+    pub fn child(&self) -> Self {
+        Self {
+            id: ThreadId::generate(),
+            depth: self.depth.saturating_add(1),
+            is_detached: self.is_detached,
+        }
+    }
+}
+
 /// What happens in the thread of a subagent.
 #[derive(Debug, Clone)]
 pub enum SubagentEvent {
@@ -149,6 +175,9 @@ pub enum ChatResponse {
     ToolCallStart {
         tool_call: ToolCallFull,
         notifier: Arc<Notify>,
+        /// Whether the title of the call has already been sent, and this only
+        /// waits until the UI has shown it.
+        has_title: bool,
     },
     ToolCallEnd(ToolResult),
     RetryAttempt {
@@ -221,8 +250,39 @@ pub enum Category {
     Info,
     Debug,
     Error,
+    /// A call that a hook did not allow
+    Blocked,
     Completion,
     Warning,
+}
+
+/// What a call does. Decides the colour of its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallKind {
+    Read,
+    Change,
+    Remove,
+    Run,
+    Agent,
+    Mcp,
+    /// No call but a message that the user wrote during the turn
+    User,
+}
+
+/// Header of a call in the experimental layout `tool_layout`.
+#[derive(Clone, derive_setters::Setters, Debug, PartialEq)]
+#[setters(into, strip_option)]
+pub struct CallHeader {
+    pub kind: CallKind,
+    pub name: String,
+    pub parameters: Option<String>,
+}
+
+impl CallHeader {
+    /// Creates a header without parameters.
+    pub fn new(kind: CallKind, name: impl Into<String>) -> Self {
+        Self { kind, name: name.into(), parameters: None }
+    }
 }
 
 #[derive(Clone, derive_setters::Setters, Debug, PartialEq)]
@@ -232,9 +292,29 @@ pub struct TitleFormat {
     pub sub_title: Option<String>,
     pub category: Category,
     pub timestamp: chrono::DateTime<chrono::Utc>,
+    /// Header in the experimental layout, ignored by the default one
+    pub header: Option<CallHeader>,
 }
 
 impl TitleFormat {
+    /// Adds a header with the title as name and the subtitle as parameters.
+    pub fn kind(mut self, kind: CallKind) -> Self {
+        let mut header = CallHeader::new(kind, &self.title);
+        header.parameters = self.sub_title.clone();
+        self.header = Some(header);
+        self
+    }
+
+    /// Returns whether this is not a call itself but tells how a call ended.
+    pub fn is_outcome(&self) -> bool {
+        self.header.is_some() && matches!(self.category, Category::Error | Category::Completion)
+    }
+
+    /// Create a status for a call that a hook has blocked
+    pub fn blocked(message: impl Into<String>) -> Self {
+        Self { category: Category::Blocked, ..Self::error(message) }
+    }
+
     /// Create a status for executing a tool
     pub fn info(message: impl Into<String>) -> Self {
         Self {
@@ -242,6 +322,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Info,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -252,7 +333,13 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Action,
             timestamp: Local::now().into(),
+            header: None,
         }
+    }
+
+    /// Create a status for a call that has succeeded
+    pub fn completion(message: impl Into<String>) -> Self {
+        Self { category: Category::Completion, ..Self::error(message) }
     }
 
     pub fn error(message: impl Into<String>) -> Self {
@@ -261,6 +348,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Error,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -270,6 +358,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Debug,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 
@@ -279,6 +368,7 @@ impl TitleFormat {
             sub_title: None,
             category: Category::Warning,
             timestamp: Local::now().into(),
+            header: None,
         }
     }
 }
@@ -301,6 +391,7 @@ mod tests {
             sub_title: Some("Subtitle".to_string()),
             category: Category::Action,
             timestamp,
+            header: None,
         };
 
         assert_eq!(title.title, "Test Action");

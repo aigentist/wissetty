@@ -206,7 +206,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         &self,
         conversation: Conversation,
         agent: Agent,
-        thread: Option<ThreadId>,
+        thread: Option<AgentThread>,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let provider = AgentProviderResolver::new(self.services.clone())
             .get_provider(Some(agent.id.clone()))
@@ -231,7 +231,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         models: Vec<Model>,
         warnings: Vec<String>,
         messages: Option<MessageQueue>,
-        thread: Option<ThreadId>,
+        thread: Option<AgentThread>,
     ) -> Result<MpscStream<Result<ChatResponse, anyhow::Error>>> {
         let services = self.services.clone();
         let environment = working_environment(services.get_environment(), &conversation);

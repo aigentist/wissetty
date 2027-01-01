@@ -33,6 +33,7 @@ pub(crate) struct Parts {
     pieces: Vec<&'static str>,
     /// The model never answers a request without a prepared reply
     is_silent: bool,
+    exit_code: Option<i32>,
     /// How long each command waits for others before it starts
     command_wait: Duration,
     /// How long each command runs
@@ -47,6 +48,8 @@ pub(crate) struct Parts {
     /// Path of each search
     #[setters(skip)]
     searched: Mutex<Vec<PathBuf>>,
+    #[setters(skip)]
+    displays: Mutex<Vec<OutputDisplay>>,
 }
 
 impl Parts {
@@ -96,6 +99,10 @@ impl TestServices {
     /// Returns the path of each search.
     pub(crate) fn searched(&self) -> Vec<PathBuf> {
         self.0.searched.lock().unwrap().clone()
+    }
+
+    pub(crate) fn displays(&self) -> Vec<OutputDisplay> {
+        self.0.displays.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -611,16 +618,17 @@ impl ShellService for Parts {
         command: String,
         _cwd: PathBuf,
         _keep_ansi: bool,
-        silent: bool,
+        display: OutputDisplay,
         _env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
         started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
-        let mut exit_code = 1;
+        let mut exit_code = Some(1);
         // The system prompt also runs commands, but silently
-        if !silent {
-            exit_code = 0;
+        if display != OutputDisplay::Silent {
+            exit_code = self.exit_code;
+            self.displays.lock().unwrap().push(display);
             self.has_sender.lock().unwrap().push(sender.is_some());
             sleep(self.command_wait).await;
             if let Some(started) = started {
@@ -637,7 +645,7 @@ impl ShellService for Parts {
             command,
             stdout: self.pieces.concat(),
             stderr: String::new(),
-            exit_code: Some(exit_code),
+            exit_code,
         };
         Ok(ShellOutput { output, shell: "bash".to_string(), description })
     }

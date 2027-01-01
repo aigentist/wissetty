@@ -1,11 +1,11 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use chrono::{DateTime, Utc};
 use colored::Colorize;
 use convert_case::{Case, Casing};
 use forge_domain::{
-    AgentId, ChatResponse, ChatResponseContent, InterruptionReason, SubagentEvent, ThreadId,
-    TitleFormat, ToolResult,
+    AgentId, CallHeader, CallKind, Category, ChatResponse, ChatResponseContent, InterruptionReason,
+    SubagentEvent, ThreadId, TitleFormat, ToolResult,
 };
 use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts, max_row_width};
 
@@ -158,7 +158,7 @@ impl Cleaner {
     }
 }
 
-fn clean(text: &str, is_styled: bool) -> String {
+pub(crate) fn clean(text: &str, is_styled: bool) -> String {
     let mut cleaned = String::with_capacity(text.len());
     Cleaner::default().append(&mut cleaned, text, is_styled);
     cleaned
@@ -166,7 +166,7 @@ fn clean(text: &str, is_styled: bool) -> String {
 
 /// Returns the text on one line and without characters that join others, which
 /// many terminals draw wider than they are measured.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let text = clean(text, false).replace(['\u{200b}', '\u{200d}', '\u{2060}', '\u{feff}'], "");
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -193,14 +193,48 @@ pub fn started_title(
     is_fork: bool,
     now: DateTime<Utc>,
 ) -> TitleFormat {
-    let kind = if is_fork { "Fork" } else { "Agent" };
-    TitleFormat::debug(format!("{} [{kind}]", agent_name(agent)))
+    TitleFormat::debug(format!("{} [{}]", agent_name(agent), agent_kind(is_fork)))
         .sub_title(one_line(task))
         .timestamp(now)
 }
 
-fn agent_name(agent: &AgentId) -> String {
+fn agent_kind(is_fork: bool) -> &'static str {
+    if is_fork { "Fork" } else { "Agent" }
+}
+
+pub(crate) fn agent_name(agent: &AgentId) -> String {
     one_line(&agent.as_str().to_case(Case::UpperSnake))
+}
+
+/// Returns the name in the header of a subagent in the tool layout.
+pub(crate) fn numbered_title(agent: &AgentId, number: &str, is_fork: bool) -> String {
+    format!("{} {number} [{}]", agent_name(agent), agent_kind(is_fork))
+}
+
+/// Numbers the subagents of a turn like the sections of a text: `#2.1` is the
+/// first one that `#2` has started. The main screen and the panel count on
+/// their own and get the same numbers, because both see each start in the same
+/// order.
+#[derive(Debug, Default)]
+pub(crate) struct AgentNumbers {
+    numbers: HashMap<ThreadId, String>,
+    /// Started subagents of each thread, those of the main agent are `None`.
+    counts: HashMap<Option<ThreadId>, usize>,
+}
+
+impl AgentNumbers {
+    /// Returns the number of a new thread.
+    pub(crate) fn add(&mut self, thread: ThreadId, parent: ThreadId) -> String {
+        let above = self.numbers.get(&parent);
+        let count = self.counts.entry(above.map(|_| parent)).or_default();
+        *count += 1;
+        let number = match above {
+            Some(above) => format!("{above}.{count}"),
+            None => format!("#{count}"),
+        };
+        self.numbers.insert(thread, number.clone());
+        number
+    }
 }
 
 /// A part of the output of a command.
@@ -359,6 +393,9 @@ pub enum EntryContent {
     /// A line about a tool call, a failure, a new attempt, an interruption or
     /// the start of a nested subagent.
     Title(TitleFormat),
+    /// Why the call directly above failed or how long it took, on one line.
+    /// Only in the layout `tool_layout`.
+    Outcome(Category, String),
     /// Output that a tool has formatted, with styles.
     ToolOutput(String),
     /// Output of a command.
@@ -402,6 +439,8 @@ pub struct AgentThread {
     pub parent: ThreadId,
     /// Name of the agent for display.
     pub agent: String,
+    /// Its place among the subagents, only in the tool layout.
+    pub number: Option<String>,
     /// The task on one line.
     pub task: String,
     /// Whether it is a copy of its caller.
@@ -424,6 +463,8 @@ pub struct AgentThread {
     /// after it is the current answer.
     answer_start: usize,
     cleaner: Cleaner,
+    /// The running call, if its title has a header.
+    call: Option<CallHeader>,
 }
 
 impl AgentThread {
@@ -436,6 +477,30 @@ impl AgentThread {
         (self.ended_at.unwrap_or(now) - self.started_at)
             .to_std()
             .unwrap_or_default()
+    }
+
+    /// Returns when the search has started that runs now, if there is one.
+    pub fn search_started_at(&self) -> Option<DateTime<Utc>> {
+        let call = self.call.as_ref()?;
+        let is_search = call.kind == CallKind::Read && call.name == "Search";
+        match &self.entries.last()?.content {
+            EntryContent::Title(title) if is_search && title.header.as_ref() == Some(call) => {
+                (self.state == ThreadState::Running).then_some(title.timestamp)
+            }
+            _ => None,
+        }
+    }
+
+    fn ends_with_call(&self, call: &CallHeader) -> bool {
+        let is_output = |content: &EntryContent| {
+            matches!(
+                content,
+                EntryContent::ToolOutput(_) | EntryContent::CommandOutput(_)
+            )
+        };
+        let mut contents = self.entries.iter().rev().map(|entry| &entry.content);
+        let last = contents.find(|content| !is_output(content));
+        matches!(last, Some(EntryContent::Title(title)) if title.header.as_ref() == Some(call))
     }
 
     /// Returns whether the last entry can still grow.
@@ -454,11 +519,13 @@ impl AgentThread {
     /// * `is_selected` - Whether the name and the task stand out
     pub fn summary(&self, width: usize, now: DateTime<Utc>, is_selected: bool) -> String {
         let name = console::truncate_str(&self.agent, MAX_NAME_WIDTH, "…");
-        let name = if self.is_fork {
-            format!("{name} [Fork]")
-        } else {
-            name.into_owned()
-        };
+        let mut name = name.into_owned();
+        if let Some(number) = &self.number {
+            name = format!("{name} {number}");
+        }
+        if self.is_fork {
+            name.push_str(" [Fork]");
+        }
         let (name_tone, task_tone) = match (is_selected, self.state) {
             (true, _) => (Tone::Strong, Tone::Strong),
             (false, ThreadState::Running) => (Tone::Normal, Tone::Muted),
@@ -492,9 +559,25 @@ pub struct AgentThreads {
     selected: Option<ThreadId>,
     next_entry: u64,
     revision: u64,
+    has_layout: bool,
+    numbers: AgentNumbers,
 }
 
 impl AgentThreads {
+    /// Creates an empty list.
+    ///
+    /// # Arguments
+    ///
+    /// * `has_layout` - Whether the experiment `tool_layout` is on
+    pub fn new(has_layout: bool) -> Self {
+        Self { has_layout, ..Default::default() }
+    }
+
+    /// Returns whether the experiment `tool_layout` is on.
+    pub fn has_layout(&self) -> bool {
+        self.has_layout
+    }
+
     /// Takes over an event of a subagent. The start of a tool call is
     /// acknowledged at once, also for an unknown thread, because the subagent
     /// waits for it. Returns the line for the main screen if a subagent has
@@ -518,12 +601,20 @@ impl AgentThreads {
                     return None;
                 }
                 let title = started_title(&agent, &task, is_fork, now);
-                self.push(parent, EntryContent::Title(title.clone()));
+                let mut nested = title.clone();
+                let number = self.has_layout.then(|| self.numbers.add(id, parent));
+                if let Some(number) = &number {
+                    let name = numbered_title(&agent, number, is_fork);
+                    let header = CallHeader::new(CallKind::Agent, name);
+                    nested.header = Some(header.parameters(clean(&task, false)));
+                }
+                self.push(parent, EntryContent::Title(nested));
                 let (index, depth) = self.place_below(parent);
                 let thread = AgentThread {
                     id,
                     parent,
                     agent: agent_name(&agent),
+                    number,
                     task: one_line(&task),
                     is_fork,
                     state: ThreadState::Running,
@@ -535,6 +626,7 @@ impl AgentThreads {
                     is_open: false,
                     answer_start: 0,
                     cleaner: Cleaner::default(),
+                    call: None,
                 };
                 self.threads.insert(index, thread);
                 self.push(id, EntryContent::Prompt(clean(&task, false)));
@@ -574,7 +666,7 @@ impl AgentThreads {
         }
         match response {
             ChatResponse::TaskMessage { content } => match content {
-                ChatResponseContent::ToolInput(title) => self.push_title(id, title),
+                ChatResponseContent::ToolInput(title) => self.push_call(id, title),
                 ChatResponseContent::ToolOutput(text) => {
                     self.push(id, EntryContent::ToolOutput(clean(&text, true)));
                 }
@@ -586,9 +678,16 @@ impl AgentThreads {
                 }
             },
             ChatResponse::TaskReasoning { content } => self.append_text(id, &content, true),
-            ChatResponse::ToolCallStart { .. } => self.end_answer(id),
+            ChatResponse::ToolCallStart { has_title, .. } => {
+                if !has_title {
+                    self.end_call(id);
+                }
+                self.end_answer(id);
+            }
             ChatResponse::ToolCallEnd(result) => {
-                if result.is_error() {
+                self.end_call(id);
+                // In the new layout the failure has already got its own title
+                if result.is_error() && !self.has_layout {
                     self.push_title(id, failure_title(&result).timestamp(now));
                 }
                 self.end_answer(id);
@@ -631,6 +730,35 @@ impl AgentThreads {
 
     fn push_title(&mut self, id: ThreadId, title: TitleFormat) {
         self.push(id, EntryContent::Title(clean_title(title)));
+    }
+
+    /// Adds the title of a call, or how it ended if that is what the title
+    /// says.
+    fn push_call(&mut self, id: ThreadId, mut title: TitleFormat) {
+        let is_outcome = title.is_outcome();
+        if self.has_layout
+            && let Some(header) = title.header.as_mut()
+            && let Some(thread) = self.get_mut(id)
+        {
+            if !is_outcome {
+                thread.call = Some(header.clone());
+            } else if header.kind != CallKind::Agent
+                && let Some(call) = &thread.call
+            {
+                if thread.ends_with_call(call) {
+                    let text = one_line(header.parameters.as_deref().unwrap_or_default());
+                    return self.push(id, EntryContent::Outcome(title.category, text));
+                }
+                header.name = call.name.clone();
+            }
+        }
+        self.push_title(id, title);
+    }
+
+    fn end_call(&mut self, id: ThreadId) {
+        if let Some(thread) = self.get_mut(id) {
+            thread.call = None;
+        }
     }
 
     /// Adds a piece of text or reasoning to the last entry if it is of the same
@@ -836,6 +964,7 @@ impl AgentThreads {
     /// Removes all threads and the selection at the end of the turn.
     pub fn clear(&mut self) {
         self.threads.clear();
+        self.numbers = AgentNumbers::default();
         self.selected = None;
         self.revision += 1;
     }
@@ -954,6 +1083,7 @@ mod tests {
         response(ChatResponse::ToolCallStart {
             tool_call: ToolCallFull::new("shell"),
             notifier: notifier.clone(),
+            has_title: false,
         })
     }
 
@@ -1389,7 +1519,13 @@ mod tests {
 
     /// Starts subagents, each with the index of its parent, nothing for main.
     fn tree_fixture(parents: &[Option<usize>]) -> (AgentThreads, Vec<ThreadId>) {
-        let mut threads = AgentThreads::default();
+        start_tree(AgentThreads::default(), parents)
+    }
+
+    fn start_tree(
+        mut threads: AgentThreads,
+        parents: &[Option<usize>],
+    ) -> (AgentThreads, Vec<ThreadId>) {
         let mut ids: Vec<ThreadId> = Vec::new();
         for (index, parent) in parents.iter().enumerate() {
             let id = ThreadId::generate();
@@ -1425,6 +1561,23 @@ mod tests {
             "  │  └─ ● SAGE task 3",
             "  └─ ● SAGE task 4",
             "  ● SAGE task 1",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_rows_have_numbers_in_the_tool_layout() {
+        let parents = [None, None, Some(1), Some(0), Some(3)];
+        let (fixture, _) = start_tree(AgentThreads::new(true), &parents);
+
+        let actual = tree_rows(&fixture, 80);
+
+        let expected = [
+            "  ● SAGE #1 task 0",
+            "  └─ ● SAGE #1.1 task 3",
+            "     └─ ● SAGE #1.1.1 task 4",
+            "  ● SAGE #2 task 1",
+            "  └─ ● SAGE #2.1 task 2",
         ];
         assert_eq!(actual, expected);
     }

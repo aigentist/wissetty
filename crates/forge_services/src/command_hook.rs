@@ -650,7 +650,7 @@ mod tests {
             &self,
             _command: String,
             _working_dir: PathBuf,
-            _silent: bool,
+            _display: forge_domain::OutputDisplay,
             _env_vars: Option<Vec<String>>,
             _started: Option<tokio::sync::oneshot::Sender<()>>,
         ) -> anyhow::Result<CommandOutput> {

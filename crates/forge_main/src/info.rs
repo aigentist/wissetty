@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use colored::Colorize;
 use forge_api::{Conversation, Environment, ForgeConfig, Metrics, Role, Usage};
+use forge_domain::format_duration;
 use num_format::{Locale, ToFormattedString};
 
 use crate::display_constants::markers;
 use crate::model::ForgeCommandManager;
-use crate::utils::format_duration;
 
 #[derive(Debug, PartialEq)]
 pub enum Section {

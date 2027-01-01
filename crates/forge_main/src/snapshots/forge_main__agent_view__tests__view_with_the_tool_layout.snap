@@ -1,0 +1,44 @@
+---
+source: crates/forge_main/src/agent_view.rs
+expression: actual
+---
+1/2 ● SAGE #1 · Fix the tests · 00s
+───────────────────────────────────────────────────────────
+Prompt
+Fix the tests
+
+✻ Thinking
+  I look for the failing test and compare both of its 
+  places.
+
+● Read  src/a.rs
+
+● Read  src/b.rs
+
+● Execute  cargo test
+  │ 0123456789012345678901234567890123456789012345678901234
+  │ 56789
+  │
+  │ failed
+  ✗ exit code 101
+
+● search [docs]  query="parser"
+  │ one hit
+
+✗ SAGE  no answer
+
+● SAGE #1.1 [Agent]
+  │ Compare the parsers
+  │ Read both
+  │ List the differences
+  │ … +2 lines
+
+Done
+
+
+
+
+
+
+
+esc main · ←/→ threads · ↑/↓ pgup/pgdn scroll

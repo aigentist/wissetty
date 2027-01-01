@@ -9,13 +9,15 @@ use chrono::{DateTime, Utc};
 use colored::Colorize;
 use forge_domain::{ConsoleWriter, ThreadId};
 use forge_markdown_stream::StreamdownRenderer;
-use forge_spinner::{StatusPart, Tone, join_parts};
+use forge_spinner::{StatusPart, Tone, format_elapsed_time, join_parts};
 
 use crate::agent_threads::{
-    AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction,
+    AgentThread, AgentThreads, Cleaner, EntryContent, OutputPartRef, TextAction, ThreadState,
 };
 use crate::key::Key;
+use crate::stream_renderer::{REASONING_INDENT, reasoning_header};
 use crate::title_display::TitleDisplayExt;
+use crate::tool_layout::{end_rows, outcome_rows, output_rows, title_rows};
 
 /// Shortest time between two redraws of the view.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(100);
@@ -30,6 +32,8 @@ const END_FRAME: &str = "\x1b[?2026l";
 const RESET_STYLE: &str = "\x1b[0m";
 const DIM_STYLE: &str = "\x1b[2m";
 const TAB_WIDTH: usize = 8;
+/// Below this width reasoning is not indented.
+const MIN_INDENTED_WIDTH: usize = 16;
 /// Longest styles that a row takes over from the one before.
 const MAX_STYLE_SIZE: usize = 256;
 
@@ -165,6 +169,13 @@ enum Source<'a> {
     },
     Lines(&'a EntryContent),
     Output(OutputPartRef<'a>),
+    /// A search that runs for this many seconds.
+    Searching(u64),
+    End {
+        is_failure: bool,
+        started_at: DateTime<Utc>,
+        ended_at: DateTime<Utc>,
+    },
 }
 
 fn is_prose(content: &EntryContent) -> bool {
@@ -174,13 +185,17 @@ fn is_prose(content: &EntryContent) -> bool {
     )
 }
 
-fn blocks(thread: &AgentThread) -> Vec<Block<'_>> {
+fn blocks(thread: &AgentThread, has_layout: bool, now: DateTime<Utc>) -> Vec<Block<'_>> {
     let mut blocks = Vec::new();
     let mut previous = None;
     let last = thread.entries.last().map(|entry| entry.id);
     for entry in &thread.entries {
         let content = &entry.content;
-        let has_gap = previous.is_some_and(|previous| is_prose(previous) || is_prose(content));
+        let has_gap = previous.is_some_and(|previous| {
+            is_prose(previous)
+                || is_prose(content)
+                || has_layout && matches!(content, EntryContent::Title(_))
+        });
         previous = Some(content);
         let block = |part, has_gap, source| Block { key: (entry.id, part), has_gap, source };
         match content {
@@ -190,7 +205,7 @@ fn blocks(thread: &AgentThread) -> Vec<Block<'_>> {
                 let is_open = thread.is_open() && last == Some(entry.id);
                 blocks.push(block(0, has_gap, Source::Prose { content, text, is_open }));
             }
-            EntryContent::Title(_) | EntryContent::ToolOutput(_) => {
+            EntryContent::Title(_) | EntryContent::Outcome(..) | EntryContent::ToolOutput(_) => {
                 blocks.push(block(0, has_gap, Source::Lines(content)));
             }
             EntryContent::CommandOutput(output) => {
@@ -204,6 +219,20 @@ fn blocks(thread: &AgentThread) -> Vec<Block<'_>> {
                 }));
             }
         }
+    }
+    if let Some(started_at) = thread.search_started_at() {
+        let seconds = (now - started_at).num_seconds().unsigned_abs();
+        // The last key, because the blocks are sorted by it
+        let key = (u64::MAX, 0);
+        blocks.push(Block { key, has_gap: false, source: Source::Searching(seconds) });
+    }
+    if let Some(ended_at) = thread.ended_at.filter(|_| has_layout) {
+        let source = Source::End {
+            is_failure: thread.state == ThreadState::Failed,
+            started_at: thread.started_at,
+            ended_at,
+        };
+        blocks.push(Block { key: (u64::MAX, 1), has_gap: true, source });
     }
     blocks
 }
@@ -254,23 +283,34 @@ struct Prose {
     /// How many lines are above the text.
     label: usize,
     is_dimmed: bool,
+    indent: &'static str,
 }
 
 impl Prose {
-    fn new(content: &EntryContent, width: usize) -> Self {
+    fn new(content: &EntryContent, width: usize, has_layout: bool) -> Self {
         let buffer = Buffer::default();
+        let is_reasoning = matches!(content, EntryContent::Reasoning(_));
         let lines = match content {
             EntryContent::Prompt(_) => vec!["Prompt".bold().to_string()],
+            EntryContent::Reasoning(_) if has_layout => {
+                wrap(&reasoning_header(), width, WrapMode::Words, false)
+            }
             _ => Vec::new(),
         };
+        let has_indent = has_layout && is_reasoning && width >= MIN_INDENTED_WIDTH;
+        let indent = if has_indent { REASONING_INDENT } else { "" };
         Self {
-            renderer: Some(StreamdownRenderer::new(buffer.clone(), width)),
+            renderer: Some(StreamdownRenderer::new(
+                buffer.clone(),
+                width - indent.len(),
+            )),
             buffer,
             consumed: 0,
             complete: lines.len(),
             label: lines.len(),
             lines,
-            is_dimmed: matches!(content, EntryContent::Reasoning(_)),
+            is_dimmed: is_reasoning,
+            indent,
         }
     }
 
@@ -311,8 +351,10 @@ impl Prose {
     fn append(&mut self, text: &str, width: usize) {
         for line in text.lines() {
             if self.lines.len() > self.label || !is_blank(line) {
+                let width = width.saturating_sub(self.indent.len());
+                let rows = wrap(line, width, WrapMode::Words, self.is_dimmed);
                 self.lines
-                    .extend(wrap(line, width, WrapMode::Words, self.is_dimmed));
+                    .extend(rows.iter().map(|row| format!("{}{row}", self.indent)));
             }
         }
     }
@@ -341,45 +383,61 @@ impl Rendered {
 #[derive(Default)]
 struct Cache {
     width: usize,
+    has_layout: bool,
     blocks: HashMap<BlockKey, Rendered>,
 }
 
 impl Cache {
     /// Returns the lines of a block and renders them first if it has changed.
     fn lines(&mut self, block: &Block<'_>) -> io::Result<&[String]> {
-        let width = self.width;
+        let (width, has_layout) = (self.width, self.has_layout);
+        let output = |text: &str| match has_layout {
+            true => output_rows(text, width),
+            false => wrap_all(text, width, WrapMode::Characters),
+        };
         match &block.source {
             Source::Prose { content, text, is_open } => {
-                let rendered = self
-                    .blocks
-                    .entry(block.key)
-                    .or_insert_with(|| Rendered::Prose(Box::new(Prose::new(content, width))));
+                let rendered = self.blocks.entry(block.key).or_insert_with(|| {
+                    Rendered::Prose(Box::new(Prose::new(content, width, has_layout)))
+                });
                 if let Rendered::Prose(prose) = rendered {
                     prose.update(text, *is_open, width)?;
                 }
                 Ok(rendered.lines())
             }
             Source::Lines(content) => Ok(self.versioned(block.key, 0, || match content {
+                EntryContent::Title(title) if has_layout => title_rows(title, width),
+                EntryContent::Outcome(category, text) => outcome_rows(category, text, width),
                 EntryContent::Title(title) => {
                     wrap_all(&title.clone().display().to_string(), width, WrapMode::Words)
                 }
-                EntryContent::ToolOutput(text) => wrap_all(text, width, WrapMode::Characters),
+                EntryContent::ToolOutput(text) if has_layout => output(text.trim_matches('\n')),
+                EntryContent::ToolOutput(text) => output(text),
                 _ => Vec::new(),
             })),
-            Source::Output(OutputPartRef::Part(part)) => {
-                Ok(self.versioned(block.key, part.version, || {
-                    wrap_all(&part.text, width, WrapMode::Characters)
+            Source::Searching(seconds) => Ok(self.versioned(block.key, *seconds, || {
+                let elapsed = format_elapsed_time(Duration::from_secs(*seconds));
+                output(&format!("Searching… {elapsed}").dimmed().to_string())
+            })),
+            Source::End { is_failure, started_at, ended_at } => {
+                Ok(self.versioned(block.key, 0, || {
+                    end_rows(*is_failure, *started_at, *ended_at, width)
                 }))
             }
+            Source::Output(OutputPartRef::Part(part)) => {
+                Ok(self.versioned(block.key, part.version, || output(&part.text)))
+            }
             Source::Output(OutputPartRef::Line { version, text }) => {
-                Ok(self.versioned(block.key, *version, || {
-                    wrap_all(text, width, WrapMode::Characters)
-                }))
+                Ok(self.versioned(block.key, *version, || output(text)))
             }
             Source::Output(OutputPartRef::Omitted { bytes, .. }) => {
                 Ok(self.versioned(block.key, *bytes as u64, || {
                     let text = format!("… {} KiB of the output omitted …", bytes.div_ceil(1024));
-                    wrap_all(&text.dimmed().to_string(), width, WrapMode::Words)
+                    let text = text.dimmed().to_string();
+                    match has_layout {
+                        true => output(&text),
+                        false => wrap_all(&text, width, WrapMode::Words),
+                    }
                 }))
             }
         }
@@ -688,7 +746,7 @@ impl<P: ConsoleWriter> View<P> {
             .saturating_sub(if has_header { 2 } else { 0 })
             .saturating_sub(usize::from(has_footer));
 
-        let body = self.body(thread, width, body_height)?;
+        let body = self.body(thread, threads.has_layout(), now, width, body_height)?;
 
         let mut rows = Vec::with_capacity(height);
         if has_header {
@@ -709,13 +767,15 @@ impl<P: ConsoleWriter> View<P> {
     fn body(
         &mut self,
         thread: &AgentThread,
+        has_layout: bool,
+        now: DateTime<Utc>,
         width: usize,
         height: usize,
     ) -> io::Result<Vec<String>> {
         if self.cache.width != width {
-            self.cache = Cache { width, ..Default::default() };
+            self.cache = Cache { width, has_layout, ..Default::default() };
         }
-        let blocks = blocks(thread);
+        let blocks = blocks(thread, has_layout, now);
         self.cache.prune(&blocks);
         let mut body = Body { blocks, cache: &mut self.cache };
 
@@ -776,14 +836,14 @@ impl<P: ConsoleWriter> View<P> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WrapMode {
+pub(crate) enum WrapMode {
     /// Breaks at spaces if possible.
     Words,
     /// Fills each row.
     Characters,
 }
 
-fn wrap_all(text: &str, width: usize, mode: WrapMode) -> Vec<String> {
+pub(crate) fn wrap_all(text: &str, width: usize, mode: WrapMode) -> Vec<String> {
     text.lines()
         .flat_map(|line| wrap(line, width, mode, false))
         .collect()
@@ -914,7 +974,8 @@ fn char_width(c: char) -> usize {
 #[cfg(test)]
 mod tests {
     use forge_domain::{
-        AgentId, ChatResponse, ChatResponseContent, SubagentEvent, TitleFormat, TokenCount,
+        AgentId, CallKind, ChatResponse, ChatResponseContent, SubagentEvent, TitleFormat,
+        TokenCount, ToolResult,
     };
     use pretty_assertions::assert_eq;
 
@@ -963,8 +1024,11 @@ mod tests {
     impl Fixture {
         /// Shows the first of some subagents.
         fn new(tasks: &[&str], size: (u16, u16)) -> Self {
+            Self::with_threads(AgentThreads::default(), tasks, size)
+        }
+
+        fn with_threads(mut threads: AgentThreads, tasks: &[&str], size: (u16, u16)) -> Self {
             let now = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
-            let mut threads = AgentThreads::default();
             let ids: Vec<_> = tasks
                 .iter()
                 .map(|task| {
@@ -1051,6 +1115,122 @@ mod tests {
 
         let actual = actual.replace(&local.format("%H:%M:%S").to_string(), "TIME");
         insta::assert_snapshot!(actual);
+    }
+
+    #[test]
+    fn test_view_with_the_tool_layout() {
+        let threads = AgentThreads::new(true);
+        let mut fixture = Fixture::with_threads(threads, &["Fix the tests"], (60, 40));
+        let now = fixture.now;
+        let call = |kind, name: &str, parameters: &str| {
+            TitleFormat::debug(name)
+                .sub_title(parameters)
+                .kind(kind)
+                .timestamp(now)
+        };
+        let failure = |kind, name: &str, reason: &str| {
+            TitleFormat::error(name)
+                .sub_title(reason)
+                .kind(kind)
+                .timestamp(now)
+        };
+        let end = || {
+            let result = ToolResult::new("shell").failure(anyhow::anyhow!("not shown twice"));
+            ChatResponse::ToolCallEnd(result)
+        };
+        let content = "I look for the failing test and compare both of its places.".to_string();
+        fixture.respond(ChatResponse::TaskReasoning { content });
+        fixture.respond(call(CallKind::Read, "Read", "src/a.rs"));
+        fixture.respond(call(CallKind::Read, "Read", "src/b.rs"));
+        fixture.respond(call(CallKind::Run, "Execute", "cargo test"));
+        fixture.output(&format!("{}\n\nfailed\n", "0123456789".repeat(6)));
+        fixture.respond(failure(CallKind::Run, "Execute", "exit code 101"));
+        fixture.respond(end());
+        fixture.respond(call(CallKind::Mcp, "search [docs]", "query=\"parser\""));
+        fixture.respond(ChatResponseContent::ToolOutput("\none hit\n".to_string()));
+        fixture.respond(failure(CallKind::Agent, "SAGE", "no answer"));
+        fixture.respond(end());
+        fixture.apply(SubagentEvent::Response(Box::new(ChatResponse::Subagent {
+            thread: ThreadId::generate(),
+            event: SubagentEvent::Started {
+                parent: fixture.ids[0],
+                agent: AgentId::new("sage"),
+                task: "Compare the parsers\n\nRead both\nList the differences\nBe short\nAnswer"
+                    .to_string(),
+                is_fork: false,
+            },
+        })));
+        fixture.text("Done");
+
+        let actual = fixture.draw().join("\n");
+
+        insta::assert_snapshot!(actual);
+    }
+
+    #[test]
+    fn test_view_ends_with_the_time_of_the_subagent() {
+        let actual = [false, true].map(|is_error| {
+            let threads = AgentThreads::new(true);
+            let mut fixture = Fixture::with_threads(threads, &["Build"], (70, 20));
+            let start = fixture.now;
+            fixture.text("Done");
+            fixture.now += chrono::Duration::seconds(125);
+            fixture.apply(SubagentEvent::Finished { is_error });
+
+            let rows = fixture.draw().join("\n");
+            let (_, end) = rows.split_once("\nDone\n").unwrap();
+            let period = crate::utils::format_period(start, fixture.now);
+            end.replace(&period, "PERIOD")
+                .lines()
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n")
+        });
+
+        let expected = [
+            "\n● Finished in 2m 5s  PERIOD",
+            "\n✗ Failed after 2m 5s  PERIOD",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_view_shows_how_long_a_command_took() {
+        let threads = AgentThreads::new(true);
+        let mut fixture = Fixture::with_threads(threads, &["Build"], (60, 20));
+        let now = fixture.now;
+        let show =
+            |title: TitleFormat, text| title.sub_title(text).kind(CallKind::Run).timestamp(now);
+        fixture.respond(show(TitleFormat::debug("Execute"), "make"));
+        fixture.output("built\n");
+
+        fixture.respond(show(TitleFormat::completion("Execute"), "took 42s"));
+
+        let actual = fixture.draw().join("\n");
+        assert!(actual.contains("\n  │ built\n  ✓ took 42s\n"), "{actual}");
+    }
+
+    #[test]
+    fn test_view_shows_how_long_a_search_runs() {
+        let threads = AgentThreads::new(true);
+        let mut fixture = Fixture::with_threads(threads, &["Find foo"], (60, 20));
+        let title = TitleFormat::debug("Search")
+            .sub_title("'foo' in .")
+            .kind(CallKind::Read)
+            .timestamp(fixture.now);
+        fixture.respond(title);
+
+        fixture.now += chrono::Duration::seconds(12);
+        let running = fixture.body();
+        fixture.respond(ChatResponseContent::ToolOutput("no matches".to_string()));
+        let done = fixture.body();
+
+        let actual = [running, done].map(|body| {
+            let (_, output) = body.split_once('│').unwrap();
+            output.trim().to_string()
+        });
+        let expected = ["Searching… 12s", "no matches"].map(str::to_string);
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -1317,36 +1497,41 @@ mod tests {
     #[test]
     fn test_hostile_text_cannot_control_the_terminal() {
         let hostile = "a\x1b[2Jb\x1b]0;title\x07c\x1b[?1049ld\x1b[10;10He\x07\x08\u{9b}2Jf\x1b]8;;http://x\x1b\\g\x1b[31mh\n";
-        let mut fixture = Fixture::new(&[hostile], (60, 40));
-        fixture.printer.take();
-        fixture.text(hostile);
-        fixture.respond(ChatResponse::TaskReasoning { content: hostile.to_string() });
-        fixture.respond(TitleFormat::error(hostile).sub_title(hostile));
-        fixture.respond(ChatResponseContent::ToolOutput(hostile.to_string()));
-        fixture.output(hostile);
-        fixture.draw();
+        for has_layout in [false, true] {
+            let threads = AgentThreads::new(has_layout);
+            let mut fixture = Fixture::with_threads(threads, &[hostile], (60, 60));
+            fixture.printer.take();
+            fixture.text(hostile);
+            fixture.respond(ChatResponse::TaskReasoning { content: hostile.to_string() });
+            for title in [TitleFormat::debug(hostile), TitleFormat::error(hostile)] {
+                fixture.respond(title.sub_title(hostile).kind(CallKind::Mcp));
+            }
+            fixture.respond(ChatResponseContent::ToolOutput(hostile.to_string()));
+            fixture.output(hostile);
+            fixture.draw();
 
-        // Left are the sequences of the view itself and styles
-        let actual = fixture
-            .printer
-            .take()
-            .replace("\x1b[2J", "")
-            .replace(BEGIN_FRAME, "")
-            .replace(END_FRAME, "");
-        let is_harmless = actual.split('\x1b').skip(1).all(|sequence| {
-            sequence.starts_with("[K")
-                || sequence.contains(";1H")
-                || sequence
-                    .split_once('m')
-                    .is_some_and(|(style, _)| style.starts_with('['))
-        });
-        assert!(is_harmless, "{actual:?}");
-        assert!(
-            !actual
-                .replace('\x1b', "")
-                .contains(|c: char| c.is_control())
-        );
-        assert!(!actual.contains("title") && !actual.contains("http"));
+            // Left are the sequences of the view itself and styles
+            let actual = fixture
+                .printer
+                .take()
+                .replace("\x1b[2J", "")
+                .replace(BEGIN_FRAME, "")
+                .replace(END_FRAME, "");
+            let is_harmless = actual.split('\x1b').skip(1).all(|sequence| {
+                sequence.starts_with("[K")
+                    || sequence.contains(";1H")
+                    || sequence
+                        .split_once('m')
+                        .is_some_and(|(style, _)| style.starts_with('['))
+            });
+            assert!(is_harmless, "{actual:?}");
+            assert!(
+                !actual
+                    .replace('\x1b', "")
+                    .contains(|c: char| c.is_control())
+            );
+            assert!(!actual.contains("title") && !actual.contains("http"));
+        }
     }
 
     #[test]

@@ -504,12 +504,12 @@ where
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
-            .execute_command(command, working_dir, silent, env_vars, started)
+            .execute_command(command, working_dir, display, env_vars, started)
             .await
     }
 

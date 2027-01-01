@@ -4,8 +4,8 @@ use derive_setters::Setters;
 use tokio::sync::Notify;
 
 use crate::{
-    ActiveWorktree, ArcSender, ChatResponse, Context, ConversationId, Environment, MessageQueue,
-    Metrics, ThreadId, TitleFormat, Todo, TodoItem, ToolCallFull,
+    ActiveWorktree, AgentThread, ArcSender, ChatResponse, Context, ConversationId, Environment,
+    MessageQueue, Metrics, ThreadId, TitleFormat, Todo, TodoItem, ToolCallFull,
 };
 
 /// Provides additional context for tool calls.
@@ -25,7 +25,7 @@ pub struct ToolCallContext {
     messages: Option<MessageQueue>,
     /// Thread of the agent, if the UI shows each subagent on its own
     #[setters(rename = "for_thread")]
-    thread: Option<ThreadId>,
+    thread: Option<AgentThread>,
     /// Whether the agent is a subagent
     is_subagent: bool,
 }
@@ -65,14 +65,16 @@ impl ToolCallContext {
 
     /// Returns the thread of the agent, or nothing when the UI does not show
     /// subagents on their own.
-    pub fn thread(&self) -> Option<ThreadId> {
+    pub fn thread(&self) -> Option<AgentThread> {
         self.thread
     }
 
     /// Returns the thread whose commands run without the terminal. Only
-    /// subagents have one.
+    /// subagents have one, and only when the UI shows their output itself.
     pub fn detached_thread(&self) -> Option<ThreadId> {
-        self.thread.filter(|_| self.is_subagent)
+        self.thread
+            .filter(|thread| self.is_subagent && thread.is_detached)
+            .map(|thread| thread.id)
     }
 
     /// Returns whether the agent can create and remove its worktree.
@@ -142,10 +144,25 @@ impl ToolCallContext {
     ///
     /// Returns an error if the UI no longer receives messages.
     pub async fn announce(&self, tool_call: ToolCallFull) -> anyhow::Result<()> {
+        self.announce_call(tool_call, false).await
+    }
+
+    /// Announces a tool again after its title was sent, and waits until the UI
+    /// has printed the title.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the UI no longer receives messages.
+    pub async fn announce_after_title(&self, tool_call: ToolCallFull) -> anyhow::Result<()> {
+        self.announce_call(tool_call, true).await
+    }
+
+    async fn announce_call(&self, tool_call: ToolCallFull, has_title: bool) -> anyhow::Result<()> {
         if self.sender.is_some() {
             let notifier = Arc::new(Notify::new());
-            self.send(ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone() })
-                .await?;
+            let start =
+                ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone(), has_title };
+            self.send(start).await?;
             notifier.notified().await;
         }
         Ok(())
