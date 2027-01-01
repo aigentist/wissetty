@@ -5653,9 +5653,9 @@ dependencies = [
 
 [[package]]
 name = "oauth2"
-version = "5.0.0"
+version = "5.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51e219e79014df21a225b1860a479e2dcd7cbd9130f4defd4bd0e191ea31d67d"
+checksum = "05a0e31f877294b5b630067553a52688d8a937be3424887c49404b2fc3938cf6"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -8228,9 +8228,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-kotlin-ng"
-version = "1.1.0"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e800ebbda938acfbf224f4d2c34947a31994b1295ee6e819b65226c7b51b4450"
+checksum = "b70e48bc1bce57a98eb6d0e6463dfcd12e56788e03b7a0e914df8d59ea3d4701"
 dependencies = [
  "cc",
  "tree-sitter-language",
