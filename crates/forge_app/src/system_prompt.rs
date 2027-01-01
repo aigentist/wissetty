@@ -128,6 +128,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 supports_parallel_tool_calls,
                 skills,
                 model: None,
+                text_only_model: false,
                 tool_names,
                 extensions,
                 agents: vec![],
