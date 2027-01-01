@@ -1,4 +1,4 @@
-# 0039: The search filters files like ripgrep, relative to the searched path
+# 0040: The search filters files like ripgrep, relative to the searched path
 
 - **Date:** 2027-01-01
 - **Status:** in force

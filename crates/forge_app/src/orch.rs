@@ -10,6 +10,7 @@ use futures::future::join_all;
 use tracing::warn;
 
 use crate::agent::AgentService;
+use crate::call_display::show_failure;
 use crate::command_hooks::{hook_message, hook_warnings};
 use crate::dto::openai::needs_reasoning_off;
 use crate::error::Error;
@@ -33,7 +34,7 @@ pub struct Orchestrator<S> {
     config: forge_config::ForgeConfig,
     is_subagent: bool,
     messages: Option<MessageQueue>,
-    thread: Option<ThreadId>,
+    thread: Option<AgentThread>,
 }
 
 impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orchestrator<S> {
@@ -78,6 +79,11 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         {
             let text = "No call of this message was run. A worktree call changes where the other \
                         calls work, so it must be the only tool call of a message.";
+            if self.config.tool_layout {
+                for call in tool_calls {
+                    show_failure(tool_context, call, "not run beside a worktree call").await;
+                }
+            }
             return Ok(tool_calls
                 .iter()
                 .map(|call| {
@@ -663,8 +669,8 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             for warning in hook_warnings(warnings) {
                 self.send(warning).await?;
             }
-            self.send(TitleFormat::info("Delivered").sub_title(text).into())
-                .await?;
+            let title = TitleFormat::info("Delivered").sub_title(text);
+            self.send(title.kind(CallKind::User).into()).await?;
         }
         Ok(is_added)
     }

@@ -244,7 +244,11 @@ mod tests {
         Ok(MpscStream::spawn(|events| async move {
             let notifier = Arc::new(Notify::new());
             let tool_call = ToolCallFull::new("shell");
-            let start = ChatResponse::ToolCallStart { tool_call, notifier: notifier.clone() };
+            let start = ChatResponse::ToolCallStart {
+                tool_call,
+                notifier: notifier.clone(),
+                has_title: false,
+            };
             events.send(Ok(start)).await.unwrap();
             notifier.notified().await;
             let (request, answer) = request();
@@ -414,6 +418,7 @@ mod tests {
                 let start = ChatResponse::ToolCallStart {
                     tool_call: ToolCallFull::new("shell"),
                     notifier: Arc::new(Notify::new()),
+                    has_title: false,
                 };
                 events.send(Ok(start)).await.unwrap();
                 events.send(Err(anyhow::anyhow!("no key"))).await.unwrap();

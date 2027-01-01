@@ -391,6 +391,11 @@
       "type": "boolean",
       "default": false
     },
+    "tool_layout": {
+      "description": "Experimental: whether each call of a tool or an agent has a header with\nits output indented below, calls of subagents are indented, failed calls\nare marked and reasoning has a header. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "subagents": {
       "description": "Whether the wissetty agent has the `task` tool to delegate work to\nother agents. It never has the `sage` tool, with either value.",
       "type": "boolean",
@@ -806,7 +811,7 @@
       ]
     },
     "ProviderEntry": {
-      "description": "A single provider entry defined inline in `.wissetty.toml`.\n\nInline providers are merged with the built-in provider list; entries with\nthe same `id` override the corresponding built-in entry field-by-field,\nwhile entries with a new `id` are appended to the list.",
+      "description": "A single provider entry defined inline in `.wissetty.toml`.\n\nInline providers are merged with the built-in provider list. An entry with\nthe `id` of a built-in provider overrides it: an omitted `response_type` is\nkept, but omitted `models`, `api_key_var` and `custom_headers` are not.\nEntries with a new `id` are appended to the list.",
       "type": "object",
       "properties": {
         "id": {
@@ -836,7 +841,7 @@
           ]
         },
         "response_type": {
-          "description": "Wire protocol used by this provider.",
+          "description": "Wire protocol used by this provider. When omitted, an entry that\noverrides another one keeps its protocol.",
           "anyOf": [
             {
               "$ref": "#/$defs/ProviderResponseType"

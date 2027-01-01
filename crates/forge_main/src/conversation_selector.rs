@@ -3,13 +3,12 @@ use std::process::Command;
 use anyhow::Result;
 use chrono::Utc;
 use forge_api::Conversation;
-use forge_domain::ConversationId;
+use forge_domain::{ConversationId, format_duration};
 use forge_select::{ForgeWidget, PreviewLayout, PreviewPlacement, SelectRow, preview_output};
 
 use crate::display_constants::markers;
 use crate::info::Info;
 use crate::porcelain::Porcelain;
-use crate::utils::format_duration;
 
 /// Logic for selecting conversations from a list
 pub struct ConversationSelector;

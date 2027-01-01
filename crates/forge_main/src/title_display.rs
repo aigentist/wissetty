@@ -27,7 +27,7 @@ impl TitleDisplay {
             Category::Action => "●".yellow(),
             Category::Info => "●".white(),
             Category::Debug => "●".cyan(),
-            Category::Error => "●".red(),
+            Category::Error | Category::Blocked => "●".red(),
             Category::Completion => "●".yellow(),
             Category::Warning => "⚠️".bright_yellow(),
         };
@@ -42,7 +42,9 @@ impl TitleDisplay {
             Category::Action => self.inner.title.white(),
             Category::Info => self.inner.title.white(),
             Category::Debug => self.inner.title.dimmed(),
-            Category::Error => format!("{} {}", "ERROR:".bold(), self.inner.title).red(),
+            Category::Error | Category::Blocked => {
+                format!("{} {}", "ERROR:".bold(), self.inner.title).red()
+            }
             Category::Completion => self.inner.title.white().bold(),
             Category::Warning => {
                 format!("{} {}", "WARNING:".bold(), self.inner.title).bright_yellow()
@@ -100,5 +102,37 @@ impl TitleDisplayExt for TitleFormat {
 
     fn display_with_colors(self, with_colors: bool) -> TitleDisplay {
         TitleDisplay::new(self).with_colors(with_colors)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use forge_domain::CallKind;
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[test]
+    fn test_header_does_not_change_the_default_display() {
+        let fixture = TitleFormat::debug("Execute [/bin/zsh]").sub_title("ls");
+
+        let actual = fixture.clone().kind(CallKind::Run).display().to_string();
+
+        let expected = fixture.display().to_string();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_blocked_call_looks_like_an_error() {
+        let fixture = TitleFormat::error("Blocked by hook").sub_title("no");
+
+        let actual = fixture
+            .clone()
+            .category(Category::Blocked)
+            .display()
+            .to_string();
+
+        let expected = fixture.display().to_string();
+        assert_eq!(actual, expected);
     }
 }

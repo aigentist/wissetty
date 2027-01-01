@@ -124,7 +124,14 @@ impl ForgeInfra {
     ///
     /// Returns an error if the disk read fails.
     pub fn config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
-        self.config_infra.cached_config()
+        Ok(self.for_interaction(self.config_infra.cached_config()?))
+    }
+
+    /// A client draws the calls itself, so the layout for the terminal would
+    /// only shorten and repeat what it shows.
+    fn for_interaction(&self, mut config: forge_config::ForgeConfig) -> forge_config::ForgeConfig {
+        config.tool_layout &= matches!(self.interaction, Interaction::Terminal);
+        config
     }
 }
 
@@ -144,7 +151,7 @@ impl EnvironmentInfra for ForgeInfra {
     }
 
     fn get_config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
-        self.config_infra.get_config()
+        Ok(self.for_interaction(self.config_infra.get_config()?))
     }
 
     async fn update_environment(
@@ -240,14 +247,14 @@ impl CommandInfra for ForgeInfra {
         &self,
         command: String,
         working_dir: PathBuf,
-        silent: bool,
+        display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
         started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         match self.interaction {
             Interaction::Terminal => {
                 self.command_executor_service
-                    .execute_command(command, working_dir, silent, env_vars, started)
+                    .execute_command(command, working_dir, display, env_vars, started)
                     .await
             }
             Interaction::Client(_) => {
@@ -558,7 +565,7 @@ mod tests {
         let command = fixture.execute_command(
             "sleep 10".to_string(),
             std::env::temp_dir(),
-            false,
+            forge_domain::OutputDisplay::Plain,
             None,
             Some(started),
         );
@@ -590,7 +597,13 @@ mod tests {
 
         let actual = tokio::time::timeout(
             Duration::from_secs(10),
-            fixture.execute_command(command.to_string(), std::env::temp_dir(), false, None, None),
+            fixture.execute_command(
+                command.to_string(),
+                std::env::temp_dir(),
+                forge_domain::OutputDisplay::Plain,
+                None,
+                None,
+            ),
         )
         .await
         .unwrap()

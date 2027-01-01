@@ -425,6 +425,36 @@ async fn test_updates_arrive_before_the_turn_ends() {
 }
 
 #[tokio::test]
+async fn test_tool_layout_changes_nothing_for_an_editor() {
+    let mut actual = Vec::new();
+    for settings in ["tool_layout = true", "tool_layout = false"] {
+        let fixture = Setup::new(settings).unwrap();
+        let work = fixture.directory("work");
+        std::fs::write(work.join("hits.txt"), "hit\n".repeat(10)).unwrap();
+        let search = json!({ "pattern": "hit", "output_mode": "content", "-n": true });
+        fixture.script(vec![
+            Reply::Calls(vec![("fs_search", search)]),
+            shell("exit 3"),
+            Reply::Text("Done"),
+        ]);
+
+        let (_, received) = fixture
+            .run(async |connection| {
+                let session = open(&connection, &work).await?;
+                prompt(&connection, &session, "Search").await
+            })
+            .await;
+
+        let has_last_hit = received.results().contains("hits.txt:10:");
+        actual.push((received.log(), has_last_hit));
+    }
+
+    let log = to_strings(["call:", "completed:", "call:", "completed:", "text:Done"]);
+    let expected = vec![(log.clone(), true), (log, true)];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
 async fn test_sessions_work_in_their_own_directories() {
     let fixture = Setup::new("").unwrap();
     let directories = [fixture.directory("one"), fixture.directory("two")];

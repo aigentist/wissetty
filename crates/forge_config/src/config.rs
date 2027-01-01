@@ -75,9 +75,10 @@ pub enum ModelListConfig {
 
 /// A single provider entry defined inline in `.wissetty.toml`.
 ///
-/// Inline providers are merged with the built-in provider list; entries with
-/// the same `id` override the corresponding built-in entry field-by-field,
-/// while entries with a new `id` are appended to the list.
+/// Inline providers are merged with the built-in provider list. An entry with
+/// the `id` of a built-in provider overrides it: an omitted `response_type` is
+/// kept, but omitted `models`, `api_key_var` and `custom_headers` are not.
+/// Entries with a new `id` are appended to the list.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, JsonSchema, Dummy)]
 #[serde(rename_all = "snake_case")]
 pub struct ProviderEntry {
@@ -93,7 +94,8 @@ pub struct ProviderEntry {
     /// list of models defined inline.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<ModelListConfig>,
-    /// Wire protocol used by this provider.
+    /// Wire protocol used by this provider. When omitted, an entry that
+    /// overrides another one keeps its protocol.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub response_type: Option<ProviderResponseType>,
     /// Environment variables whose values are substituted into `{{VAR}}`
@@ -351,6 +353,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub acp: bool,
 
+    /// Experimental: whether each call of a tool or an agent has a header with
+    /// its output indented below, calls of subagents are indented, failed calls
+    /// are marked and reasoning has a header. Defaults to `false`.
+    #[serde(default)]
+    pub tool_layout: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -395,6 +403,7 @@ impl ForgeConfig {
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
             Experiment::Acp => self.acp,
+            Experiment::ToolLayout => self.tool_layout,
         }
     }
 
@@ -413,6 +422,7 @@ impl ForgeConfig {
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
             Experiment::Acp => self.acp = on,
+            Experiment::ToolLayout => self.tool_layout = on,
         }
     }
 

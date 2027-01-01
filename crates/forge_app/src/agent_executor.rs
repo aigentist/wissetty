@@ -4,8 +4,8 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use convert_case::{Case, Casing};
 use forge_domain::{
-    Agent, AgentId, ChatRequest, ChatResponse, ChatResponseContent, Context, ContextMessage,
-    Conversation, ConversationId, Event, ModelId, SubagentEvent, ThreadId, TitleFormat,
+    Agent, AgentId, AgentThread, ChatRequest, ChatResponse, ChatResponseContent, Context,
+    ContextMessage, Conversation, ConversationId, Event, ModelId, SubagentEvent, TitleFormat,
     ToolCallContext, ToolDefinition, ToolName, ToolOutput,
 };
 use forge_stream::MpscStream;
@@ -68,6 +68,11 @@ fn ensure_resumable(conversation: &Conversation) -> Result<(), Error> {
     }
 }
 
+pub(crate) fn agent_title(agent_id: &AgentId, kind: &str) -> String {
+    let name = agent_id.as_str().to_case(Case::UpperSnake);
+    format!("{name} [{kind}]")
+}
+
 /// Shows the title of a subagent. With a thread the UI makes it from the event
 /// `Started`.
 ///
@@ -82,8 +87,7 @@ async fn send_title(
     if ctx.thread().is_some() {
         return Ok(());
     }
-    let name = agent_id.as_str().to_case(Case::UpperSnake);
-    ctx.send_tool_input(TitleFormat::debug(format!("{name} [{kind}]")).sub_title(task))
+    ctx.send_tool_input(TitleFormat::debug(agent_title(agent_id, kind)).sub_title(task))
         .await
 }
 
@@ -97,18 +101,19 @@ async fn start_thread(
     agent: &AgentId,
     task: &str,
     is_fork: bool,
-) -> anyhow::Result<Option<ThreadId>> {
+) -> anyhow::Result<Option<AgentThread>> {
     let Some(parent) = ctx.thread() else {
         return Ok(None);
     };
-    let thread = ThreadId::generate();
+    let thread = parent.child();
     let event = SubagentEvent::Started {
-        parent,
+        parent: parent.id,
         agent: agent.clone(),
         task: task.to_string(),
         is_fork,
     };
-    ctx.send(ChatResponse::Subagent { thread, event }).await?;
+    ctx.send(ChatResponse::Subagent { thread: thread.id, event })
+        .await?;
     Ok(Some(thread))
 }
 
@@ -118,35 +123,53 @@ async fn start_thread(
 /// Fails when the UI no longer receives messages.
 async fn send_finished(
     ctx: &ToolCallContext,
-    thread: Option<ThreadId>,
+    thread: Option<AgentThread>,
     conversation_id: ConversationId,
     is_error: bool,
 ) -> anyhow::Result<()> {
-    ctx.send(match thread {
-        Some(thread) => {
-            ChatResponse::Subagent { thread, event: SubagentEvent::Finished { is_error } }
+    // An attached subagent also has to leave the status line
+    if !thread.is_some_and(|thread| thread.is_detached) {
+        let finished = ChatResponse::SubagentFinished { conversation_id };
+        ctx.send(in_thread(finished, thread)).await?;
+    }
+    if let Some(AgentThread { id: thread, .. }) = thread {
+        let event = SubagentEvent::Finished { is_error };
+        ctx.send(ChatResponse::Subagent { thread, event }).await?;
+    }
+    Ok(())
+}
+
+fn in_thread(message: ChatResponse, thread: Option<AgentThread>) -> ChatResponse {
+    match thread {
+        Some(AgentThread { id: thread, .. }) => {
+            let event = SubagentEvent::Response(Box::new(message));
+            ChatResponse::Subagent { thread, event }
         }
-        None => ChatResponse::SubagentFinished { conversation_id },
-    })
-    .await
+        None => message,
+    }
 }
 
 /// Returns what the caller of a subagent sends to the UI for an event of the
-/// subagent. With a thread this is every event, otherwise only a part of them.
+/// subagent. With a detached thread this is every event, otherwise only a part
+/// of them.
 fn forwarded(
     message: ChatResponse,
-    thread: Option<ThreadId>,
+    thread: Option<AgentThread>,
     conversation_id: ConversationId,
 ) -> Option<ChatResponse> {
     // Subagents can start subagents of their own
     if matches!(message, ChatResponse::Subagent { .. }) {
         return Some(message);
     }
-    if let Some(thread) = thread {
-        let event = SubagentEvent::Response(Box::new(message));
-        return Some(ChatResponse::Subagent { thread, event });
+    if thread.is_some_and(|thread| thread.is_detached) {
+        return Some(in_thread(message, thread));
     }
-    match message {
+    let message = match message {
+        ChatResponse::TaskMessage { content: ChatResponseContent::ToolOutput(_) }
+            if thread.is_some() =>
+        {
+            Some(message)
+        }
         ChatResponse::TaskMessage { content: ChatResponseContent::ToolInput(_) }
         | ChatResponse::SubagentContextUsage { .. }
         | ChatResponse::SubagentGenerationSpeed { .. }
@@ -165,13 +188,16 @@ fn forwarded(
         | ChatResponse::TaskReasoning { .. }
         | ChatResponse::TaskComplete
         | ChatResponse::Interrupt { .. } => None,
-    }
+    };
+    message.map(|message| in_thread(message, thread))
 }
 
-/// Checks whether a tool call starts or ends, also one of a nested subagent.
+/// Checks whether a tool call starts or ends, also one of a nested subagent. A
+/// call that is announced again after its title has already started.
 fn is_tool_event(message: &ChatResponse) -> bool {
     match message {
-        ChatResponse::ToolCallStart { .. } | ChatResponse::ToolCallEnd(_) => true,
+        ChatResponse::ToolCallStart { has_title, .. } => !has_title,
+        ChatResponse::ToolCallEnd(_) => true,
         ChatResponse::Subagent { event: SubagentEvent::Response(message), .. } => {
             is_tool_event(message)
         }
@@ -267,7 +293,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         task: String,
         ctx: &ToolCallContext,
         conversation_id: ConversationId,
-        thread: Option<ThreadId>,
+        thread: Option<AgentThread>,
     ) -> anyhow::Result<ToolOutput> {
         // Execute the request through the ForgeApp
         let app = crate::ForgeApp::new(self.services.clone()).is_subagent(true);
@@ -344,7 +370,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         task: String,
         ctx: &ToolCallContext,
         conversation_id: ConversationId,
-        thread: Option<ThreadId>,
+        thread: Option<AgentThread>,
     ) -> anyhow::Result<ToolOutput> {
         // Collect responses from the agent
         let mut output = String::new();
@@ -408,7 +434,8 @@ mod tests {
 
     use forge_config::ForgeConfig;
     use forge_domain::{
-        ChatCompletionMessage, Content, FinishReason, ProviderId, ToolCallFull, ToolResult, Usage,
+        Category, ChatCompletionMessage, Content, FinishReason, OutputDisplay, ProviderId,
+        ThreadId, ToolCallFull, ToolResult, Usage,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -484,6 +511,16 @@ mod tests {
             .tools(vec![ToolName::new("task"), ToolName::new("shell")])
     }
 
+    fn config() -> ForgeConfig {
+        ForgeConfig::default()
+            .fork_subagent(true)
+            .max_parallel_file_reads(1usize)
+            .tool_timeout_secs(60u64)
+            .max_stdout_prefix_lines(10usize)
+            .max_stdout_suffix_lines(10usize)
+            .max_stdout_line_chars(100usize)
+    }
+
     /// Services with a main agent, a helper, and an agent that cannot start.
     fn services() -> Parts {
         let mut offline = agent(AgentId::new("offline"));
@@ -494,16 +531,9 @@ mod tests {
                 agent(AgentId::new("helper")),
                 offline,
             ])
-            .config(
-                ForgeConfig::default()
-                    .fork_subagent(true)
-                    .max_parallel_file_reads(1usize)
-                    .tool_timeout_secs(60u64)
-                    .max_stdout_prefix_lines(10usize)
-                    .max_stdout_suffix_lines(10usize)
-                    .max_stdout_line_chars(100usize),
-            )
+            .config(config())
             .pieces(vec!["one\n", "two\n"])
+            .exit_code(0)
     }
 
     fn call(name: &str, arguments: serde_json::Value) -> Reply {
@@ -550,7 +580,12 @@ mod tests {
             match response {
                 ChatResponse::TaskMessage { content: ChatResponseContent::ToolInput(title) } => {
                     let task = title.sub_title.unwrap_or_default();
-                    format!("title {} {task}", title.title)
+                    let kind = match title.category {
+                        Category::Error => "failed",
+                        Category::Completion => "completed",
+                        _ => "title",
+                    };
+                    format!("{kind} {} {task}", title.title)
                 }
                 ChatResponse::TaskMessage { content } => format!("text {}", content.as_str()),
                 ChatResponse::TaskReasoning { content } => format!("reasoning {content}"),
@@ -560,9 +595,10 @@ mod tests {
                 ChatResponse::GenerationSpeed { .. } => "speed".to_string(),
                 ChatResponse::SubagentGenerationSpeed { .. } => "subagent speed".to_string(),
                 ChatResponse::SubagentFinished { .. } => "subagent finished".to_string(),
-                ChatResponse::ToolCallStart { tool_call, notifier } => {
+                ChatResponse::ToolCallStart { tool_call, notifier, has_title } => {
                     notifier.notify_one();
-                    format!("start {}", tool_call.name)
+                    let kind = if has_title { "wait" } else { "start" };
+                    format!("{kind} {}", tool_call.name)
                 }
                 ChatResponse::ToolCallEnd(result) => format!("end {}", result.name),
                 ChatResponse::RetryAttempt { .. } => "retry".to_string(),
@@ -586,11 +622,19 @@ mod tests {
         }
     }
 
+    fn detached() -> AgentThread {
+        AgentThread::new(ThreadId::generate()).is_detached(true)
+    }
+
+    fn attached() -> AgentThread {
+        AgentThread::new(ThreadId::generate())
+    }
+
     /// Runs the prompt for the main agent. Returns the events and the
     /// results of its tool calls.
     async fn run(
         services: &TestServices,
-        thread: Option<ThreadId>,
+        thread: Option<AgentThread>,
     ) -> (Vec<String>, Vec<ToolResult>) {
         let conversation = Conversation::generate().title("test".to_string());
         services
@@ -601,7 +645,7 @@ mod tests {
         request.thread = thread;
         let mut shown = Shown::default();
         if let Some(thread) = thread {
-            shown.threads.insert(thread, "main".to_string());
+            shown.threads.insert(thread.id, "main".to_string());
         }
 
         let app = crate::ForgeApp::new(Arc::new(services.clone()));
@@ -659,7 +703,7 @@ mod tests {
     async fn test_task_sends_every_event_with_its_thread() {
         let fixture = with_command(task("helper", &["look"]));
 
-        let (actual, _) = run(&fixture, Some(ThreadId::generate())).await;
+        let (actual, _) = run(&fixture, Some(detached())).await;
 
         let expected = [
             &MAIN_CALL[..],
@@ -690,7 +734,7 @@ mod tests {
     async fn test_fork_sends_every_event_with_its_thread() {
         let fixture = with_command(fork(&["look"]));
 
-        let (actual, _) = run(&fixture, Some(ThreadId::generate())).await;
+        let (actual, _) = run(&fixture, Some(detached())).await;
 
         let expected = [
             &MAIN_CALL[..],
@@ -748,11 +792,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_only_commands_of_subagents_with_a_thread_send_their_output() {
-        let thread = Some(ThreadId::generate());
+    async fn test_only_commands_of_detached_subagents_send_their_output() {
+        let thread = Some(detached());
         let fixture = [
             (thread, shell()),
             (None, task("helper", &["look"])),
+            (Some(attached()), task("helper", &["look"])),
             (thread, task("helper", &["look"])),
             (thread, fork(&["look"])),
         ];
@@ -764,7 +809,69 @@ mod tests {
             actual.extend(services.has_sender());
         }
 
-        let expected = vec![false, false, true, true];
+        let expected = vec![false, false, false, true, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_a_thread_counts_the_agents_above_it() {
+        let fixture = detached();
+
+        let actual = fixture.child().child();
+
+        let expected = AgentThread { id: actual.id, depth: 2, is_detached: true };
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_attached_subagents_send_a_part_of_their_events_with_the_thread() {
+        let fixture = TestServices::new(
+            services()
+                .replies("main prompt", [task("helper", &["look"]), answer("done")])
+                .replies("look", [task("helper", &["deeper"]), answer("found")])
+                .replies("deeper", [shell(), answer("deep")]),
+        );
+
+        let (actual, _) = run(&fixture, Some(attached())).await;
+
+        let expected = [
+            &MAIN_CALL[..],
+            &[
+                "[look] started agent helper by main",
+                "[look] subagent context",
+                "[look] subagent speed",
+                "[deeper] started agent helper by look",
+                "[deeper] subagent context",
+                "[deeper] subagent speed",
+                "[deeper] start shell",
+                "[deeper] title Execute [bash] ls",
+                "[deeper] end shell",
+                "[deeper] subagent context",
+                "[deeper] subagent speed",
+                "[deeper] subagent finished",
+                "[deeper] finished false",
+                "[look] subagent context",
+                "[look] subagent speed",
+                "[look] subagent finished",
+                "[look] finished false",
+            ],
+            &MAIN_ANSWER,
+        ]
+        .concat();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_only_threads_get_the_output_of_a_tool() {
+        let output = || ChatResponse::TaskMessage {
+            content: ChatResponseContent::ToolOutput("a".to_string()),
+        };
+        let fixture = [None, Some(attached()), Some(detached())];
+
+        let actual =
+            fixture.map(|thread| forwarded(output(), thread, ConversationId::generate()).is_some());
+
+        let expected = [false, true, true];
         assert_eq!(actual, expected);
     }
 
@@ -777,7 +884,7 @@ mod tests {
                 .replies("deeper", [shell(), answer("deep")]),
         );
 
-        let (actual, _) = run(&fixture, Some(ThreadId::generate())).await;
+        let (actual, _) = run(&fixture, Some(detached())).await;
 
         let expected = [
             &MAIN_CALL[..],
@@ -836,7 +943,7 @@ mod tests {
 
         let mut actual = Vec::new();
         for services in fixture {
-            let (events, results) = run(&services, Some(ThreadId::generate())).await;
+            let (events, results) = run(&services, Some(detached())).await;
             let is_error = results.iter().all(ToolResult::is_error);
             actual.push((of_thread(&events, "look"), is_error));
         }
@@ -920,7 +1027,7 @@ mod tests {
             .replies("look", [shell()])
             .agent(agent(AgentId::new("limited")).max_requests_per_turn(1usize));
 
-        let (events, _) = run(&TestServices::new(fixture), Some(ThreadId::generate())).await;
+        let (events, _) = run(&TestServices::new(fixture), Some(detached())).await;
         let actual = of_thread(&events, "look").split_off(9);
 
         let expected = ["end shell", "interrupt", "finished true"];
@@ -952,10 +1059,131 @@ mod tests {
         ];
 
         for services in fixture {
-            let (_, actual) = run(&services(), Some(ThreadId::generate())).await;
+            let (_, actual) = run(&services(), Some(detached())).await;
+            let (_, attached) = run(&services(), Some(attached())).await;
             let (_, expected) = run(&services(), None).await;
             assert_eq!(texts(&actual), texts(&expected));
+            assert_eq!(texts(&attached), texts(&expected));
         }
+    }
+
+    fn layout_services() -> Parts {
+        services().config(config().tool_layout(true))
+    }
+
+    #[tokio::test]
+    async fn test_layout_shows_how_a_command_failed() {
+        let fixture = [
+            (Some(0), None),
+            (Some(101), Some("failed Execute exit code 101")),
+            (None, Some("failed Execute ended by a signal")),
+        ];
+
+        for (exit_code, failure) in fixture {
+            let new = |parts: Parts| {
+                let replies = [shell(), answer("done")];
+                TestServices::new(parts.exit_code(exit_code).replies("main prompt", replies))
+            };
+            let (actual, results) = run(&new(layout_services()), Some(attached())).await;
+            let (default, default_results) = run(&new(services()), Some(attached())).await;
+
+            let expected = |shown: &[&'static str]| {
+                let call = ["start shell", "title Execute [bash] ls"];
+                [&MAIN_CALL[..], &call, shown, &["end shell"], &MAIN_ANSWER].concat()
+            };
+            let shown: Vec<_> = ["wait shell"].into_iter().chain(failure).collect();
+            assert_eq!(actual, expected(&shown));
+            assert_eq!(default, expected(&[]));
+            assert_eq!(texts(&results), texts(&default_results));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_layout_shows_failed_tasks_of_the_main_agent() {
+        let new = |parts: Parts, start| {
+            TestServices::new(
+                parts
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("look", [Err("no connection")]),
+            )
+        };
+        let fixture = [
+            (
+                task("helper", &["look"]),
+                "failed HELPER [Agent] no connection",
+            ),
+            (fork(&["look"]), "failed WISSETTY [Fork] no connection"),
+        ];
+
+        for (start, failure) in fixture {
+            let mut actual = Vec::new();
+            let mut shown_texts = Vec::new();
+            for (parts, thread) in [
+                (layout_services(), attached()),
+                (layout_services(), detached()),
+                (services(), attached()),
+            ] {
+                let (events, results) = run(&new(parts, start.clone()), Some(thread)).await;
+                let failures = events.into_iter().filter(|event| event.contains("failed "));
+                actual.push(failures.collect::<Vec<_>>());
+                let texts = texts(&results).into_iter();
+                shown_texts.push(texts.map(|(_, text)| text.to_string()).collect::<Vec<_>>());
+            }
+
+            let failure = vec![failure.to_string()];
+            let expected = vec![failure.clone(), failure, vec![]];
+            assert_eq!(actual, expected);
+            assert_eq!(shown_texts, vec![shown_texts[0].clone(); 3]);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_layout_shows_failures_of_nested_agents() {
+        let mut actual = Vec::new();
+        for thread in [attached(), detached()] {
+            let services = TestServices::new(
+                layout_services()
+                    .replies("main prompt", [task("helper", &["look"]), answer("done")])
+                    .replies("look", [task("helper", &["deeper"]), answer("found")])
+                    .replies("deeper", [Err("no connection")]),
+            );
+            let (events, _) = run(&services, Some(thread)).await;
+            let failure = "[look] failed HELPER [Agent] no connection";
+            actual.push(events.iter().any(|event| event == failure));
+        }
+
+        let expected = vec![true, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_layout_decides_how_output_is_shown() {
+        let nested = || task("helper", &["look"]);
+        let fixture = [
+            (services(), None, shell()),
+            (layout_services(), None, shell()),
+            (layout_services(), Some(attached()), nested()),
+            (layout_services(), Some(detached()), nested()),
+        ];
+
+        let mut actual = Vec::new();
+        for (parts, thread, start) in fixture {
+            let services = TestServices::new(
+                parts
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("look", [shell(), answer("found")]),
+            );
+            run(&services, thread).await;
+            actual.extend(services.displays());
+        }
+
+        let expected = vec![
+            OutputDisplay::Plain,
+            OutputDisplay::Indented { depth: 0 },
+            OutputDisplay::Indented { depth: 1 },
+            OutputDisplay::Plain,
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
@@ -971,7 +1199,7 @@ mod tests {
                 .replies("read", [answer("known")]),
         );
 
-        let (events, _) = run(&fixture, Some(ThreadId::generate())).await;
+        let (events, _) = run(&fixture, Some(detached())).await;
         let actual = ["look", "read"].map(|task| of_thread(&events, task));
 
         let expected = [
