@@ -30,11 +30,11 @@ tool_layout = true
   I compare the two places first.
   Then I run the tests again.
 
-● Execute  cargo test                                      20:27:30
+● Execute  cargo test
   │ error: test failed
   ✗ exit code 101
 
-● Search  'read_token' in src                              20:27:52
+● Search  'read_token' in src
   │ 7 matches in 2 files
   │ src/parser.rs:12  let token = read_token(input);
   │ src/parser.rs:40  let next = read_token(input);
@@ -44,14 +44,21 @@ tool_layout = true
   │ src/lexer.rs:58  let empty = read_token("");
   │ … +1 line
 
-● SAGE #1 [Agent]                                          20:28:02
+● SAGE #1 [Agent]
   │ Compare the two parsers
   │ and list the differences.
 
-  ● Read  src/parser.rs                                    20:28:04
+  ● Read  src/parser.rs
+
+The parser reads the token only once now.
+
+● Finished in 2m 5s  2026-12-31 20:27:30 – 20:29:35
+  │ 5f0c7a52-3c1e-4a77-9d0b-6a1f0a2b8c11
 ```
 
-- The header has the name of the tool in bold, its parameters and the time. Parameters that do not fit continue below it.
+- The header has the name of the tool in bold and its parameters. Parameters that do not fit continue below it. Only the [agent view](agent-view.md) also shows the time of each call.
+- The end of the turn shows how long it took, when it started and ended, and the id of the conversation. The end has a date only if it is on another day.
+- `wissetty conversation info <id>` and the preview in the list of `:conversations` start with the time when the conversation was created, when its last turn started and when it was saved last.
 - An empty line stands above each header.
 - Output stands behind `│`. The agent gets it without this sign.
 - `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.

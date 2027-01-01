@@ -29,8 +29,7 @@ fn task(tasks: &[&str]) -> Reply {
     )])
 }
 
-/// Returns the rows from the first call to the answer, with `TIME` instead of
-/// the time at the end of a header
+/// Returns the rows from the first call to the answer
 fn turn(fixture: &Terminal, options: &[&str]) -> String {
     fixture.wait_for_text("Finished");
     let arguments = [
@@ -44,14 +43,8 @@ fn turn(fixture: &Terminal, options: &[&str]) -> String {
         .map(str::trim_end)
         .skip_while(|row| !row.contains("Execute"))
         .take_while(|row| !row.contains("Finished"))
-        .map(|row| match row.rsplit_once("  ") {
-            Some((start, end)) if end.matches(':').count() == 2 => {
-                format!("{} TIME", start.trim_end())
-            }
-            _ => row.to_string(),
-        })
         .collect();
-    rows.join("\n")
+    rows.join("\n").trim_end().to_string()
 }
 
 #[test]
@@ -72,15 +65,15 @@ fn test_command_of_a_subagent_reads_an_answer() {
     fixture.line("sun");
     let actual = turn(&fixture, &[]);
 
-    let expected = r#"● Execute  echo one; echo two >&2; exit 3 TIME
+    let expected = r#"● Execute  echo one; echo two >&2; exit 3
   │ one
   │ two
   ✗ exit code 3
 
-● WISSETTY #1 [Agent] TIME
+● WISSETTY #1 [Agent]
   │ Look around
 
-  ● Execute  printf 'name? '; read -r name; printf "\ngot-$name"; false TIME
+  ● Execute  printf 'name? '; read -r name; printf "\ngot-$name"; false
     │ name? sun
 
     │ got-sun
@@ -126,10 +119,10 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
         view.contains("\n  │ hidden\n  ✗ exit code 3\n\n●"),
         "{view}"
     );
-    let expected = "● Execute  echo one TIME
+    let expected = "● Execute  echo one
   │ one
 
-● WISSETTY #1 [Agent] TIME
+● WISSETTY #1 [Agent]
   │ Look around
 
 Answer of main";
@@ -156,10 +149,10 @@ fn test_search_shows_its_hits() {
     fixture.prompt("start");
     let actual = turn(&fixture, &[]);
 
-    let expected = "● Execute  echo one TIME
+    let expected = "● Execute  echo one
   │ one
 
-● Search  'sun' in . TIME
+● Search  'sun' in .
   │ 2 matches in 1 file
   │ a.txt:2  the sun
   │ a.txt:3  sun
@@ -193,10 +186,10 @@ fn test_message_of_the_user_has_its_own_header() {
     drop(script);
     let actual = turn(&fixture, &[]);
 
-    let expected = "● Execute  echo one TIME
+    let expected = "● Execute  echo one
   │ one
 
-❯ You · Delivered  use tabs TIME
+❯ You · Delivered  use tabs
 
 Answer of main";
     assert_eq!(actual, expected);
@@ -214,7 +207,7 @@ fn test_layout_without_colors() {
     fixture.prompt("start");
     let actual = turn(&fixture, &["-e"]);
 
-    let expected = "● Execute  echo one; exit 3 TIME
+    let expected = "● Execute  echo one; exit 3
   │ one
   ✗ exit code 3
 

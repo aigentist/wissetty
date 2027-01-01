@@ -15,11 +15,12 @@ use crate::agent_threads::{
     AgentNumbers, Cleaner, TextAction, agent_name, clean, numbered_title, one_line,
 };
 use crate::agent_view::{WrapMode, wrap_all};
+use crate::utils::{format_duration, format_period};
 
 /// Lines of a prompt that are shown without `--verbose`.
 const MAX_LINES: usize = 3;
 /// On a wide terminal the time would stand too far from the name.
-const MAX_WIDTH: usize = 100;
+const MAX_WIDTH_WITH_TIME: usize = 100;
 const MIN_PARAMETER_WIDTH: usize = 12;
 const MAX_STYLE_SIZE: usize = 256;
 const RESET_STYLE: &str = "\x1b[0m";
@@ -39,12 +40,12 @@ fn hidden_lines(count: usize) -> String {
 pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
     // The layout leaves the last column free, which `width` does not contain
     let columns = width + 1;
-    let mut layout = ToolLayout::default();
+    let mut layout = ToolLayout::default().time(Some(title.timestamp));
     let is_failure = matches!(title.category, Category::Error | Category::Blocked);
     let text = match title.header.clone() {
         Some(mut header) if header.kind == CallKind::Agent && !is_failure => {
             let task = header.parameters.take().unwrap_or_default();
-            layout.start_agent(0, header, &task, columns, title.timestamp)
+            layout.start_agent(0, header, &task, columns)
         }
         _ => layout.show_title(None, title, columns),
     };
@@ -94,6 +95,10 @@ pub struct ToolLayout {
     with_colors: bool,
     /// Whether the agent view shows the calls of the subagents.
     has_agent_view: bool,
+    /// When the turn has started.
+    started_at: DateTime<Utc>,
+    /// The time at the end of each header, if they have one.
+    time: Option<DateTime<Utc>>,
     #[setters(skip)]
     subagents: HashMap<ThreadId, Subagent>,
     #[setters(skip)]
@@ -118,6 +123,8 @@ impl Default for ToolLayout {
             is_verbose: false,
             with_colors: colored::control::SHOULD_COLORIZE.should_colorize(),
             has_agent_view: false,
+            started_at: Utc::now(),
+            time: None,
             subagents: HashMap::new(),
             numbers: AgentNumbers::default(),
             calls: HashMap::new(),
@@ -141,13 +148,7 @@ impl ToolLayout {
     ///
     /// * `event` - The event of the main agent or of a subagent
     /// * `width` - Columns of the terminal
-    /// * `now` - The current time
-    pub fn show(
-        &mut self,
-        event: &ChatResponse,
-        width: usize,
-        now: DateTime<Utc>,
-    ) -> Option<String> {
+    pub fn show(&mut self, event: &ChatResponse, width: usize) -> Option<String> {
         match event {
             ChatResponse::Subagent { thread, event } => match event {
                 SubagentEvent::Started { parent, agent, task, is_fork } => {
@@ -155,7 +156,7 @@ impl ToolLayout {
                     let title = numbered_title(agent, &number, *is_fork);
                     let depth = self.subagents.get(parent).map_or(0, |parent| parent.depth);
                     let header = CallHeader::new(CallKind::Agent, title);
-                    let text = self.start_agent(depth, header, task, width, now);
+                    let text = self.start_agent(depth, header, task, width);
                     let name = format!("{} {number}", agent_name(agent));
                     self.subagents
                         .insert(*thread, Subagent { depth: depth + 1, name });
@@ -172,6 +173,26 @@ impl ToolLayout {
             },
             event => self.show_event(None, event, width),
         }
+    }
+
+    /// Returns the last header of the turn: how long it took, when it started
+    /// and ended, and the id of its conversation.
+    ///
+    /// # Arguments
+    ///
+    /// * `id` - The id of the conversation
+    /// * `now` - The current time
+    /// * `width` - Columns of the terminal
+    pub fn finish(&mut self, id: &str, now: DateTime<Utc>, width: usize) -> String {
+        let duration = (now - self.started_at).to_std().unwrap_or_default();
+        let name = format!("Finished in {}", format_duration(duration));
+        let header =
+            CallHeader::new(CallKind::Read, name).parameters(format_period(self.started_at, now));
+        let look = Look::new("●", Color::Cyan);
+        let (line, rest) = self.header_line(0, look, &header, None, width);
+        let mut text = format!("{}{line}", self.gap());
+        push_details(&mut text, 0, rest.iter().map(String::as_str).chain([id]));
+        text
     }
 
     fn show_event(
@@ -211,12 +232,11 @@ impl ToolLayout {
         header: CallHeader,
         task: &str,
         width: usize,
-        now: DateTime<Utc>,
     ) -> String {
         self.follows_call = true;
         let look = Look::of(header.kind);
         let mut text = self.gap().to_string();
-        text.push_str(&self.header_line(depth, look, &header, None, width, now).0);
+        text.push_str(&self.header_line(depth, look, &header, None, width).0);
 
         let task = clean(task, false);
         let mut rows = wrap_all(task.trim(), detail_width(depth, width), WrapMode::Words);
@@ -281,7 +301,7 @@ impl ToolLayout {
         };
         let mut text = self.gap().to_string();
         let agent = self.agent_label(source);
-        let (line, rest) = self.header_line(depth, look, &header, agent, width, title.timestamp);
+        let (line, rest) = self.header_line(depth, look, &header, agent, width);
         text.push_str(&line);
         let rest: Vec<_> = rest.iter().map(|row| self.paint(row, look.text)).collect();
         push_details(&mut text, depth, rest.iter().map(String::as_str));
@@ -321,7 +341,7 @@ impl ToolLayout {
             if let Some(header) = header {
                 let agent = name.filter(|name| *name != header.name);
                 let look = Look::of(header.kind);
-                let (line, _) = self.header_line(depth, look, &header, agent, width, Utc::now());
+                let (line, _) = self.header_line(depth, look, &header, agent, width);
                 text = format!("{}{line}\n", self.gap());
                 self.last_header = Some(source);
             }
@@ -361,16 +381,22 @@ impl ToolLayout {
         header: &CallHeader,
         agent: Option<String>,
         width: usize,
-        time: DateTime<Utc>,
     ) -> (String, Vec<String>) {
-        let columns = width.saturating_sub(1).min(MAX_WIDTH);
+        let mut columns = width.saturating_sub(1);
+        let mut time_width = 0;
+        let time = self
+            .time
+            .map(|time| time.with_timezone(&Local).format("%H:%M:%S").to_string());
+        if let Some(time) = &time {
+            columns = columns.min(MAX_WIDTH_WITH_TIME);
+            time_width = time.len() + 2;
+        }
         let indent = "  ".repeat(depth);
         let agent = agent.map(|agent| format!("{agent} · ")).unwrap_or_default();
         let name = one_line(&header.name);
-        let time = time.with_timezone(&Local).format("%H:%M:%S").to_string();
 
         let used = console::measure_text_width(&format!("{indent}{} {agent}{name}", look.sign));
-        let free = columns.saturating_sub(used + time.len() + 4);
+        let free = columns.saturating_sub(used + 2 + time_width);
         let parameters = header.parameters.as_deref().unwrap_or_default();
         let (first, rest) = split_parameters(parameters, free, detail_width(depth, width));
 
@@ -379,16 +405,16 @@ impl ToolLayout {
         } else {
             format!("  {}", self.paint(&first, look.text))
         };
-        let padding = columns
-            .saturating_sub(used + console::measure_text_width(&first) + time.len())
-            .max(2);
-        let line = format!(
-            "{indent}{} {agent}{}{first}{}{}",
+        let mut line = format!(
+            "{indent}{} {agent}{}{first}",
             self.paint(look.sign, look.color.normal()),
             self.paint(&name, look.name),
-            " ".repeat(padding),
-            self.paint(&time, Style::new().dimmed()),
         );
+        if let Some(time) = time {
+            let used = used + console::measure_text_width(&first) + time.len();
+            line.push_str(&" ".repeat(columns.saturating_sub(used).max(2)));
+            line.push_str(&self.paint(&time, Style::new().dimmed()));
+        }
         (line, rest)
     }
 
@@ -533,29 +559,14 @@ mod tests {
 
     const WIDTH: usize = 61;
 
-    fn now() -> DateTime<Utc> {
-        Local::now()
-            .date_naive()
-            .and_hms_opt(20, 26, 46)
-            .unwrap()
-            .and_local_timezone(Local)
-            .unwrap()
-            .to_utc()
-    }
-
     fn title(kind: CallKind, name: &str, parameters: &str) -> ChatResponse {
         TitleFormat::debug("old")
             .header(CallHeader::new(kind, name).parameters(parameters))
-            .timestamp(now())
             .into()
     }
 
     fn failure(kind: CallKind, name: &str, reason: &str) -> ChatResponse {
-        TitleFormat::error(name)
-            .sub_title(reason)
-            .kind(kind)
-            .timestamp(now())
-            .into()
+        TitleFormat::error(name).sub_title(reason).kind(kind).into()
     }
 
     fn output(text: &str) -> ChatResponse {
@@ -597,7 +608,7 @@ mod tests {
     fn show(mut layout: ToolLayout, events: impl IntoIterator<Item = ChatResponse>) -> String {
         events
             .into_iter()
-            .filter_map(|event| layout.show(&event, WIDTH, now()))
+            .filter_map(|event| layout.show(&event, WIDTH))
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -614,14 +625,14 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● Read  src/auth.rs                                 20:26:46
+● Read  src/auth.rs
 
-● search                                            20:26:46
+● search
   │ first
   │
   │   second
 
-● Read  src/lib.rs                                  20:26:46";
+● Read  src/lib.rs";
         assert_eq!(actual, expected);
     }
 
@@ -636,10 +647,9 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● Execute  cargo test -p forge_app                  20:26:46
-  │ --all-features -- --nocapture one two
-  │   echo done"
-            .replacen("forge_app  ", "forge_app …", 1);
+● Execute  cargo test -p forge_app --all-features -- …
+  │ --nocapture one two
+  │   echo done";
         assert_eq!(actual, expected);
     }
 
@@ -655,7 +665,7 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● Execute  cargo test                               20:26:46
+● Execute  cargo test
   ✗ exit code 101";
         assert_eq!(actual, expected);
     }
@@ -672,9 +682,9 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● Read  a.rs                                        20:26:46
+● Read  a.rs
 
-✗ patch  not found                                  20:26:46";
+✗ patch  not found";
         assert_eq!(actual, expected);
     }
 
@@ -682,13 +692,12 @@ mod tests {
     fn test_blocked_call_shows_the_reason() {
         let fixture = TitleFormat::error("old")
             .header(CallHeader::new(CallKind::Run, "Execute").parameters("rm a"))
-            .category(Category::Blocked)
-            .timestamp(now());
+            .category(Category::Blocked);
 
         let actual = show(plain(), [fixture.into(), output("Not allowed")]);
 
         let expected = "\
-⊘ Execute  rm a                                     20:26:46
+⊘ Execute  rm a
   │ Not allowed";
         assert_eq!(actual, expected);
     }
@@ -711,23 +720,23 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● CODE_REVIEWER #1 [Agent]                          20:26:46
+● CODE_REVIEWER #1 [Agent]
   │ one
   │ two
   │ three
   │ … +2 lines
 
-  ● Read  a.rs                                      20:26:46
+  ● Read  a.rs
 
-  ● HELPER #1.1 [Agent]                             20:26:46
+  ● HELPER #1.1 [Agent]
     │ Look
 
-    ● HELPER #1.1 · Read  b.rs                      20:26:46
+    ● HELPER #1.1 · Read  b.rs
 
-  ● search                                          20:26:46
+  ● search
     │ found
 
-✗ CODE_REVIEWER [Agent]  no connection              20:26:46";
+✗ CODE_REVIEWER [Agent]  no connection";
         assert_eq!(actual, expected);
     }
 
@@ -736,7 +745,7 @@ mod tests {
         let [main, a, b] = [(); 3].map(|_| ThreadId::generate());
         let mut fixture = plain();
         for event in [started(a, main, "a", "x"), started(b, main, "b", "y")] {
-            fixture.show(&event, WIDTH, now());
+            fixture.show(&event, WIDTH);
         }
         let events = [
             within(a, title(CallKind::Run, "Execute", "make")),
@@ -747,11 +756,11 @@ mod tests {
         let actual = show(fixture, events);
 
         let expected = "
-  ● A #1 · Execute  make                            20:26:46
+  ● A #1 · Execute  make
 
-  ● B #2 · Read  b.rs                               20:26:46
+  ● B #2 · Read  b.rs
 
-  ✗ A #1 · Execute  exit code 2                     20:26:46";
+  ✗ A #1 · Execute  exit code 2";
         assert_eq!(actual, expected);
     }
 
@@ -769,19 +778,19 @@ mod tests {
         let actual = show(plain().has_agent_view(true), fixture);
 
         let expected = "\
-● MUSE #1 [Agent]                                   20:26:46
+● MUSE #1 [Agent]
   │ Security
 
-● MUSE #2 [Agent]                                   20:26:46
+● MUSE #2 [Agent]
   │ Speed
 
-  ● SAGE #2.1 [Agent]                               20:26:46
+  ● SAGE #2.1 [Agent]
     │ Benchmarks
 
-  ● SAGE #1.1 [Agent]                               20:26:46
+  ● SAGE #1.1 [Agent]
     │ Network
 
-  ● SAGE #1.2 [Agent]                               20:26:46
+  ● SAGE #1.2 [Agent]
     │ Secrets";
         assert_eq!(actual, expected);
     }
@@ -796,18 +805,15 @@ mod tests {
             within(a, title(CallKind::Mcp, "search", "query")),
             within(b, title(CallKind::Read, "Read", "b.rs")),
         ] {
-            fixture.show(&event, WIDTH, now());
+            fixture.show(&event, WIDTH);
         }
 
-        let actual = fixture
-            .show(&within(a, output("found")), WIDTH, now())
-            .unwrap();
+        let actual = fixture.show(&within(a, output("found")), WIDTH).unwrap();
 
-        let actual = actual
-            .lines()
-            .map(|line| line.get(..21).unwrap_or(line).trim_end());
-        let expected = ["", "  ● A #1 · search", "    │ found"];
-        assert_eq!(actual.collect::<Vec<_>>(), expected);
+        let expected = "
+  ● A #1 · search
+    │ found";
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -824,10 +830,10 @@ mod tests {
             answer("b"),
             answer("c"),
         ]
-        .map(|event| fixture.show(&event, WIDTH, now()).map(|text| text.len()));
+        .map(|event| fixture.show(&event, WIDTH));
 
-        let expected = [None, Some(1 + WIDTH + 1), Some(0), None];
-        assert_eq!(actual, expected);
+        let expected = [None, Some("\n● Read  a.rs"), Some(""), None];
+        assert_eq!(actual.each_ref().map(Option::as_deref), expected);
     }
 
     #[test]
@@ -844,8 +850,7 @@ mod tests {
     #[test]
     fn test_message_of_the_user_is_no_call() {
         let message = TitleFormat::info("Queued")
-            .sub_title("use tabs, not spaces, and add a test for it")
-            .timestamp(now())
+            .sub_title("use tabs, not spaces, and add a test for it, please")
             .kind(CallKind::User);
         let fixture = [
             title(CallKind::Run, "Execute", "ls"),
@@ -855,22 +860,14 @@ mod tests {
 
         let actual = show(plain(), fixture);
 
-        let expected = format!(
-            "\
-● Execute  ls                                       20:26:46
+        let expected = "\
+● Execute  ls
 
-❯ You · Queued  use tabs, not spaces, and add a …   20:26:46
-  │ test for it
+❯ You · Queued  use tabs, not spaces, and add a test for …
+  │ it, please
 
-● Execute                                           {}
-  │ one",
-            actual
-                .lines()
-                .rev()
-                .nth(1)
-                .and_then(|line| line.split_whitespace().last())
-                .unwrap()
-        );
+● Execute
+  │ one";
         assert_eq!(actual, expected);
     }
 
@@ -878,16 +875,12 @@ mod tests {
     fn test_message_of_the_user_stands_out() {
         let fixture = [TitleFormat::info("Delivered")
             .sub_title("use tabs")
-            .timestamp(now())
             .kind(CallKind::User)
             .into()];
 
         let actual = show(ToolLayout::default().with_colors(true), fixture);
 
-        let expected = format!(
-            "\x1b[39m❯\x1b[0m \x1b[1;7mYou · Delivered\x1b[0m  \x1b[1muse tabs\x1b[0m{}\x1b[2m20:26:46\x1b[0m",
-            " ".repeat(25)
-        );
+        let expected = "\x1b[39m❯\x1b[0m \x1b[1;7mYou · Delivered\x1b[0m  \x1b[1muse tabs\x1b[0m";
         assert_eq!(actual, expected);
     }
 
@@ -900,10 +893,26 @@ mod tests {
 
         let actual = show(ToolLayout::default().with_colors(true), fixture);
 
-        let expected = format!(
-            "\x1b[32m●\x1b[0m \x1b[1mCreate\x1b[0m  a.rs{}\x1b[2m20:26:46\x1b[0m\n  │ \x1b[31mone\x1b[0m\n  │ \x1b[31mtwo\x1b[0m",
-            " ".repeat(38)
-        );
+        let expected = "\x1b[32m●\x1b[0m \x1b[1mCreate\x1b[0m  a.rs\n  │ \x1b[31mone\x1b[0m\n  │ \x1b[31mtwo\x1b[0m";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_end_of_the_turn_shows_its_time() {
+        let start = chrono::NaiveDate::from_ymd_opt(2026, 12, 31)
+            .and_then(|date| date.and_hms_opt(20, 26, 46))
+            .unwrap()
+            .and_local_timezone(Local)
+            .unwrap()
+            .to_utc();
+        let mut fixture = plain().started_at(start);
+        fixture.show(&title(CallKind::Read, "Read", "a.rs"), WIDTH);
+
+        let actual = fixture.finish("the-id", start + chrono::Duration::seconds(125), WIDTH);
+
+        let expected = "
+● Finished in 2m 5s  2026-12-31 20:26:46 – 20:28:51
+  │ the-id";
         assert_eq!(actual, expected);
     }
 
@@ -919,10 +928,10 @@ mod tests {
         let actual = show(plain(), fixture);
 
         let expected = "\
-● ab  cd                                            20:26:46
+● ab  cd
   │ ef
 
-● A #1 [Agent]                                      20:26:46
+● A #1 [Agent]
   │ gh";
         assert_eq!(actual, expected);
     }

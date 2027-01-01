@@ -64,7 +64,7 @@ use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_
 use crate::title_display::TitleDisplayExt;
 use crate::tool_layout::ToolLayout;
 use crate::tools_display::format_tools;
-use crate::utils::format_duration;
+use crate::utils::{format_date_time, format_duration};
 use crate::{banner, clean_up_terminal, clipboard, terminal_output};
 
 // File-specific constants
@@ -480,6 +480,22 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     layout: Option<ToolLayout>,
     #[allow(dead_code)] // The guard is kept alive by being held in the struct
     _guard: forge_tracker::Guard,
+}
+
+/// Returns when a conversation was created, when its last turn started and when
+/// it was saved last.
+fn conversation_times(conversation: &Conversation) -> Info {
+    let mut info = Info::new().add_title("TIME").add_key_value(
+        "Created",
+        format_date_time(conversation.metadata.created_at),
+    );
+    if let Some(time) = conversation.metrics.started_at {
+        info = info.add_key_value("Last turn", format_date_time(time));
+    }
+    if let Some(time) = conversation.metadata.updated_at {
+        info = info.add_key_value("Updated", format_date_time(time));
+    }
+    info
 }
 
 /// Whether an event is still shown after Ctrl+C. The others only make sense
@@ -4913,6 +4929,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     async fn on_chat(&mut self, mut chat: ChatRequest) -> Result<()> {
+        let started_at = Utc::now();
         self.canvas = None;
         if self.config.inline_images {
             // Before the key listener, which would read the answers of the
@@ -4961,6 +4978,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             ToolLayout::default()
                 .is_verbose(self.cli.verbose)
                 .has_agent_view(has_agent_view)
+                .started_at(started_at)
         });
         if self.layout.is_some() && !has_agent_view {
             chat = chat.thread(AgentThread::new(ThreadId::generate()));
@@ -5021,14 +5039,33 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     fn show_user_message(&mut self, title: TitleFormat) -> Result<()> {
-        let message = title.clone().kind(CallKind::User).into();
+        self.show_turn_title(title.kind(CallKind::User))
+    }
+
+    /// Shows a title that belongs to the running turn.
+    fn show_turn_title(&mut self, title: TitleFormat) -> Result<()> {
+        let message = title.clone().into();
         let text = self
             .layout
             .as_mut()
-            .and_then(|layout| layout.show(&message, term_width(), Utc::now()));
+            .and_then(|layout| layout.show(&message, term_width()));
         match text {
             Some(text) => self.writeln(text),
             None => self.writeln_title(title),
+        }
+    }
+
+    fn show_finished(&mut self) -> Result<()> {
+        let Some(id) = self.state.conversation_id else {
+            return Ok(());
+        };
+        let id = id.into_string();
+        match &mut self.layout {
+            Some(layout) => {
+                let text = layout.finish(&id, Utc::now(), term_width());
+                self.writeln(text)
+            }
+            None => self.writeln_title(TitleFormat::debug("Finished").sub_title(id)),
         }
     }
 
@@ -5317,7 +5354,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let has_layout = self.layout.is_some();
         let message = match &mut self.layout {
             Some(layout) => {
-                if let Some(text) = layout.show(&message, term_width(), Utc::now()) {
+                if let Some(text) = layout.show(&message, term_width()) {
                     writer.finish()?;
                     self.writeln(text)?;
                 }
@@ -5399,7 +5436,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 {
                     writer.finish()?;
                     self.spinner.start(Some("Retrying"))?;
-                    self.writeln_title(TitleFormat::error(cause.as_str()))?;
+                    self.show_turn_title(TitleFormat::error(cause.as_str()))?;
                 }
             }
             ChatResponse::Interrupt { reason } => {
@@ -5415,12 +5452,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     }
                 };
 
-                self.writeln_title(TitleFormat::action(title))?;
+                self.show_turn_title(TitleFormat::action(title))?;
                 let continued = self.should_continue().await?;
-                if !continued && let Some(conversation_id) = self.state.conversation_id {
-                    self.writeln_title(
-                        TitleFormat::debug("Finished").sub_title(conversation_id.into_string()),
-                    )?;
+                if !continued {
+                    self.show_finished()?;
                 }
             }
             ChatResponse::TaskReasoning { content } => {
@@ -5461,11 +5496,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 writer.finish()?;
                 self.spinner.stop(None)?;
                 self.spinner.set_status(Vec::new());
-                if let Some(conversation_id) = self.state.conversation_id {
-                    self.writeln_title(
-                        TitleFormat::debug("Finished").sub_title(conversation_id.into_string()),
-                    )?;
-                }
+                self.show_finished()?;
                 if let Some(format) = self.config.auto_dump.clone() {
                     let html = matches!(format, forge_config::AutoDumpFormat::Html);
                     self.on_dump(html).await?;
@@ -5492,8 +5523,11 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     async fn on_show_conv_info(&mut self, conversation: Conversation) -> anyhow::Result<()> {
         self.spinner.start(Some("Loading Summary"))?;
 
-        let info = Info::default().extend(&conversation);
-        self.writeln(info)?;
+        let mut info = Info::new();
+        if self.config.tool_layout {
+            info = info.extend(conversation_times(&conversation));
+        }
+        self.writeln(info.extend(&conversation))?;
         self.spinner.stop(None)?;
 
         Ok(())
@@ -6016,6 +6050,36 @@ mod tests {
             ["TOKEN", "completion tokens", "200"],
             ["TOKEN", "total tokens", "3200"],
             ["TOKEN", "cost", "$0.0200"],
+        ]
+        .map(|row| row.map(|cell| Some(cell.to_string())).to_vec())
+        .to_vec();
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_conversation_times_have_dates() {
+        let [created, turn, updated] = [1, 2, 3].map(|day| {
+            chrono::NaiveDate::from_ymd_opt(2026, 12, day)
+                .and_then(|date| date.and_hms_opt(20, 26, 46))
+                .unwrap()
+                .and_local_timezone(chrono::Local)
+                .unwrap()
+                .to_utc()
+        });
+        let mut fixture = Conversation::generate();
+        fixture.metadata.created_at = created;
+        fixture.metadata.updated_at = Some(updated);
+        fixture.metrics.started_at = Some(turn);
+
+        let actual = Porcelain::from(&conversation_times(&fixture))
+            .into_long()
+            .skip(1)
+            .into_rows();
+
+        let expected = [
+            ["TIME", "created", "2026-12-01 20:26:46"],
+            ["TIME", "last turn", "2026-12-02 20:26:46"],
+            ["TIME", "updated", "2026-12-03 20:26:46"],
         ]
         .map(|row| row.map(|cell| Some(cell.to_string())).to_vec())
         .to_vec();
