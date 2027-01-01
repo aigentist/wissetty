@@ -569,8 +569,11 @@ mod tests {
 
     #[test]
     fn test_compaction_summary_shows_status_and_every_tool() {
-        use forge_domain::{TaskInput, ToolCallFull, ToolCatalog, ToolResult};
+        use forge_domain::{
+            ConversationId, TaskInput, ToolCallFull, ToolCatalog, ToolOutput, ToolResult,
+        };
 
+        let session = ConversationId::parse("5f0c1f0e-6a52-4c5e-9f6b-0d6d3c1a7b11").unwrap();
         let task = |agent_id: &str| {
             ToolCallFull::from(ToolCatalog::Task(TaskInput {
                 agent_id: agent_id.to_string(),
@@ -623,6 +626,9 @@ mod tests {
             is_error.map(|is_error| {
                 if is_error {
                     result.failure(anyhow::anyhow!("secret output"))
+                } else if call.name.as_str() == "task" {
+                    let output = ToolOutput::ai(session, "secret output").with_session_ids();
+                    result.output(Ok(output))
                 } else {
                     result.success("secret output")
                 }
