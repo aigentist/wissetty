@@ -311,6 +311,16 @@ impl Terminal {
             .map(|(arguments, _)| arguments[3].clone())
             .collect()
     }
+
+    /// Waits until a text was sent to an agent. Returns all of them, or none
+    /// after the time limit.
+    pub fn wait_for_sent(&self) -> Vec<String> {
+        let deadline = Instant::now() + TIME_LIMIT;
+        while self.prompts().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.prompts()
+    }
 }
 
 impl Drop for Terminal {
