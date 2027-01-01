@@ -70,6 +70,8 @@ Use `/login` in the interactive mode and `:login` in ZSH, Bash or PowerShell. Cr
 
 Depending on the provider, the login asks for an API key, opens a page in your browser or shows a code to enter there.
 
+If the browser does not open, for example over SSH, open the address shown in the terminal on your own computer. When the login asks for an authorization code, the address stays visible above the input.
+
 **Google Vertex AI.** Choose Google ADC as the login method and enter the project ID and location. Create the credentials first with the Google Cloud CLI:
 
 ```bash

@@ -305,6 +305,24 @@ fn mcp_server_rows(config: &forge_domain::McpConfig, remote: bool) -> Vec<Select
     rows
 }
 
+const BROWSER_NOT_OPENED: &str =
+    "Could not open the browser, open the address on your own computer.";
+
+/// Describes where to get the authorization code. The input for the code hides
+/// everything printed before it, so the address has to be shown with it.
+///
+/// # Arguments
+/// * `url` - The address of the login page
+/// * `browser_opened` - Whether the browser was started with this address
+fn authorization_description(url: &str, browser_opened: bool) -> String {
+    let address = format!("Please visit: {url}");
+    if browser_opened {
+        address
+    } else {
+        format!("{BROWSER_NOT_OPENED}\n{address}")
+    }
+}
+
 /// Lists what the removal of a worktree loses, short enough to stay visible
 /// above the question. The question covers the full list printed before it.
 ///
@@ -4333,11 +4351,14 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         ))?;
 
         // Try to open browser automatically
-        if let Err(e) = open::that(request.authorization_url.as_str()) {
-            self.writeln_title(TitleFormat::error(format!(
-                "Failed to open browser automatically: {e}"
-            )))?;
-        }
+        let browser_opened = match open::that(request.authorization_url.as_str()) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "Failed to open browser");
+                self.writeln_title(TitleFormat::warning(BROWSER_NOT_OPENED))?;
+                false
+            }
+        };
 
         let code = if let Some(server) = callback_server {
             server.wait_for_code().await?
@@ -4345,6 +4366,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             // Prompt user to paste authorization code
             let code =
                 ForgeWidget::input(format!("Paste the authorization code for {provider_id}"))
+                    .with_description(authorization_description(
+                        request.authorization_url.as_str(),
+                        browser_opened,
+                    ))
                     .prompt()?
                     .ok_or_else(|| anyhow::anyhow!("Authorization code input cancelled"))?;
 
@@ -6208,6 +6233,19 @@ mod tests {
         });
 
         let expected = ["[yes]", "[no]", "[empty]"];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_authorization_description_always_shows_the_address() {
+        let fixture = "https://example.com/authorize?state=abc";
+
+        let actual = [true, false].map(|opened| authorization_description(fixture, opened));
+
+        let expected = [
+            "Please visit: https://example.com/authorize?state=abc".to_string(),
+            format!("{BROWSER_NOT_OPENED}\nPlease visit: https://example.com/authorize?state=abc"),
+        ];
         assert_eq!(actual, expected);
     }
 
