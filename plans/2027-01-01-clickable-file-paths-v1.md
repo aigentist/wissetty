@@ -21,10 +21,10 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 ## Implementation Plan
 
 - [ ] 1. Add an optional absolute `path` to `TitleFormat` in `crates/forge_domain/src/chat_response.rs`, which names the file that the subtitle shows. All constructors leave it empty.
-- [ ] 2. Set it in `crates/forge_app/src/fmt/fmt_input.rs` for Read, Write, Remove, Patch, MultiPatch and Undo, joined to `env.cwd`, and in `crates/forge_app/src/fmt/fmt_output.rs` for PlanCreate. The plan title moves its path from the title to the subtitle, which prints the same text. Escape control characters in the shown path of these titles with the existing `escape_control`. Tests: titles with a relative path, a range and a control character; the existing PlanCreate test changes.
-- [ ] 3. Add `crates/forge_main/src/file_link.rs` with a function that wraps a text in a hyperlink to a path, and one that tells whether links are allowed: on Unix, when stdout is a terminal and colors are on. Add the feature `hostname` of `nix`. Tests: space, `#`, `%`, non-ASCII, escape and bell characters, a host with upper case, a relative path that gives no link.
-- [ ] 4. Use it in `crates/forge_main/src/title_display.rs` around the subtitle, and in `header_line` of `crates/forge_main/src/tool_layout.rs` around each row of the parameters, after the widths are computed. Both get a setter for links, so that tests do not depend on the terminal. Tests: link on and off, and a path that wraps in the clear layout. Depends on 1 and 3.
-- [ ] 5. Try it with the real binary in tmux and Kitty, with both layouts, and with stdout in a pipe and `NO_COLOR`. Add a test with the existing tmux fixture in `crates/forge_main/tests/terminal/` if tmux can show the links in `capture-pane -e`.
+- [ ] 2. Set it in `crates/forge_app/src/fmt/fmt_input.rs` for Read, Write, Remove, Patch, MultiPatch and Undo, made absolute with `absolute_path` from `crates/forge_domain/src/policies/path.rs`, as the executor does, and in `crates/forge_app/src/fmt/fmt_output.rs` for PlanCreate. The plan title moves its path from the title to the subtitle, which prints the same text. Escape control characters in the shown path of these titles with the existing `escape_control`. Tests: titles with a relative path, a range and a control character; the existing PlanCreate test changes.
+- [ ] 3. Add `crates/forge_main/src/file_link.rs` with a function that wraps a text in a hyperlink to a path, and one that tells whether links are allowed: on Unix, when stdout is a terminal and colors are on. Add the feature `hostname` of `nix`. Tests: space, `#`, `%`, non-ASCII, escape and bell characters, a host with upper case, a relative path that gives no link. The check of the colors uses `colored::control`, because `TitleDisplay` always starts with colors on.
+- [ ] 4. Use it in `crates/forge_main/src/title_display.rs` around the subtitle, and in `crates/forge_main/src/tool_layout.rs`, where `show_title` passes the path to `header_line`, around the first row and each further row of the parameters, after the widths are computed. Both get a setter for links, so that tests do not depend on the terminal. Tests: link on and off, and a path that wraps in the clear layout. Depends on 1 and 3.
+- [ ] 5. Try it with the real binary in tmux and Kitty, which are installed here (Ghostty is not), with both layouts, and with stdout in a pipe and `NO_COLOR`. Add a test with the existing tmux fixture in `crates/forge_main/tests/terminal/` if tmux can show the links in `capture-pane -e`.
 - [ ] 6. Describe the links in `docs/usage.md`, including the tmux option `terminal-features` with `hyperlinks`, and the limit in `docs/experimental/agent-view.md`. Record the choice of the host in `docs/decisions/`.
 
 ## Verification Criteria
@@ -43,14 +43,15 @@ Issue #389: the user clicks the path in the line of a tool, such as `Read` or `C
 
 ## Potential Risks and Mitigations
 
-1. **tmux hides links by default**
+1. **tmux hides links, depending on its version and the terminal**
    Mitigation: task 5 finds the needed option, task 6 documents it.
 2. **Ghostty cannot be tried on this machine**
-   Mitigation: its source was read; the pull request says that it was not tried.
+   Mitigation: its source was read; the pull request says that it was not tried and asks for a trial by hand.
 3. **A tmux session on macOS that was started locally and is attached over SSH still writes `localhost`**
-   Mitigation: known limit.
+   Mitigation: known limit. Without `localhost`, no link works in Ghostty on macOS.
+4. **The opener of the desktop may ignore the host, for example GIO on Linux, to which Ghostty passes the address**
+   Mitigation: known limit, documented in task 6. The address names the right host; which program opens it is up to the terminal.
 
 ## Alternative Approaches
 
 1. Find the path in the finished text of the title. Rejected: the text is relative and may contain a range, so the file would be a guess.
-2. `localhost` on every system outside SSH. Rejected: the issue asks for the host name, and only Ghostty on macOS needs the exception.
