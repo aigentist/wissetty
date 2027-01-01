@@ -2722,6 +2722,7 @@ dependencies = [
  "console",
  "crossterm 0.29.0",
  "derive_setters",
+ "nix 0.31.2",
  "nucleo",
  "pretty_assertions",
  "rustyline",

@@ -1,5 +1,11 @@
 use std::collections::BTreeSet;
+#[cfg(unix)]
+use std::fs::File;
+#[cfg(unix)]
+use std::io::IsTerminal;
 use std::io::{self, Write};
+#[cfg(unix)]
+use std::os::fd::AsFd;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -212,6 +218,17 @@ impl TerminalGuard {
     }
 }
 
+/// Opens the terminal that crossterm reads the keys from.
+#[cfg(unix)]
+fn key_terminal() -> io::Result<File> {
+    let stdin = io::stdin();
+    if stdin.is_terminal() {
+        Ok(stdin.as_fd().try_clone_to_owned()?.into())
+    } else {
+        File::open("/dev/tty")
+    }
+}
+
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         let _ = execute!(io::stderr(), Show, DisableMouseCapture);
@@ -291,7 +308,7 @@ impl SelectUiOptions {
     /// # Errors
     ///
     /// Returns an error if terminal setup, event handling, rendering, or
-    /// preview command execution setup fails.
+    /// preview command execution setup fails, or if the terminal is closed.
     pub fn prompt(self) -> anyhow::Result<Option<SelectRow>> {
         let rows = self.rows.clone();
         let selected_raw = run_select_ui(self)?;
@@ -303,7 +320,7 @@ impl SelectUiOptions {
     /// # Errors
     ///
     /// Returns an error if terminal setup, event handling, rendering, or
-    /// preview command execution setup fails.
+    /// preview command execution setup fails, or if the terminal is closed.
     pub fn prompt_multi(self) -> anyhow::Result<Option<Vec<SelectRow>>> {
         let rows = self.rows.clone();
         let selected_raws = run_select_ui_values(self)?;
@@ -321,7 +338,7 @@ impl SelectUiOptions {
 /// # Errors
 ///
 /// Returns an error if terminal setup, event handling, rendering, or preview
-/// command execution setup fails.
+/// command execution setup fails, or if the terminal is closed.
 pub fn run_select_ui(options: SelectUiOptions) -> anyhow::Result<Option<String>> {
     Ok(run_select_ui_values(options)?.and_then(|values| values.into_iter().next()))
 }
@@ -362,6 +379,8 @@ fn run_select_ui_values(options: SelectUiOptions) -> anyhow::Result<Option<Vec<S
     let _ = matcher.tick(50);
 
     let guard = TerminalGuard::enter()?;
+    #[cfg(unix)]
+    let key_terminal = key_terminal()?;
     let mut stderr = io::BufWriter::new(io::stderr());
     let prompt = prompt.unwrap_or_else(|| "❯ ".to_string());
     queue!(stderr, MoveToColumn(0))?;
@@ -615,6 +634,11 @@ fn run_select_ui_values(options: SelectUiOptions) -> anyhow::Result<Option<Vec<S
                 }
                 _ => {}
             }
+        } else {
+            // Without its terminal, crossterm reports no event and no error,
+            // and reads all the time. Not every process gets a signal then.
+            #[cfg(unix)]
+            anyhow::ensure!(key_terminal.is_terminal(), "The terminal was closed");
         }
 
         if preview.is_some() {
@@ -1467,6 +1491,76 @@ mod tests {
         let fixture = "漢字漢字漢";
         let actual = wrap_preview_lines(fixture, 6);
         let expected = vec!["漢字漢".to_string(), "↪ 字漢".to_string()];
+        assert_eq!(actual, expected);
+    }
+
+    /// Runs a test in a copy of the test program, whose terminal is closed when
+    /// the list is open. The copy gets no signal, because it has no controlling
+    /// terminal.
+    #[cfg(unix)]
+    fn run_until_terminal_closes(test: &str) -> anyhow::Result<std::process::ExitStatus> {
+        use std::io::Read;
+        use std::os::unix::process::CommandExt;
+
+        let size = nix::pty::Winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
+        let pty = nix::pty::openpty(Some(&size), None)?;
+        // The copy must not inherit this side, or the terminal stays open. Only
+        // `try_clone` sets close-on-exec.
+        let mut master = std::fs::File::from(pty.master.try_clone()?);
+        drop(pty.master);
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .args(["--exact", test])
+            .env(TERMINAL_CLOSES, "1")
+            .stdin(pty.slave.try_clone()?)
+            .stdout(pty.slave.try_clone()?)
+            .stderr(pty.slave);
+        // SAFETY: setsid may be called between fork and exec
+        unsafe {
+            command.pre_exec(|| Ok(nix::unistd::setsid().map(|_| ())?));
+        }
+        let mut child = command.spawn()?;
+        drop(command);
+
+        let mut output = Vec::new();
+        let mut buffer = [0; 4096];
+        while !output.contains_str("Postgres") {
+            let length = master.read(&mut buffer)?;
+            output.extend_from_slice(buffer.get(..length).unwrap_or_default());
+        }
+        drop(master);
+
+        for _ in 0..500 {
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        child.kill()?;
+        child.wait()?;
+        anyhow::bail!("The list stays open without a terminal")
+    }
+
+    /// Set in the copy of the test program that loses its terminal
+    #[cfg(unix)]
+    const TERMINAL_CLOSES: &str = "WISSETTY_TEST_TERMINAL_CLOSES";
+
+    #[cfg(unix)]
+    #[test]
+    fn test_list_fails_when_its_terminal_is_closed() {
+        if std::env::var_os(TERMINAL_CLOSES).is_some() {
+            let rows = vec![
+                SelectRow::new("0", "SQLite"),
+                SelectRow::new("1", "Postgres"),
+            ];
+            let actual = SelectUiOptions::new("Which? ❯ ", rows).prompt();
+            // The output of this copy is lost, only its exit code is left
+            std::process::exit(if actual.is_err() { 0 } else { 1 });
+        }
+
+        let fixture = "preview::tests::test_list_fails_when_its_terminal_is_closed";
+        let actual = run_until_terminal_closes(fixture).unwrap().code();
+        let expected = Some(0);
         assert_eq!(actual, expected);
     }
 }
