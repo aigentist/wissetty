@@ -14,13 +14,13 @@ Issue #354: someone who uses Wissetty in the chat of an editor sees file edits a
 
 ## Status
 
-- Done: analysis
-- Next: task 1
+- Done: analysis, task 1
+- Next: task 2
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Report file edits and the task list as events. Add two variants to `ChatResponse` (`crates/forge_domain/src/chat_response.rs:122`): a changed file with absolute path, content before (none for a new file), content after (none for a deleted file) and syntax errors, and the complete task list. `ToolExecutor::execute` (`crates/forge_app/src/tool_executor.rs:563`) sends them after success of `write`, `patch`, `multi_patch`, `plan`, `remove`, `undo` and `todo_write`, with `show`, so that a closed interface does not change the result of a tool that already ran.
+- [x] 1. Report file edits and the task list as events. Add two variants to `ChatResponse` (`crates/forge_domain/src/chat_response.rs:122`): a changed file with absolute path, content before (none for a new file), content after (none for a deleted file) and syntax errors, and the complete task list. `ToolExecutor::execute` (`crates/forge_app/src/tool_executor.rs:563`) sends them after success of `write`, `patch`, `multi_patch`, `plan`, `remove`, `undo` and `todo_write`, with `show`, so that a closed interface does not change the result of a tool that already ran.
   - `FsWriteOutput` (`crates/forge_app/src/services.rs:118`) gets the written content, because `crates/forge_services/src/tool_services/fs_write.rs:100` changes line endings.
   - The terminal ignores both events (`crates/forge_main/src/ui.rs`, `crates/forge_main/src/agent_threads.rs`), and `forwarded` in `crates/forge_app/src/agent_executor.rs:185` drops them for subagents that are not detached.
   - Tests: events of each tool in `tool_executor.rs`, no event after a failure, written content with CRLF in `fs_write.rs`.
