@@ -15,6 +15,9 @@ use grep_searcher::{Searcher, SearcherBuilder, Sink, SinkContext, SinkContextKin
 use ignore::overrides::{Override, OverrideBuilder};
 use ignore::types::{Types, TypesBuilder};
 
+/// Longest part of a line in a result
+const MAX_LINE_CHARS: usize = 500;
+
 /// A powerful search tool built on grep-matcher and grep-searcher crates.
 /// Supports regex patterns, file type filtering, output modes, context lines,
 /// and multiline matching.
@@ -272,9 +275,9 @@ fn search_file(
             }
         }
         OutputMode::Content if has_context => {
-            let mut sink = ContextSink::new(path, show_line_numbers);
+            let mut sink = ContextSink::new(path, show_line_numbers, matcher);
             searcher.search_slice(matcher, content, &mut sink)?;
-            matches = sink.into_matches();
+            matches = sink.matches;
         }
         OutputMode::Content => {
             searcher.search_slice(
@@ -287,7 +290,7 @@ fn search_file(
                             path: path.clone(),
                             result: Some(MatchResult::Found {
                                 line_number: show_line_numbers.then_some(line_number),
-                                line: line.trim_end().to_string(),
+                                line: shorten_line(line, matcher),
                             }),
                         });
                     }
@@ -300,79 +303,55 @@ fn search_file(
     Ok(matches)
 }
 
-/// Custom sink for capturing matches with context lines.
+/// Collects matches with their context lines, which the sinks of grep-searcher
+/// leave out.
 ///
-/// This sink implements the full `Sink` trait from grep-searcher to capture
-/// both matches and their surrounding context lines. The grep-searcher's
-/// convenience sinks (UTF8, Lossy, Bytes) only report matches and ignore
-/// context, so we need a custom implementation.
-///
-/// # Context Handling
-///
-/// - **Before context**: Lines that appear before a match are accumulated in
-///   `before_context` as they arrive via `context()` calls with
-///   `SinkContextKind::Before`.
-/// - **Match**: When a match is found via `matched()`, we save any pending
-///   match (from the previous iteration) along with its contexts, then store
-///   the new match.
-/// - **After context**: Lines that appear after a match are accumulated in
-///   `current_after_context` as they arrive via `context()` calls with
-///   `SinkContextKind::After`.
-/// - **Final flush**: When the search completes, `into_matches()` is called to
-///   flush the last pending match with its accumulated contexts.
-struct ContextSink {
+/// The context before a match arrives before the match itself, and the context
+/// after it arrives later.
+struct ContextSink<'a> {
     path: String,
     show_line_numbers: bool,
+    matcher: &'a RegexMatcher,
     matches: Vec<Match>,
-    before_context: Vec<String>,
-    current_match: Option<(usize, String)>,
-    current_after_context: Vec<String>,
+    /// Context before the next match
+    before_next: Vec<String>,
 }
 
-impl ContextSink {
-    fn new(path: String, show_line_numbers: bool) -> Self {
+impl<'a> ContextSink<'a> {
+    fn new(path: String, show_line_numbers: bool, matcher: &'a RegexMatcher) -> Self {
         Self {
             path,
             show_line_numbers,
+            matcher,
             matches: Vec::new(),
-            before_context: Vec::new(),
-            current_match: None,
-            current_after_context: Vec::new(),
-        }
-    }
-
-    fn into_matches(mut self) -> Vec<Match> {
-        self.flush();
-        self.matches
-    }
-
-    /// Stores the pending match, which now has all its context
-    fn flush(&mut self) {
-        if let Some((line_number, line)) = self.current_match.take() {
-            self.matches.push(Match {
-                path: self.path.clone(),
-                result: Some(MatchResult::ContextMatch {
-                    line_number: self.show_line_numbers.then_some(line_number),
-                    line,
-                    before_context: std::mem::take(&mut self.before_context),
-                    after_context: std::mem::take(&mut self.current_after_context),
-                }),
-            });
+            before_next: Vec::new(),
         }
     }
 }
 
-impl Sink for ContextSink {
+impl Sink for ContextSink<'_> {
     type Error = std::io::Error;
 
     fn matched(&mut self, _searcher: &Searcher, mat: &SinkMatch<'_>) -> Result<bool, Self::Error> {
-        self.flush();
+        // With `multiline` a match can have several lines
+        let line = mat
+            .bytes()
+            .to_str_lossy()
+            .lines()
+            .map(|line| shorten_line(line, self.matcher))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let line_number = mat.line_number().unwrap_or(0) as usize;
 
-        // Store the current match (before_context is already accumulated,
-        // after_context will be added via context() calls)
-        let line_num = mat.line_number().unwrap_or(0) as usize;
-        let line = mat.bytes().to_str_lossy().trim_end().to_string();
-        self.current_match = Some((line_num, line));
+        self.matches.push(Match {
+            path: self.path.clone(),
+            result: Some(MatchResult::ContextMatch {
+                line_number: self.show_line_numbers.then_some(line_number),
+                line,
+                before_context: std::mem::take(&mut self.before_next),
+                after_context: Vec::new(),
+            }),
+        });
 
         Ok(true)
     }
@@ -382,22 +361,57 @@ impl Sink for ContextSink {
         _searcher: &Searcher,
         ctx: &SinkContext<'_>,
     ) -> Result<bool, Self::Error> {
-        let line = ctx.bytes().to_str_lossy().trim_end().to_string();
+        let line = shorten_line(&ctx.bytes().to_str_lossy(), self.matcher);
 
-        match ctx.kind() {
-            SinkContextKind::Before => {
-                // Accumulate before context for the next match
-                self.before_context.push(line);
-            }
-            SinkContextKind::After => {
-                // Add to the current match's after_context
-                self.current_after_context.push(line);
-            }
+        match (ctx.kind(), self.matches.last_mut()) {
+            (SinkContextKind::Before, _) => self.before_next.push(line),
+            (
+                SinkContextKind::After,
+                Some(Match {
+                    result: Some(MatchResult::ContextMatch { after_context, .. }),
+                    ..
+                }),
+            ) => after_context.push(line),
             _ => {}
         }
 
         Ok(true)
     }
+}
+
+/// Removes the space at the end of a line and cuts a long line around its first
+/// match, because one line of a minified file could fill the whole result
+fn shorten_line(line: &str, matcher: &RegexMatcher) -> String {
+    let trimmed = line.trim_end();
+    let length = trimmed.chars().count();
+    if length <= MAX_LINE_CHARS {
+        return trimmed.to_string();
+    }
+
+    // The pattern can need the removed space, so search the whole line
+    let match_start = matcher
+        .find(line.as_bytes())
+        .ok()
+        .flatten()
+        .map_or(0, |found| found.start());
+    let before_match = trimmed
+        .char_indices()
+        .take_while(|(index, _)| *index < match_start)
+        .count();
+    let cut_before = before_match
+        .saturating_sub(MAX_LINE_CHARS / 4)
+        .min(length - MAX_LINE_CHARS);
+    let cut_after = length - MAX_LINE_CHARS - cut_before;
+
+    let mut shortened = String::new();
+    if cut_before > 0 {
+        shortened.push_str(&format!("[{cut_before} chars truncated]..."));
+    }
+    shortened.extend(trimmed.chars().skip(cut_before).take(MAX_LINE_CHARS));
+    if cut_after > 0 {
+        shortened.push_str(&format!("...[{cut_after} chars truncated]"));
+    }
+    shortened
 }
 
 #[cfg(test)]
@@ -1359,6 +1373,136 @@ mod test {
         .await;
 
         let expected = vec!["a/c.txt", "a.txt", "b.txt"];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_context_belongs_to_its_match() {
+        let fixture = fixture_files(&[("a.txt", b"b1\nHIT1\na1\nx\nb2\nHIT2\na2\n")]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "HIT".to_string(),
+                output_mode: Some(OutputMode::Content),
+                context: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let context_match = |line_number, before: &str, line: &str, after: &str| Match {
+            path: "a.txt".to_string(),
+            result: Some(MatchResult::ContextMatch {
+                line_number: Some(line_number),
+                line: line.to_string(),
+                before_context: vec![before.to_string()],
+                after_context: vec![after.to_string()],
+            }),
+        };
+        let expected = Some(SearchResult {
+            matches: vec![
+                context_match(2, "b1", "HIT1", "a1"),
+                context_match(6, "b2", "HIT2", "a2"),
+            ],
+            ..Default::default()
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_long_lines_are_shortened_around_the_match() {
+        let long = |before: usize, after: usize| {
+            format!("{}hit{}\n", "ż".repeat(before), "b".repeat(after))
+        };
+        let content = [long(0, 497), long(0, 600), long(1000, 1000), long(600, 0)].concat();
+        let fixture = fixture_files(&[("min.js", content.as_bytes())]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit".to_string(),
+                output_mode: Some(OutputMode::Content),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let lines = [
+            format!("hit{}", "b".repeat(497)),
+            format!("hit{}...[103 chars truncated]", "b".repeat(497)),
+            format!(
+                "[875 chars truncated]...{}hit{}...[628 chars truncated]",
+                "ż".repeat(125),
+                "b".repeat(372)
+            ),
+            format!("[103 chars truncated]...{}hit", "ż".repeat(497)),
+        ];
+        let matches = (1..)
+            .zip(&lines)
+            .map(|(number, line)| found("min.js", number, line))
+            .collect();
+        let expected = Some(SearchResult { matches, ..Default::default() });
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_long_line_shows_a_match_that_needs_the_space_at_its_end() {
+        let content = format!("{}hit \n", "b".repeat(600));
+        let fixture = fixture_files(&[("a.txt", content.as_bytes())]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit +$".to_string(),
+                output_mode: Some(OutputMode::Content),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let line = format!("[103 chars truncated]...{}hit", "b".repeat(497));
+        let expected = Some(SearchResult {
+            matches: vec![found("a.txt", 1, &line)],
+            ..Default::default()
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_long_context_lines_are_shortened() {
+        let long = "b".repeat(501);
+        let content = format!("{long}\nhit\n{long}\n");
+        let fixture = fixture_files(&[("a.txt", content.as_bytes())]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit".to_string(),
+                output_mode: Some(OutputMode::Content),
+                context: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let shortened = format!("{}...[1 chars truncated]", "b".repeat(500));
+        let expected = Some(SearchResult {
+            matches: vec![Match {
+                path: "a.txt".to_string(),
+                result: Some(MatchResult::ContextMatch {
+                    line_number: Some(2),
+                    line: "hit".to_string(),
+                    before_context: vec![shortened.clone()],
+                    after_context: vec![shortened],
+                }),
+            }],
+            ..Default::default()
+        });
         assert_eq!(actual, expected);
     }
 }

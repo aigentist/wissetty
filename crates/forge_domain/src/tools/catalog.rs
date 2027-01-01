@@ -394,14 +394,16 @@ pub struct FSSearch {
     #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
     pub file_type: Option<String>,
 
-    /// Limit output to first N lines/entries, equivalent to "| head -N". Works
-    /// across all output modes: content (limits output lines),
-    /// files_with_matches (limits file paths), count (limits count entries).
-    /// When unspecified, shows all results from ripgrep.
+    /// Limit output to first N entries. Works across all output modes: content
+    /// (limits matching lines, each with its context lines), files_with_matches
+    /// (limits file paths), count (limits count entries). A long result also
+    /// ends at a fixed size when this is unspecified; display_lines shows which
+    /// of the total_lines entries were returned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head_limit: Option<u32>,
 
-    /// Skip first N lines/entries before applying head_limit
+    /// Skip first N entries before applying head_limit. To continue a result,
+    /// use the last number of its display_lines.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub offset: Option<u32>,
 
