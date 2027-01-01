@@ -62,6 +62,7 @@ flowchart LR
     orch <-- "3" --> provider
     orch <-- "4" --> tools
     orch -. "5" .-> ui
+    provider ~~~ space[" "]
 
     classDef blue fill:#dbeafe,stroke:#3b82f6,color:#1e3a8a,rx:8,ry:8
     classDef green fill:#d1fae5,stroke:#10b981,color:#064e3b,rx:8,ry:8
@@ -69,6 +70,7 @@ flowchart LR
     class ui blue
     class app,orch,tools amber
     class provider green
+    style space fill:none,stroke:none
 ```
 
 1. The UI sends a `ChatRequest` through `ForgeAPI`.
