@@ -30,17 +30,16 @@ pub fn derive_description(input: TokenStream) -> TokenStream {
         }
     }
 
-    // If we have a description file, read it at compile time
-    let doc_string = if let Some(file_path) = description_file {
-        std::fs::read_to_string(&file_path)
-            .unwrap_or_else(|e| {
-                panic!(
-                    "Failed to read tool description file '{}': {}",
-                    file_path, e
-                )
-            })
-            .trim()
-            .to_string()
+    let description = if let Some(file_path) = description_file {
+        // `include_str!` makes Cargo rebuild after a change of the file. The
+        // path is absolute, because a relative one would start at the source
+        // file.
+        let file_path = std::path::absolute(&file_path)
+            .unwrap_or_else(|e| panic!("Failed to resolve '{file_path}': {e}"));
+        let file_path = file_path
+            .to_str()
+            .expect("Path of the tool description file should be UTF-8");
+        quote! { include_str!(#file_path).trim() }
     } else {
         // Collect doc lines from doc comments
         let mut doc_lines = Vec::new();
@@ -59,7 +58,7 @@ pub fn derive_description(input: TokenStream) -> TokenStream {
         if doc_lines.is_empty() {
             panic!("No doc comment found for {name}");
         }
-        doc_lines.join("\n")
+        doc_lines.join("\n").to_token_stream()
     };
 
     // Generate the implementation
@@ -67,7 +66,7 @@ pub fn derive_description(input: TokenStream) -> TokenStream {
         quote! {
             impl ToolDescription for #name {
                 fn description(&self) -> String {
-                    #doc_string.into()
+                    #description.into()
                 }
             }
         }
@@ -75,7 +74,7 @@ pub fn derive_description(input: TokenStream) -> TokenStream {
         quote! {
             impl #generics ToolDescription for #name #generics {
                 fn description(&self) -> String {
-                    #doc_string.into()
+                    #description.into()
                 }
             }
         }
