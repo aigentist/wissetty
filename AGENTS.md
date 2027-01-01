@@ -158,7 +158,7 @@ A change that users can see must update the matching page in `docs/` in the same
 - Keep the plan small: at most 10 tasks and 1200 words, otherwise split the change. No task, setting or mechanism that the request does not need. A rare case is one line as a known limit.
 - A review of a plan follows the review rules in `create-plan`: only a blocking finding must be fixed, removing comes before adding, and after three rounds the user decides.
 - Record decisions and rejected approaches when they are made, so the next agent does not repeat the work.
-- Before the merge, move lasting decisions to `docs/decisions/` (its `README.md` says how to number and date a record), behaviour to `docs/` and unfinished work to an issue. Then remove the plan. Never remove it without moving its content.
+- Before the merge, move lasting decisions to `docs/decisions/` (its `README.md` says how to name a record), behaviour to `docs/` and unfinished work to an issue. Then remove the plan. Never remove it without moving its content.
 - Never put credentials, private data or details of an unfixed vulnerability in a plan.
 
 ## Pull requests

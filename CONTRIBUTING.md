@@ -56,7 +56,7 @@ A change that takes several steps or may be continued by someone else starts wit
 
 1. Commit the plan first, as `plans/YYYY-MM-DD-topic-v1.md` on your branch.
 2. Update it in the same commits as the code: what is done, what is next, what was decided and what was rejected. Whoever continues the work reads it first.
-3. Before the merge, move what stays useful: lasting decisions to a numbered and dated record in [`docs/decisions/`](docs/decisions/README.md), behaviour to `docs/`, unfinished work to an issue. Then remove the plan in the last commit.
+3. Before the merge, move what stays useful: lasting decisions to a dated record in [`docs/decisions/`](docs/decisions/README.md), behaviour to `docs/`, unfinished work to an issue. Then remove the plan in the last commit.
 
 The Plans check fails while a file exists in `plans/`, so a red check during the work is normal. Draft pull requests are not checked.
 
