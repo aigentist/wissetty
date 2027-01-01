@@ -13,17 +13,17 @@ Issue #397: when the user's or the project's `.mcp.json` cannot be read or is no
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 5; not tried by hand in the interactive mode, on macOS and on Windows
+- Next: remove this plan and open the pull request
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. In `crates/forge_services/src/mcp/manager.rs`, add the context with the path in `read_config` (line 64), for reading and for parsing, and remove the same context from the merging branch of `read_mcp_config` (line 192), so that the path is not shown twice. The branch for one scope (line 175) and `read_trusted_mcp_config` (lines 239 and 247) then get it without a change.
-- [ ] 2. In the tests of the same file, add one test with a broken user file and one with a broken project file. Each compares the complete error chain of `read_mcp_config` without a scope, `read_mcp_config` with the scope of the file, and `read_trusted_mcp_config`. Both must fail without task 1.
-- [ ] 3. Run the steps of the issue with a debug build and a temporary data directory: an empty file and one with an additional comma, as project file and as user file, with `mcp list`, `mcp show docs`, `mcp remove docs` (`--scope user` for the user file), `list tools` with an agent and `-p hello`. The data directory has a provider with a false key behind a closed proxy, so nothing leaves the machine.
-- [ ] 4. In `docs/troubleshooting.md`, add the message to the list for MCP (line 66 and below): the named file is not valid, correct its JSON.
-- [ ] 5. Run all checks with the script of the skill `run-quality-check`.
+- [x] 1. In `crates/forge_services/src/mcp/manager.rs`, add the context with the path in `read_config` (line 64), for reading and for parsing, and remove the same context from the merging branch of `read_mcp_config` (line 192), so that the path is not shown twice. The branch for one scope (line 175) and `read_trusted_mcp_config` (lines 239 and 247) then get it without a change.
+- [x] 2. In the tests of the same file, add one test with a broken user file and one with a broken project file. Each compares the complete error chain of `read_mcp_config` without a scope, `read_mcp_config` with the scope of the file, and `read_trusted_mcp_config`. Both must fail without task 1.
+- [x] 3. Run the steps of the issue with a debug build and a temporary data directory: an empty file and one with an additional comma, as project file and as user file, with `mcp list`, `mcp show docs`, `mcp remove docs` (`--scope user` for the user file), `list tools` with an agent and `-p hello`. The data directory has a provider with a false key behind a closed proxy, so nothing leaves the machine.
+- [x] 4. In `docs/troubleshooting.md`, add the message to the list for MCP (line 66 and below): the named file is not valid, correct its JSON.
+- [x] 5. Run all checks with the script of the skill `run-quality-check`.
 
 ## Verification Criteria
 
