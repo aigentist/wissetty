@@ -178,7 +178,11 @@ pub enum TopLevelCommand {
 
     /// Run as the agent of an editor over the Agent Client Protocol
     /// (experimental).
-    Acp,
+    Acp {
+        /// Sign in to a provider and choose a model in this terminal instead.
+        #[arg(long)]
+        setup: bool,
+    },
 
     /// Suggest shell commands from natural language.
     Suggest {

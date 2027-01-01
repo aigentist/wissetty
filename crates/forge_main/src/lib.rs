@@ -42,7 +42,7 @@ mod ui;
 mod update;
 mod utils;
 
-pub use acp::run_acp;
+pub use acp::{ensure_acp_is_on, run_acp};
 pub use cli::{Cli, ListCommand, ListCommandGroup, TopLevelCommand};
 pub use migrate::migrate_config;
 pub use sandbox::Sandbox;

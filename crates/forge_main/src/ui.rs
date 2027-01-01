@@ -1110,8 +1110,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
                 return Ok(());
             }
-            TopLevelCommand::Acp => {
-                anyhow::bail!("acp runs without the terminal interface");
+            TopLevelCommand::Acp { .. } => {
+                self.on_acp_setup().await?;
+                return Ok(());
             }
             TopLevelCommand::Mcp(mcp_command) => match mcp_command.command {
                 McpCommand::Import(import_args) => {
@@ -1683,6 +1684,32 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
 
         Ok(())
+    }
+
+    /// Signs in to a provider and chooses a model for an editor, which only
+    /// sees from the exit code whether this is finished.
+    async fn on_acp_setup(&mut self) -> Result<()> {
+        const UNFINISHED: &str = "The sign-in is not finished";
+
+        anyhow::ensure!(
+            std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+            "The sign-in needs a terminal"
+        );
+        let provider = self
+            .select_provider(None, false)
+            .await?
+            .context(UNFINISHED)?;
+        // Also with a saved login, so that a wrong key can be replaced
+        let provider = self
+            .configure_provider(provider.id(), provider.auth_methods().to_vec())
+            .await?
+            .context(UNFINISHED)?;
+        self.on_model_selection(Some(provider.id))
+            .await?
+            .context(UNFINISHED)?;
+        self.writeln_title(TitleFormat::info(
+            "Wissetty is ready. Start a new chat in the editor.",
+        ))
     }
 
     async fn handle_provider_login(
