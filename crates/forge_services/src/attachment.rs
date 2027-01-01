@@ -209,14 +209,28 @@ pub mod tests {
         AttachmentService, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
         FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra,
     };
-    use forge_domain::{ConfigOperation, FileInfo};
+    use forge_domain::{ConfigOperation, FileInfo, LineText, ReadLinesOutput};
     use futures::stream;
     use pretty_assertions::assert_eq;
 
     use crate::attachment::ForgeChatRequest;
 
     #[derive(Debug)]
-    pub struct MockEnvironmentInfra {}
+    pub struct MockEnvironmentInfra {
+        config: Option<forge_config::ForgeConfig>,
+    }
+
+    impl MockEnvironmentInfra {
+        fn config(&self) -> forge_config::ForgeConfig {
+            self.config.clone().unwrap_or(forge_config::ForgeConfig {
+                max_read_lines: 2000,
+                max_line_chars: 2000,
+                max_file_size_bytes: 104_857_600,
+                max_image_size_bytes: 262_144,
+                ..Default::default()
+            })
+        }
+    }
 
     impl EnvironmentInfra for MockEnvironmentInfra {
         type Config = forge_config::ForgeConfig;
@@ -236,13 +250,7 @@ pub mod tests {
         }
 
         fn get_config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
-            Ok(forge_config::ForgeConfig {
-                max_read_lines: 2000,
-                max_line_chars: 2000,
-                max_file_size_bytes: 104_857_600,
-                max_image_size_bytes: 262_144,
-                ..Default::default()
-            })
+            Ok(self.config())
         }
 
         async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
@@ -295,6 +303,39 @@ pub mod tests {
             let mut files = self.files.lock().unwrap();
             files.push((path, Bytes::new()));
         }
+    }
+
+    /// In-memory mirror of the streaming line reader semantics: strict UTF-8,
+    /// `str::lines` line splitting, start clamped to the last line, per-line
+    /// byte cap with a truncation flag, hash over the full content
+    fn mock_read_lines(
+        content: &[u8],
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<ReadLinesOutput> {
+        let text = String::from_utf8(content.to_vec())
+            .map_err(|error| anyhow::anyhow!("Failed to read file as UTF-8: {error}"))?;
+        let all_lines: Vec<&str> = text.lines().collect();
+        let total_lines = all_lines.len() as u64;
+        let mut lines = Vec::new();
+        if total_lines > 0 {
+            let start_pos = start_line.saturating_sub(1).min(total_lines - 1);
+            let end_pos = end_line.saturating_sub(1).min(total_lines - 1);
+            for line in &all_lines[start_pos as usize..=end_pos as usize] {
+                let mut end = line.len().min(max_line_bytes);
+                if end < line.len() {
+                    while end > 0 && !line.is_char_boundary(end) {
+                        end -= 1;
+                    }
+                }
+                lines.push(LineText {
+                    text: line[..end].to_string(),
+                    truncated: line.len() > max_line_bytes,
+                });
+            }
+        }
+        Ok(ReadLinesOutput { lines, total_lines, content_hash: compute_hash(&text) })
     }
 
     #[async_trait::async_trait]
@@ -376,6 +417,23 @@ pub mod tests {
                     content_hash,
                 ),
             ))
+        }
+
+        async fn read_lines_utf8(
+            &self,
+            path: &Path,
+            start_line: u64,
+            end_line: u64,
+            max_line_bytes: usize,
+        ) -> anyhow::Result<ReadLinesOutput> {
+            let content = self.read(path).await?;
+            mock_read_lines(&content, start_line, end_line, max_line_bytes)
+        }
+
+        async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+            let mut content = self.read(path).await?;
+            content.truncate(len as usize);
+            Ok(content)
         }
     }
 
@@ -536,8 +594,15 @@ pub mod tests {
         pub fn new() -> Self {
             Self {
                 file_service: Arc::new(MockFileService::new()),
-                env_service: Arc::new(MockEnvironmentInfra {}),
+                env_service: Arc::new(MockEnvironmentInfra { config: None }),
             }
+        }
+
+        /// Overrides the configuration the mock reports, for tests that need
+        /// non-default limits
+        pub fn with_config(mut self, config: forge_config::ForgeConfig) -> Self {
+            self.env_service = Arc::new(MockEnvironmentInfra { config: Some(config) });
+            self
         }
 
         pub fn add_file(&self, path: PathBuf, content: String) {
@@ -572,6 +637,22 @@ pub mod tests {
             self.file_service
                 .range_read_utf8(path, start_line, end_line)
                 .await
+        }
+
+        async fn read_lines_utf8(
+            &self,
+            path: &Path,
+            start_line: u64,
+            end_line: u64,
+            max_line_bytes: usize,
+        ) -> anyhow::Result<ReadLinesOutput> {
+            self.file_service
+                .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+                .await
+        }
+
+        async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+            self.file_service.read_prefix(path, len).await
         }
     }
 

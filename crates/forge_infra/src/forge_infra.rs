@@ -190,6 +190,22 @@ impl FileReaderInfra for ForgeInfra {
             .range_read_utf8(path, start_line, end_line)
             .await
     }
+
+    async fn read_lines_utf8(
+        &self,
+        path: &Path,
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<forge_domain::ReadLinesOutput> {
+        self.file_read_service
+            .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+            .await
+    }
+
+    async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+        self.file_read_service.read_prefix(path, len).await
+    }
 }
 
 #[async_trait::async_trait]

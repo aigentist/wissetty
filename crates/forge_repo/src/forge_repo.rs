@@ -15,8 +15,8 @@ use forge_domain::{
     AnyProvider, AuthCredential, ChatCompletionMessage, ChatRepository, CommandOutput, Context,
     Conversation, ConversationId, ConversationRepository, Environment, FileInfo, McpServerConfig,
     MessageEntry, MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider,
-    ProviderId, ProviderRepository, ResultStream, Skill, SkillRepository, Snapshot,
-    SnapshotRepository,
+    ProviderId, ProviderRepository, ReadLinesOutput, ResultStream, Skill, SkillRepository,
+    Snapshot, SnapshotRepository,
 };
 use forge_eventsource::EventSource;
 // Re-export CacacheStorage from forge_infra
@@ -356,6 +356,22 @@ where
         end_line: u64,
     ) -> anyhow::Result<(String, FileInfo)> {
         self.infra.range_read_utf8(path, start_line, end_line).await
+    }
+
+    async fn read_lines_utf8(
+        &self,
+        path: &Path,
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<ReadLinesOutput> {
+        self.infra
+            .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+            .await
+    }
+
+    async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+        self.infra.read_prefix(path, len).await
     }
 }
 
