@@ -37,6 +37,8 @@ Add this to `settings.json`:
 
 Then open the agent panel and choose `+` and **Wissetty**.
 
+For a project that Zed opens over SSH, the setting stays on your computer, but Zed runs the command on the server. Wissetty must be installed and set up there, and a full path must exist there.
+
 ### VS Code
 
 VS Code needs an extension that supports ACP.
@@ -109,6 +111,7 @@ We have not tried this yet, see [Tested editors](#tested-editors).
 - The tool [`ask_user`](questions.md) cannot ask you anything. With `followup` the question appears as text, and your next message is the answer.
 - A chat works on one message at a time. A message sent during the work is refused, unless the editor keeps it until the end.
 - The output of a command appears when the command has ended, in the form that the model gets.
+- A [`.env` file](../configuration.md#environment-variables-and-env) is read once, from the directory in which the editor starts Wissetty. That of another project is not used.
 - MCP servers of the editor can use stdio or streamable HTTP, but not SSE. A server that needs the [protocol version](../mcp.md#set-the-protocol-version) `2026-07-28` must be in `.mcp.json`.
 
 ## Tested editors
