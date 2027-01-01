@@ -7,8 +7,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use forge_app::{
     CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra, FileInfoInfra,
-    FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra, McpServerInfra,
-    StrategyFactory, UserInfra, WalkerInfra,
+    FileReaderInfra, FileRemoverInfra, FileVisitorInfra, FileWriterInfra, GitInfra, HttpInfra,
+    McpServerInfra, StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
     AuthMethod, CommandOutput, FileInfo as FileInfoData, McpServerConfig, PermissionQuestion,
@@ -397,6 +397,18 @@ impl McpServerInfra for ForgeInfra {
 impl WalkerInfra for ForgeInfra {
     async fn walk(&self, config: forge_app::Walker) -> anyhow::Result<Vec<forge_app::WalkedFile>> {
         self.walker_service.walk(config).await
+    }
+}
+
+#[async_trait::async_trait]
+impl FileVisitorInfra for ForgeInfra {
+    async fn visit_files<T, V, N>(&self, path: PathBuf, new_visitor: N) -> anyhow::Result<Vec<T>>
+    where
+        T: Send + 'static,
+        V: FnMut(&Path, &mut dyn std::io::Read) -> Option<T> + Send + 'static,
+        N: Fn() -> V + Send + 'static,
+    {
+        forge_walker::visit_files(path, new_visitor).await
     }
 }
 

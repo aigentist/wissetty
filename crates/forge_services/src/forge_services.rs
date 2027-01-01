@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use forge_app::{
     AgentRepository, CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
-    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra,
-    KVStore, McpServerInfra, Services, StrategyFactory, UserInfra, WalkerInfra,
+    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileVisitorInfra, FileWriterInfra, GitInfra,
+    HttpInfra, KVStore, McpServerInfra, Services, StrategyFactory, UserInfra, WalkerInfra,
 };
 use forge_domain::{
     ChatRepository, ConversationRepository, McpConfig, ProviderRepository, SkillRepository,
@@ -192,6 +192,7 @@ impl<
         + DirectoryReaderInfra
         + HttpInfra
         + WalkerInfra
+        + FileVisitorInfra
         + Clone
         + SnapshotRepository
         + ConversationRepository

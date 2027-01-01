@@ -6,8 +6,9 @@ use std::time::Duration;
 use bytes::Bytes;
 use forge_app::{
     AgentRepository, CommandInfra, DirectoryReaderInfra, EnvironmentInfra, FileDirectoryInfra,
-    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileWriterInfra, GitInfra, HttpInfra,
-    KVStore, McpServerInfra, StrategyFactory, UserInfra, WalkedFile, Walker, WalkerInfra,
+    FileInfoInfra, FileReaderInfra, FileRemoverInfra, FileVisitorInfra, FileWriterInfra, GitInfra,
+    HttpInfra, KVStore, McpServerInfra, StrategyFactory, UserInfra, WalkedFile, Walker,
+    WalkerInfra,
 };
 use forge_config::ForgeConfig;
 use forge_domain::{
@@ -336,6 +337,21 @@ where
 {
     async fn walk(&self, config: Walker) -> anyhow::Result<Vec<WalkedFile>> {
         self.infra.walk(config).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<F> FileVisitorInfra for ForgeRepo<F>
+where
+    F: FileVisitorInfra + Send + Sync,
+{
+    async fn visit_files<T, V, N>(&self, path: PathBuf, new_visitor: N) -> anyhow::Result<Vec<T>>
+    where
+        T: Send + 'static,
+        V: FnMut(&Path, &mut dyn std::io::Read) -> Option<T> + Send + 'static,
+        N: Fn() -> V + Send + 'static,
+    {
+        self.infra.visit_files(path, new_visitor).await
     }
 }
 
