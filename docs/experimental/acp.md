@@ -144,17 +144,39 @@ The same command changes the login later, for example to replace a wrong key. It
 ## How it works
 
 - Each chat is its own session in the directory that the editor names, usually the project. Several chats can work at the same time. Wissetty reads your configuration when a chat starts, so a change applies to a new chat.
-- The chat uses the default agent `wissetty` with your configured model. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
+- A new chat starts with the default agent `wissetty` and your configured model. You can [choose others](#choose-the-agent-the-model-and-the-reasoning-level) for it. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
 - In [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules) the editor shows each question with the complete command or path and the directory. If you close the question, the tool does not run. An editor can have a setting that answers such questions for you.
 - Stopping the answer in the editor also ends the command that is running. The conversation is saved, and you can continue it in the same chat, or in a terminal with [`wissetty conversation`](../cli.md#conversations).
 - MCP servers that you set up in the editor are connected with the first message and used only in that chat. Wissetty does not save or log their configuration. The [permission rules](../security-and-privacy.md#restricted-mode-and-permission-rules) apply to their tools too.
 
+## Choose the agent, the model and the reasoning level
+
+An editor that supports the configuration options of the protocol offers three selections in the chat:
+
+- **Agent:** the [agents](../customization.md) that Wissetty knows in this directory.
+- **Model:** the models of the providers that you are signed in to, grouped by provider.
+- **Reasoning:** a level, or the default of the agent. All levels are offered for each model, also those that it does not support.
+
+A choice applies only to this chat and is not saved: your configuration, other chats and the terminal keep their values. While Wissetty works on a message, the choice waits for the next one. A subagent with a model of its own keeps it.
+
+## Open saved conversations
+
+An editor that supports it lists the saved conversations of the project and opens them, also those that you started in a terminal. The editor first shows the whole conversation, then you continue it. This includes the messages that a compaction replaced by a summary; the model still gets only the summary.
+
+The list has at most as many conversations as the setting `max_conversations` allows. An editor can also ask for the conversations of all directories that still exist, as Zed does for its import.
+
+To continue a conversation from the editor in a terminal, use [`wissetty conversation`](../cli.md#conversations) in the same directory. Do not work on one conversation in both places at the same time: the last one that saves wins.
+
 ## Limits
 
+- An opened conversation starts with the default agent and your configured model, not with those it used last.
+- Messages that a compaction replaced before this feature existed are not saved. A note stands in their place. The same applies to a copy of a compacted conversation.
+- An opened conversation shows what you typed, but not attached files or piped input.
+- If the model list of a provider cannot be loaded within 10 seconds or its login has expired, a new chat offers only the models that your agents use from it.
 - The editor cannot ask whether you trust the [`.mcp.json`](../mcp.md#trust-a-project-server) or the [hooks](../customization.md#trust-and-changes) of a project. Until you have answered that question once in a terminal, they are not used.
 - A login that ends during a chat shows as an error of the message. Sign in again and send the message once more.
 - If a variable or the definition of the agent sets another provider than the one you chose in the sign-in, a new chat still asks for a login. The message names the provider that needs it.
-- You cannot choose the agent or the model in the editor, and it cannot open earlier conversations.
+- You cannot fork, rename or delete a conversation in the editor.
 - File changes are shown as text, not as a diff. The editor gets no task list and no Wissetty commands.
 - Messages can contain text and links to files, but no images or embedded files.
 - The tool [`ask_user`](questions.md) cannot ask you anything. With `followup` the question appears as text, and your next message is the answer.
@@ -176,8 +198,8 @@ Tried by hand on Linux in restricted mode, with a scripted model:
 | Neovim 0.13.0-dev | avante.nvim `907003a` | Works: answers, reasoning and tool calls. It accepts questions itself unless you change the setting above; answering them by hand was not tried. |
 | PyCharm, RustRover, JetBrains Air | built in | Not tried |
 
-The editors were not tried on macOS and Windows. The sign-in from an editor was not tried yet.
+The editors were not tried on macOS and Windows. The sign-in from an editor, the selections and the saved conversations were not tried in an editor yet, only with a test client.
 
 ## Background
 
-[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in. The choice of agent and model and saved conversations are planned in [#353](https://github.com/aigentist/wissetty/issues/353), diffs, plans, commands and questions in [#354](https://github.com/aigentist/wissetty/issues/354).
+[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in, [#353](https://github.com/aigentist/wissetty/issues/353) for the selections and saved conversations. Diffs, plans, commands and questions are planned in [#354](https://github.com/aigentist/wissetty/issues/354).

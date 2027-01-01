@@ -20,8 +20,8 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 
 ## Status
 
-- Done: analysis, six reviews, tasks 1-6
-- Next: task 7
+- Done: analysis, six reviews, tasks 1-7
+- Next: task 8
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
@@ -58,7 +58,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - New module `crates/forge_acp/src/replay.rs` turns the history into updates, all sent before the answer: messages before the summary, the archived ones, the rest. It shows what the user typed (`raw_content`), images, answers, reasoning, and tool calls with result and status. Other messages stay hidden
   - Where a summary has nothing archived, also if it is the oldest archived entry, a note says so
   - Tests: unit tests for the order, hidden messages and the note; integration tests: history after a compaction, the next prompt contains the history, a conversation from the editor continues in the terminal
-- [ ] 7. Documentation (depends on 1-6)
+- [x] 7. Documentation (depends on 1-6)
   - `docs/experimental/acp.md`: how it works, limits, background; `docs/security-and-privacy.md`: replaced messages are kept until the conversation is deleted
   - Decision record in `docs/decisions/` for the archive and the override
 - [ ] 8. Run all checks, try the real binary with a temporary data directory, move what is left of this plan and remove it before the merge
