@@ -19,6 +19,9 @@ pub enum Reply {
     Refuse,
 }
 
+/// Model and reasoning level of a request
+type ModelChoice = (String, Option<String>);
+
 /// Provider that answers from a script and keeps the messages of each request
 pub struct Provider {
     pub url: String,
@@ -28,7 +31,7 @@ pub struct Provider {
     requests: Arc<Mutex<Vec<Vec<Value>>>>,
     /// Model and reasoning level of each request
     #[allow(dead_code)] // Not every test that includes this module uses it
-    pub models: Arc<Mutex<Vec<(String, Option<String>)>>>,
+    pub models: Arc<Mutex<Vec<ModelChoice>>>,
 }
 
 impl Provider {

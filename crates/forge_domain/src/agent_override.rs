@@ -1,6 +1,6 @@
 use derive_setters::Setters;
 
-use crate::{Agent, Effort, ModelId, ProviderId, ReasoningConfig};
+use crate::{Agent, Effort, ModelId, ProviderId};
 
 /// Settings that replace those of the agents in one application instance. The
 /// configuration files stay as they are.
@@ -46,7 +46,7 @@ impl AgentOverride {
             let mut reasoning = agent
                 .reasoning
                 .take()
-                .unwrap_or_else(ReasoningConfig::default)
+                .unwrap_or_default()
                 .effort(effort.clone());
             if *effort != Effort::None {
                 // `enabled = false` would win over the level
@@ -63,7 +63,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
-    use crate::AgentId;
+    use crate::{AgentId, ReasoningConfig};
 
     fn default() -> (ProviderId, ModelId) {
         (ProviderId::ANTHROPIC, ModelId::new("default"))
