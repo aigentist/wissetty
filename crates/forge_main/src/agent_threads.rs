@@ -393,9 +393,9 @@ pub enum EntryContent {
     /// A line about a tool call, a failure, a new attempt, an interruption or
     /// the start of a nested subagent.
     Title(TitleFormat),
-    /// Why the call directly above failed, on one line. Only in the layout
-    /// `tool_layout`.
-    Failure(String),
+    /// Why the call directly above failed or how long it took, on one line.
+    /// Only in the layout `tool_layout`.
+    Outcome(Category, String),
     /// Output that a tool has formatted, with styles.
     ToolOutput(String),
     /// Output of a command.
@@ -732,20 +732,22 @@ impl AgentThreads {
         self.push(id, EntryContent::Title(clean_title(title)));
     }
 
-    /// Adds the title of a call, or its failure if that is what the title says.
+    /// Adds the title of a call, or how it ended if that is what the title
+    /// says.
     fn push_call(&mut self, id: ThreadId, mut title: TitleFormat) {
+        let is_outcome = title.is_outcome();
         if self.has_layout
             && let Some(header) = title.header.as_mut()
             && let Some(thread) = self.get_mut(id)
         {
-            if title.category != Category::Error {
+            if !is_outcome {
                 thread.call = Some(header.clone());
             } else if header.kind != CallKind::Agent
                 && let Some(call) = &thread.call
             {
                 if thread.ends_with_call(call) {
-                    let reason = one_line(header.parameters.as_deref().unwrap_or_default());
-                    return self.push(id, EntryContent::Failure(reason));
+                    let text = one_line(header.parameters.as_deref().unwrap_or_default());
+                    return self.push(id, EntryContent::Outcome(title.category, text));
                 }
                 header.name = call.name.clone();
             }

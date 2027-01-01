@@ -1,14 +1,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use forge_domain::{
     ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
-    OutputDisplay, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
-    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval,
+    OutputDisplay, SubagentEvent, ThreadId, TitleFormat, ToolCallContext, ToolCatalog, ToolOutput,
+    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, format_duration,
 };
 use tokio::sync::mpsc::{Receiver, channel};
 use tokio::sync::{Notify, oneshot};
+use tokio::time::Instant;
 
 use crate::call_display::{failure_title, has_layout, show};
 use crate::fmt::content::FormatContent;
@@ -26,6 +28,60 @@ use crate::{
 /// Most pieces of command output that wait for the UI. A command that writes
 /// faster has to wait.
 const MAX_WAITING_PIECES: usize = 16;
+
+/// The layout shows how long a command took if it was not shorter than this.
+const MIN_SHOWN_TIME: Duration = Duration::from_secs(5);
+
+/// Runs a command and measures how long it takes, without the time in which it
+/// waits for other commands.
+///
+/// # Arguments
+///
+/// * `run` - Runs the command and tells its argument when the wait is over
+/// * `started` - Is told the same
+///
+/// # Errors
+///
+/// Fails when the command fails
+async fn measure<T, F: Future<Output = anyhow::Result<T>>>(
+    run: impl FnOnce(Option<oneshot::Sender<()>>) -> F,
+    started: Option<oneshot::Sender<()>>,
+) -> anyhow::Result<(T, Duration)> {
+    let called = Instant::now();
+    let (sender, has_started) = oneshot::channel();
+    let run = async {
+        let result = run(Some(sender)).await;
+        (result, Instant::now())
+    };
+    let start = async {
+        // A command that never waits drops the sender
+        if has_started.await.is_err() {
+            return called;
+        }
+        if let Some(started) = started {
+            let _ = started.send(());
+        }
+        Instant::now()
+    };
+    let ((result, end), start) = tokio::join!(run, start);
+    Ok((result?, end - start))
+}
+
+/// Returns what the layout shows below the output of a command: that it failed
+/// or how long it took, if there is anything to tell.
+fn command_outcome(exit_code: Option<i32>, time: Duration) -> Option<TitleFormat> {
+    let time = (time >= MIN_SHOWN_TIME).then(|| format!("took {}", format_duration(time)));
+    let failure = match exit_code {
+        Some(0) => {
+            let title = TitleFormat::completion("Execute").sub_title(time?);
+            return Some(title.kind(CallKind::Run));
+        }
+        Some(code) => format!("exit code {code}"),
+        None => "ended by a signal".to_string(),
+    };
+    let reason: Vec<_> = [failure].into_iter().chain(time).collect();
+    Some(failure_title(CallKind::Run, "Execute", &reason.join(" · ")))
+}
 
 /// Runs a command without a terminal and forwards its output while it runs.
 /// Everything that arrived before its end is sent before this returns.
@@ -408,20 +464,15 @@ impl<
                         started,
                     )
                 };
-                let output = match context.detached_thread() {
+                let (output, time) = match context.detached_thread() {
                     Some(thread) => {
                         let (sender, pieces) = channel(MAX_WAITING_PIECES);
-                        forward_output(run(Some(sender), None), pieces, thread, context).await?
+                        let run = measure(|started| run(Some(sender), started), started);
+                        forward_output(run, pieces, thread, context).await?
                     }
-                    None => run(None, started).await?,
+                    None => measure(|started| run(None, started), started).await?,
                 };
-                let exit_code = output.output.exit_code;
-                if has_layout && exit_code != Some(0) {
-                    let reason = match exit_code {
-                        Some(code) => format!("exit code {code}"),
-                        None => "ended by a signal".to_string(),
-                    };
-                    let title = failure_title(CallKind::Run, "Execute", &reason);
+                if has_layout && let Some(title) = command_outcome(output.output.exit_code, time) {
                     show(context, [title.into()]).await;
                 }
                 output.into()
@@ -571,7 +622,7 @@ mod tests {
     use std::time::Duration;
 
     use forge_config::ForgeConfig;
-    use forge_domain::{FSSearch, Metrics};
+    use forge_domain::{AgentThread, FSSearch, Metrics, Shell};
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
     use tokio::sync::mpsc::Sender;
@@ -614,6 +665,64 @@ mod tests {
 
         assert_eq!(shown, [Some("no matches".to_string()), None]);
         assert_eq!(results.first(), results.last());
+    }
+
+    /// Runs a command that waits for others for 60 seconds. Returns what is
+    /// shown below its output and the result for the model.
+    async fn outcome(
+        is_detached: bool,
+        tool_layout: bool,
+        exit_code: Option<i32>,
+        seconds: u64,
+    ) -> (Option<String>, ToolOutput) {
+        let parts = Parts::default()
+            .config(ForgeConfig::default().tool_layout(tool_layout))
+            .exit_code(exit_code)
+            .command_wait(Duration::from_secs(60))
+            .command_time(Duration::from_secs(seconds));
+        let fixture = ToolExecutor::new(Arc::new(TestServices::new(parts)));
+        let (ui, mut messages) = channel(1);
+        let thread = AgentThread::new(ThreadId::generate()).is_detached(is_detached);
+        let context = context(ui).for_thread(Some(thread)).is_subagent(true);
+        let command =
+            ToolCatalog::Shell(Shell { command: "make".to_string(), ..Default::default() });
+
+        let result = fixture.execute(command, &context, None).await.unwrap();
+
+        let shown = messages
+            .try_recv()
+            .ok()
+            .map(|message| match message.unwrap() {
+                ChatResponse::TaskMessage { content: ChatResponseContent::ToolInput(title) } => {
+                    let text = title.sub_title.unwrap_or_default();
+                    format!("{:?} {text}", title.category)
+                }
+                other => panic!("Unexpected event: {other:?}"),
+            });
+        (shown, result)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_layout_shows_the_time_of_long_commands() {
+        let fixture = [
+            (Some(0), 4, None),
+            (Some(0), 125, Some("Completion took 2m 5s")),
+            (Some(3), 4, Some("Error exit code 3")),
+            (Some(3), 42, Some("Error exit code 3 · took 42s")),
+            (None, 42, Some("Error ended by a signal · took 42s")),
+        ];
+
+        for (exit_code, seconds, expected) in fixture {
+            for is_detached in [false, true] {
+                let (actual, result) = outcome(is_detached, true, exit_code, seconds).await;
+                let (default, default_result) =
+                    outcome(is_detached, false, exit_code, seconds).await;
+
+                assert_eq!(actual.as_deref(), expected);
+                assert_eq!(default, None);
+                assert_eq!(result, default_result);
+            }
+        }
     }
 
     #[tokio::test]

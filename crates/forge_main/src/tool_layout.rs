@@ -7,7 +7,7 @@ use chrono::{DateTime, Local, Utc};
 use derive_setters::Setters;
 use forge_domain::{
     CallHeader, CallKind, Category, ChatResponse, ChatResponseContent, SubagentEvent, ThreadId,
-    TitleFormat, detail_prefix,
+    TitleFormat, detail_prefix, format_duration,
 };
 use nu_ansi_term::{Color, Style};
 
@@ -15,7 +15,7 @@ use crate::agent_threads::{
     AgentNumbers, Cleaner, TextAction, agent_name, clean, numbered_title, one_line,
 };
 use crate::agent_view::{WrapMode, wrap_all};
-use crate::utils::{format_duration, format_period};
+use crate::utils::format_period;
 
 /// Lines of a prompt that are shown without `--verbose`.
 const MAX_LINES: usize = 3;
@@ -52,14 +52,15 @@ pub(crate) fn title_rows(title: &TitleFormat, width: usize) -> Vec<String> {
     wrap_all(&text, width, WrapMode::Words)
 }
 
-/// Returns the rows of a failure below its call in the agent view.
+/// Returns the rows below a call in the agent view that tell how it ended.
 ///
 /// # Arguments
 ///
-/// * `reason` - Why the call failed, on one line
+/// * `category` - Whether the call failed
+/// * `text` - Why it failed or how long it took, on one line
 /// * `width` - Columns that the rows can use
-pub(crate) fn failure_rows(reason: &str, width: usize) -> Vec<String> {
-    let text = ToolLayout::default().failure_line(0, reason);
+pub(crate) fn outcome_rows(category: &Category, text: &str, width: usize) -> Vec<String> {
+    let text = ToolLayout::default().outcome_line(0, category, text);
     wrap_all(&text, width, WrapMode::Words)
 }
 
@@ -271,16 +272,16 @@ impl ToolLayout {
             parameters: title.sub_title.clone(),
         });
 
-        let is_failure = title.category == Category::Error && is_call;
+        let is_outcome = title.is_outcome() && is_call;
         // A failed agent is reported by its caller, whose last call it is not
-        if is_failure
+        if is_outcome
             && header.kind != CallKind::Agent
             && let Some(call) = self.calls.get(&source)
         {
             if self.last_header == Some(source) {
-                let reason = one_line(header.parameters.as_deref().unwrap_or_default());
+                let text = one_line(header.parameters.as_deref().unwrap_or_default());
                 self.needs_gap = true;
-                return self.failure_line(depth, &reason);
+                return self.outcome_line(depth, &title.category, &text);
             }
             header.name = call.name.clone();
         }
@@ -291,11 +292,11 @@ impl ToolLayout {
 
         let look = match title.category {
             _ if is_message => Look::of(CallKind::User),
-            Category::Error => Look::new("✗", Color::Red),
+            Category::Error | Category::Completion => Look::of_outcome(&title.category),
             Category::Blocked => Look::new("⊘", Color::Yellow),
             Category::Warning => Look::new("⚠", Color::Yellow),
             _ if is_call => Look::of(header.kind),
-            Category::Action | Category::Completion => Look::new("●", Color::Yellow),
+            Category::Action => Look::new("●", Color::Yellow),
             Category::Info => Look::new("●", Color::White),
             Category::Debug => Look::new("●", Color::Cyan),
         };
@@ -308,16 +309,17 @@ impl ToolLayout {
 
         self.needs_gap = true;
         self.last_header = (is_call && header.kind != CallKind::Agent).then_some(source);
-        if is_call && !is_failure {
+        if is_call && !is_outcome {
             self.calls.insert(source, header);
         }
         text
     }
 
-    fn failure_line(&self, depth: usize, reason: &str) -> String {
+    fn outcome_line(&self, depth: usize, category: &Category, text: &str) -> String {
         let indent = "  ".repeat(depth + 1);
-        let reason = self.paint(&format!("✗ {reason}"), Color::Red.normal());
-        format!("{indent}{reason}")
+        let look = Look::of_outcome(category);
+        let text = self.paint(&format!("{} {text}", look.sign), look.color.normal());
+        format!("{indent}{text}")
     }
 
     fn show_output(
@@ -502,6 +504,13 @@ impl Look {
         };
         Self::new("●", color)
     }
+
+    fn of_outcome(category: &Category) -> Self {
+        match category {
+            Category::Completion => Self::new("✓", Color::Green),
+            _ => Self::new("✗", Color::Red),
+        }
+    }
 }
 
 fn detail_width(depth: usize, width: usize) -> usize {
@@ -567,6 +576,13 @@ mod tests {
 
     fn failure(kind: CallKind, name: &str, reason: &str) -> ChatResponse {
         TitleFormat::error(name).sub_title(reason).kind(kind).into()
+    }
+
+    fn completion(text: &str) -> ChatResponse {
+        TitleFormat::completion("Execute")
+            .sub_title(text)
+            .kind(CallKind::Run)
+            .into()
     }
 
     fn output(text: &str) -> ChatResponse {
@@ -671,6 +687,47 @@ mod tests {
     }
 
     #[test]
+    fn test_time_of_a_command_stands_below_its_output() {
+        let fixture = [
+            title(CallKind::Run, "Execute", "make"),
+            output("built"),
+            completion("took 42s"),
+            title(CallKind::Read, "Read", "a.rs"),
+        ];
+
+        let actual = show(plain(), fixture);
+
+        let expected = "\
+● Execute  make
+  │ built
+  ✓ took 42s
+
+● Read  a.rs";
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_outcome_has_its_own_colour() {
+        let call = title(CallKind::Run, "Execute", "make");
+        let fixture = [
+            completion("took 42s"),
+            failure(CallKind::Run, "Execute", "exit code 2"),
+        ];
+
+        let actual = fixture.map(|outcome| {
+            let mut layout = plain().with_colors(true);
+            layout.show(&call, WIDTH);
+            layout.show(&outcome, WIDTH).unwrap()
+        });
+
+        let expected = [
+            format!("  {}", Color::Green.paint("✓ took 42s")),
+            format!("  {}", Color::Red.paint("✗ exit code 2")),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_failure_without_a_call_has_its_own_header() {
         let fixture = [
             title(CallKind::Read, "Read", "a.rs"),
@@ -749,8 +806,9 @@ mod tests {
         }
         let events = [
             within(a, title(CallKind::Run, "Execute", "make")),
-            within(b, title(CallKind::Read, "Read", "b.rs")),
+            within(b, title(CallKind::Run, "Execute", "test")),
             within(a, failure(CallKind::Run, "Execute", "exit code 2")),
+            within(b, completion("took 42s")),
         ];
 
         let actual = show(fixture, events);
@@ -758,9 +816,11 @@ mod tests {
         let expected = "
   ● A #1 · Execute  make
 
-  ● B #2 · Read  b.rs
+  ● B #2 · Execute  test
 
-  ✗ A #1 · Execute  exit code 2";
+  ✗ A #1 · Execute  exit code 2
+
+  ✓ B #2 · Execute  took 42s";
         assert_eq!(actual, expected);
     }
 

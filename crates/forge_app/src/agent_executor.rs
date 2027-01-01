@@ -582,6 +582,7 @@ mod tests {
                     let task = title.sub_title.unwrap_or_default();
                     let kind = match title.category {
                         Category::Error => "failed",
+                        Category::Completion => "completed",
                         _ => "title",
                     };
                     format!("{kind} {} {task}", title.title)

@@ -25,7 +25,7 @@ use forge_domain::{
     CommandHookFile, CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS,
     EventValue, Experiment, InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role,
     SubagentEvent, ThreadId, TitleFormat, ToolKind, ToolValue, UserCommand, WorktreeLosses,
-    WorktreeRemoval, env_var,
+    WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -64,7 +64,7 @@ use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_
 use crate::title_display::TitleDisplayExt;
 use crate::tool_layout::ToolLayout;
 use crate::tools_display::format_tools;
-use crate::utils::{format_date_time, format_duration};
+use crate::utils::format_date_time;
 use crate::{banner, clean_up_terminal, clipboard, terminal_output};
 
 // File-specific constants

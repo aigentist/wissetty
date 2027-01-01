@@ -305,6 +305,11 @@ impl TitleFormat {
         self
     }
 
+    /// Returns whether this is not a call itself but tells how a call ended.
+    pub fn is_outcome(&self) -> bool {
+        self.header.is_some() && matches!(self.category, Category::Error | Category::Completion)
+    }
+
     /// Create a status for a call that a hook has blocked
     pub fn blocked(message: impl Into<String>) -> Self {
         Self { category: Category::Blocked, ..Self::error(message) }
@@ -330,6 +335,11 @@ impl TitleFormat {
             timestamp: Local::now().into(),
             header: None,
         }
+    }
+
+    /// Create a status for a call that has succeeded
+    pub fn completion(message: impl Into<String>) -> Self {
+        Self { category: Category::Completion, ..Self::error(message) }
     }
 
     pub fn error(message: impl Into<String>) -> Self {

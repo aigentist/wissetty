@@ -17,7 +17,7 @@ use crate::agent_threads::{
 use crate::key::Key;
 use crate::stream_renderer::{REASONING_INDENT, reasoning_header};
 use crate::title_display::TitleDisplayExt;
-use crate::tool_layout::{failure_rows, output_rows, title_rows};
+use crate::tool_layout::{outcome_rows, output_rows, title_rows};
 
 /// Shortest time between two redraws of the view.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(100);
@@ -200,7 +200,7 @@ fn blocks(thread: &AgentThread, has_layout: bool, now: DateTime<Utc>) -> Vec<Blo
                 let is_open = thread.is_open() && last == Some(entry.id);
                 blocks.push(block(0, has_gap, Source::Prose { content, text, is_open }));
             }
-            EntryContent::Title(_) | EntryContent::Failure(_) | EntryContent::ToolOutput(_) => {
+            EntryContent::Title(_) | EntryContent::Outcome(..) | EntryContent::ToolOutput(_) => {
                 blocks.push(block(0, has_gap, Source::Lines(content)));
             }
             EntryContent::CommandOutput(output) => {
@@ -394,7 +394,7 @@ impl Cache {
             }
             Source::Lines(content) => Ok(self.versioned(block.key, 0, || match content {
                 EntryContent::Title(title) if has_layout => title_rows(title, width),
-                EntryContent::Failure(reason) => failure_rows(reason, width),
+                EntryContent::Outcome(category, text) => outcome_rows(category, text, width),
                 EntryContent::Title(title) => {
                     wrap_all(&title.clone().display().to_string(), width, WrapMode::Words)
                 }
@@ -1149,6 +1149,22 @@ mod tests {
 
         let actual = actual.replace(&local.format("%H:%M:%S").to_string(), "TIME");
         insta::assert_snapshot!(actual);
+    }
+
+    #[test]
+    fn test_view_shows_how_long_a_command_took() {
+        let threads = AgentThreads::new(true);
+        let mut fixture = Fixture::with_threads(threads, &["Build"], (60, 20));
+        let now = fixture.now;
+        let show =
+            |title: TitleFormat, text| title.sub_title(text).kind(CallKind::Run).timestamp(now);
+        fixture.respond(show(TitleFormat::debug("Execute"), "make"));
+        fixture.output("built\n");
+
+        fixture.respond(show(TitleFormat::completion("Execute"), "took 42s"));
+
+        let actual = fixture.draw().join("\n");
+        assert!(actual.contains("\n  │ built\n  ✓ took 42s\n"), "{actual}");
     }
 
     #[test]
