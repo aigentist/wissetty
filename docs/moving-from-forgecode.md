@@ -4,15 +4,47 @@ Wissetty reads the settings of ForgeCode, so you can try it before you change an
 
 ## What is different from ForgeCode
 
-Compared with the last state of ForgeCode, commit `a22b49288` of 31 October 2026. Features that no longer exist are [listed below](#legacy-names-and-removed-features). Changes between versions of Wissetty are described in its [releases](https://github.com/aigentist/wissetty/releases).
+In short, after versions 1.0 to 1.3:
 
-### Shell
+- **More places to work:** the `:` commands work in Bash and PowerShell too, not only in ZSH, and editors can use Wissetty as an experiment.
+- **Faster:** the agent searches large projects about as fast as ripgrep, and slow MCP servers no longer hold up your messages.
+- **Safer:** restricted mode really restricts, and a project cannot run code through its `.env` file.
+- **Private:** no telemetry, and no server between you and your model provider.
+- **New:** hooks, a status line, and twelve experiments that you can turn on.
 
-- **Native Bash support.** ForgeCode has `:` only in ZSH. Wissetty brings it to [Bash](bash.md) 4.4 or newer, the default shell of most Linux distributions, with the same commands, pickers, Tab completion and prompt status. `wissetty bash setup` installs it, and no framework is needed.
-- [ble.sh](bash.md#use-blesh) is supported as an option.
+The comparison is with the last state of ForgeCode, commit `a22b49288` of 31 October 2026, and lists the most important changes. The [releases](https://github.com/aigentist/wissetty/releases) describe all of them. Features that no longer exist are [listed below](#legacy-names-and-removed-features).
+
+### Shell and prompt
+
+- **Native Bash support.** ForgeCode has `:` only in ZSH. Wissetty brings it to [Bash](bash.md) 4.4 or newer, the default shell of most Linux distributions, with the same commands, pickers, Tab completion and prompt status. `wissetty bash setup` installs it, and no framework is needed. [ble.sh](bash.md#use-blesh) is supported as an option.
 - **PowerShell support on Windows.** The `:` commands work in [PowerShell](powershell.md) 7.4 or newer. The Windows program supports only PowerShell; `wissetty zsh` does not exist there.
-- In [ZSH](zsh.md) and Bash, Alt+: puts `:` before the text you typed, and Alt+E opens the text in your editor.
-- `@` followed by Tab says when there are no files to choose from, instead of doing nothing.
+- **Your own prompt.** The status of Wissetty can be shown in [Powerlevel10k, Starship or oh-my-posh](prompt.md). The built-in skill `customize-prompt` helps to set it up.
+- **Status line.** While the agent works, a [line](usage.md#status-line) shows the model, how full the context is, when it will be compacted, and the tokens per second.
+- **Long pasted texts** become [one short line](usage.md#paste-long-texts) in the prompt. The agent gets the full text.
+- `:copy` also works [over SSH](zsh.md#copy-over-ssh), if your terminal supports it.
+- Alt+: puts `:` before the text you typed, and Alt+E opens the text in your editor, in ZSH and Bash.
+- In tmux, the agent can see [the last lines of your terminal](zsh.md#terminal-output-in-tmux), such as an error message. This is off until you turn it on.
+- Text after the name of your own command, as in `/check only the docs`, is sent together with the saved prompt. ForgeCode sent the text instead of the prompt.
+
+### Speed and long conversations
+
+- **Fast search.** A search in the source code of Firefox, with 462,506 files, takes 0.37 seconds. Before version 1.3, which still searched file by file like ForgeCode, it took 17 to 24. Measured on Linux with 20 cores and files already in memory.
+- **Complete search results.** Filters such as `*.{ts,tsx}` and `src/**` work as in ripgrep. In ForgeCode they found nothing, so the agent could conclude that a text does not exist. A file that cannot be read no longer ends the search. Hidden files are searched too, including `.env` if no ignore rule excludes it. See [`fs_search`](tools.md#fs_search).
+- **Compaction at the right time.** Long conversations are shortened based on the tokens that the provider counted. ForgeCode often estimated far too few. Your recent messages and corrections stay, and there is one summary of limited size instead of a growing number.
+- New files in the project no longer change the start of a conversation, so the provider can reuse its prompt cache.
+- A command that starts a background process, such as `npm run dev &`, returns when the command itself has ended. ForgeCode waited until the time limit.
+- Very long command output and very large web pages no longer fill up the memory.
+
+### Security
+
+- When [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules) creates `permissions.yaml`, the file allows only reading, and Wissetty asks about everything else. In ForgeCode it allowed everything, so restricted mode had no effect. An existing file is not changed, so check yours.
+- "Accept and Remember" stores exactly the command you accepted, with the directory it runs in. ForgeCode stored `git status*` for every directory, which also allowed `git status; rm -rf .`. Rules saved earlier are not changed and still apply everywhere, so check yours.
+- In restricted mode, an `allow` rule with a wildcard, such as `git *`, no longer allows a command line that can run another command. Wissetty asks instead.
+- Rules for reading and writing apply to the real file, also when the path is a symbolic link.
+- Restricted mode also checks MCP tools. If you already have a `permissions.yaml`, it asks about them until you add an `mcp` rule.
+- A project's `.env` file can no longer set variables that run code, such as `BASH_ENV` or `LD_PRELOAD`, or turn protection off. It also cannot set a proxy, trusted certificates or options of package managers; set these in your shell.
+- Before you accept a project's `.mcp.json`, you see the commands and addresses in it. ForgeCode showed only the path of the file.
+- `fetch` no longer follows a redirect to another site without a check.
 
 ### Privacy
 
@@ -20,44 +52,51 @@ Compared with the last state of ForgeCode, commit `a22b49288` of 31 October 2026
 - No Forge Services: API keys, workspace indexes and source code are no longer sent there. The agent searches your files locally.
 - No automatic updates and no automatic extension installs.
 
-### Security
-
-- A project's `.env` file can no longer set variables that run code, such as `BASH_ENV` or `LD_PRELOAD`, or turn protection off. It also cannot set a proxy, trusted certificates or options of package managers; set these in your shell.
-- When restricted mode creates `permissions.yaml`, the file allows only reading, and Wissetty asks about everything else. In ForgeCode it allowed everything, so restricted mode had no effect. An existing file is not changed, so check yours.
-- Restricted mode also checks MCP tools. If you already have a `permissions.yaml`, it asks about them until you add an `mcp` rule.
-- "Accept and Remember" stores a command with the directory it runs in, so accepting `rm -rf build` in one project does not allow it in another. ForgeCode allowed it everywhere. Rules saved earlier have no `dir` and still apply in every directory.
-- "Accept and Remember" stores exactly the command you accepted. ForgeCode stored `git status*`, which also allowed `git status; rm -rf .`. Rules saved earlier are not changed, so check yours.
-- In restricted mode, an `allow` rule with a wildcard, such as `git *`, no longer allows a command line that can run another command, such as `git status; rm -rf .`. Wissetty asks instead.
-
-### Models
+### Models and images
 
 - Current Claude, GPT and Gemini models are in the lists, up to Claude Opus 5.6 and Fable 5.2, GPT-6.3 and Gemini 4, along with GLM-5.4 for z.ai.
-- One failing provider no longer hides the models of the others.
-- Tools with optional parameters work with Gemini and with strict providers such as Kimi.
-- Choosing a model asks the provider first instead of using a list that is up to 7 days old.
+- **Local models:** turning thinking off works with vLLM, Ollama, llama.cpp, Jan and LM Studio, and these models get their earlier thinking back.
+- **Images** work with Amazon Bedrock, where every request with an image failed, and the agent can read them with local servers such as vLLM.
 - Claude on Amazon Bedrock works with thinking turned on.
+- Tools with optional parameters work with Gemini and with strict providers such as Kimi.
+- One failing provider no longer hides the models of the others, and choosing a model asks the provider first instead of using a list that is up to 7 days old.
+- The [`[http]` settings](configuration.md#http-network-connections), such as the certificate of a company proxy, also apply to `fetch` and to signing in with OAuth.
 
 ### MCP
 
-- Expired OAuth tokens are refreshed instead of sent to the server.
-- `mcp login` uses the `oauth` settings from `.mcp.json`.
+- All servers connect in the background, and a message in a conversation waits at most about [2 seconds](mcp.md#slow-servers) for them. The tools of a slower server follow with a later message.
+- Signing in also works [over SSH and for servers with a private address](mcp.md#authenticate-with-oauth). Expired tokens are refreshed instead of sent to the server.
+- Servers with many tools show all of them. Results with links, resources or structured data reach the agent instead of failing.
+- The `timeout` of a server limits its tool calls. ForgeCode ignored it.
 
-### Skills
+### Hooks, subagents and skills
 
+- **Hooks.** Your own commands can [run at fixed points](customization.md#run-your-own-commands-with-hooks), for example to block `git push` or to let the agent continue until the tests pass. Hooks of a project run only after you accept them.
+- **Subagents.** When one of several parallel tasks fails, the results of the others stay. The agent can ask a subagent [a follow-up question](tools.md#task) with every provider.
+- Agents that work in parallel ask one question at a time.
 - Six [skills](customization.md#built-in-skills) are built in: `create-skill`, `create-agent`, `create-command`, `create-plan`, `execute-plan` and `customize-prompt`.
 
-### Editing and terminal
+### Files, scripts and errors
 
-- Syntax is checked on your computer after an edit.
-- A patch that does not match the file exactly is rejected and the file stays unchanged.
-- Source files that mention PDF or image data are read as text, not mistaken for a document.
-- A missing attachment stops the message and names every path that was not found.
+- A patch that does not match the file exactly is rejected and the file stays unchanged. Syntax is checked on your computer after an edit.
+- [Undo](usage.md#undo-file-changes) also removes a file that the agent created.
 - One stray Windows line ending no longer converts the whole file.
-- Agents that work in parallel ask one question at a time.
-- Text after the name of your own command, as in `/check only the docs`, is sent together with the saved prompt. ForgeCode sent the text instead of the prompt.
-- Your own commands in the shell can ask questions and read the answer.
-- The waiting animation is drawn only in a terminal, so log files and CI output stay clean.
-- A damaged character in a response ends with an error instead of a hang.
+- A missing attachment stops the message and names every path that was not found.
+- `wissetty -p` ends with exit code 1 when it fails, so scripts and CI notice it. ForgeCode ended with 0.
+- The limits for requests and failed tools really stop the agent.
+- A damaged file with saved keys is reported and left as it is. In ForgeCode the next login replaced it, and all other keys were lost.
+- One invalid agent or command file no longer stops all others from loading.
+
+### Experiments
+
+[Experiments](experimental/README.md) are off until you turn them on with `:experiments`, and they can still change. Most were tried only on Linux. Some of them:
+
+- **Use Wissetty in your editor** through the [Agent Client Protocol](experimental/acp.md).
+- **Talk to the agent while it works:** [write to it](experimental/messages.md) without stopping it, or [answer its questions](experimental/questions.md).
+- **Continue below the answer** with [follow-up prompts](experimental/follow-up.md).
+- **Watch each subagent** in the [agent view](experimental/agent-view.md).
+- **Work with screenshots:** [paste one with Alt+V](experimental/paste-image.md), and [see images](experimental/images.md) in Kitty and Ghostty.
+- **Keep your checkout untouched** while the agent works in [its own worktree](experimental/agent-worktree.md).
 
 ## Install alongside ForgeCode
 
