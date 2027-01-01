@@ -295,10 +295,9 @@ fn test_alt_v_shows_a_message_and_keeps_the_line() {
     };
     fixture.send(": text\x1bv");
     fixture.wait_for("There is no image.");
-    // The prompt is drawn again below the message
-    fixture.wait_for_prompt();
-    fixture.run("");
-    let actual = fixture.prompts();
+    fixture.send("\r");
+    // The key draws the prompt again, so a prompt does not show that Enter ran
+    let actual = fixture.wait_for_sent();
     let expected = ["text"];
     assert_eq!(actual, expected);
 }

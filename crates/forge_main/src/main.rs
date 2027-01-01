@@ -9,8 +9,8 @@ use forge_api::{ForgeAPI, stop_detached_commands};
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_domain::TitleFormat;
 use forge_main::{
-    Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI, clean_up_terminal, ensure_acp_is_on,
-    migrate_config, run_acp,
+    AcpCommand, AcpCommandGroup, Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI,
+    clean_up_terminal, ensure_acp_is_on, migrate_config, run_acp, run_acp_setup,
 };
 
 /// Enables ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console handle.
@@ -119,6 +119,14 @@ async fn run() -> Result<ExitCode> {
         return migrate_config().map(|()| ExitCode::SUCCESS);
     }
 
+    // Works also while the configuration of Wissetty has an error
+    if let Some(TopLevelCommand::Acp(AcpCommandGroup {
+        command: Some(AcpCommand::Setup { editor }),
+    })) = &cli.subcommands
+    {
+        return run_acp_setup(*editor).map(|()| ExitCode::SUCCESS);
+    }
+
     // Reading waits until the other side closes the pipe, which may never
     // happen in a script, so only do it for commands that take piped input
     if cli.accepts_piped_input() && !std::io::stdin().is_terminal() {
@@ -134,10 +142,10 @@ async fn run() -> Result<ExitCode> {
     // immediately rather than silently falling back to defaults at runtime.
     let config = ForgeConfig::read().context("Failed to read the Wissetty configuration")?;
 
-    if let Some(TopLevelCommand::Acp { setup }) = cli.subcommands {
+    if let Some(TopLevelCommand::Acp(group)) = &cli.subcommands {
         ensure_acp_is_on(&config)?;
         // Before the terminal interface, because stdout belongs to the protocol
-        if !setup {
+        if group.command.is_none() {
             return run_acp().await.map(|()| ExitCode::SUCCESS);
         }
     }

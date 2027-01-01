@@ -177,7 +177,7 @@ impl Session {
             child,
             home,
             prompts: 0,
-            sign: if self.theme { "\u{276f} " } else { "> " },
+            sign: if self.theme { "\u{276f}" } else { ">" },
             seen: 0,
             _master: pair.master,
             _folder: folder,
@@ -196,7 +196,8 @@ pub struct Terminal {
     child: Box<dyn Child + Send + Sync>,
     home: PathBuf,
     prompts: usize,
-    /// End of the prompt, which the theme changes.
+    /// End of the prompt, which the theme changes. Without the space after it,
+    /// because Windows can move the cursor instead of writing the space.
     sign: &'static str,
     seen: usize,
     _master: Box<dyn MasterPty + Send>,
@@ -310,6 +311,16 @@ impl Terminal {
             .filter(|(arguments, _)| arguments.get(2).is_some_and(|name| name == "-p"))
             .map(|(arguments, _)| arguments[3].clone())
             .collect()
+    }
+
+    /// Waits until a text was sent to an agent. Returns all of them, or none
+    /// after the time limit.
+    pub fn wait_for_sent(&self) -> Vec<String> {
+        let deadline = Instant::now() + TIME_LIMIT;
+        while self.prompts().is_empty() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        self.prompts()
     }
 }
 

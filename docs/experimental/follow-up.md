@@ -71,7 +71,7 @@ A follow-up request starts with the same content as the one before, so a provide
 - Alt+V for [images from the clipboard](paste-image.md) does not work in this line. It works in the first prompt.
 - There is no `:.` for a certain agent. Choose the agent first, for example with `:sage`, then use `:.`.
 - A subagent that was interrupted or failed cannot be continued.
-- It was tried with scripted answers of a model, not yet with real models.
+- It was tried by hand with a real model. How much the prompt cache saves was not measured.
 
 ## Background
 

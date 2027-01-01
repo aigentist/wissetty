@@ -1,4 +1,4 @@
-# 0049: The search includes hidden files, but not ignored ones
+# 0050: The search includes hidden files, but not ignored ones
 
 - **Date:** 2027-01-01
 - **Status:** in force

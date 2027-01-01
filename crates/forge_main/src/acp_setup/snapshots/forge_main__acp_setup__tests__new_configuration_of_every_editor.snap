@@ -1,0 +1,95 @@
+---
+source: crates/forge_main/src/acp_setup/mod.rs
+expression: actual
+---
+## Zed: CONFIG/zed/settings.json
+{
+  "agent_servers": {
+    "Wissetty": {
+      "type": "custom",
+      "command": "/usr/bin/wissetty",
+      "args": ["acp"],
+      "env": {
+        "WISSETTY_ACP": "true"
+      }
+    }
+  }
+}
+
+> Open the agent panel of Zed and choose + and Wissetty
+
+## JetBrains IDEs: HOME/.jetbrains/acp.json
+{
+  "agent_servers": {
+    "Wissetty": {
+      "command": "/usr/bin/wissetty",
+      "args": ["acp"],
+      "env": {
+        "WISSETTY_ACP": "true"
+      }
+    }
+  }
+}
+
+> Restart the IDE and choose Wissetty as the agent of a new chat
+
+## Acpira (VS Code): HOME/.acpira/agents.json
+{
+  "wissetty": {
+    "name": "Wissetty",
+    "command": "/usr/bin/wissetty",
+    "args": ["acp"],
+    "env": {
+      "WISSETTY_ACP": "true"
+    }
+  }
+}
+
+> Choose + and Wissetty in the chat of Acpira
+
+## ACP Patchbay (VS Code): shown
+Turn on "Agent for editors" with `wissetty experiments`. Then open Settings › Agents of the extension, choose "Add custom…" and enter:
+
+"/usr/bin/wissetty" acp
+> Start a new chat with Wissetty in ACP Patchbay
+
+## agentic.nvim (Neovim): shown
+Add this to the configuration of Neovim:
+
+require("agentic").setup({
+  provider = "wissetty",
+  acp_providers = {
+    ["wissetty"] = {
+      name = "Wissetty",
+      command = "/usr/bin/wissetty",
+      args = { "acp" },
+      env = { WISSETTY_ACP = "true" },
+    },
+  },
+})
+> Restart Neovim and open the chat of agentic.nvim
+
+## avante.nvim (Neovim): shown
+Add this to the configuration of Neovim:
+
+require("avante").setup({
+  provider = "wissetty",
+  -- Otherwise avante.nvim accepts every permission question for you
+  behaviour = { auto_approve_tool_permissions = false },
+  acp_providers = {
+    ["wissetty"] = {
+      command = "/usr/bin/wissetty",
+      args = { "acp" },
+      env = { WISSETTY_ACP = "true" },
+    },
+  },
+})
+> Restart Neovim and open the chat of avante.nvim
+
+## Another client: shown
+Enter these values where the client adds an agent for the Agent Client Protocol:
+
+Command:     "/usr/bin/wissetty"
+Argument:    acp
+Environment: WISSETTY_ACP=true
+> If the client takes no environment, turn on "Agent for editors" with `wissetty experiments`

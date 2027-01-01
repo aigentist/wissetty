@@ -1,7 +1,9 @@
 mod acp;
+mod acp_setup;
 mod agent_panel;
 mod agent_threads;
 mod agent_view;
+mod backup;
 pub mod banner;
 mod cli;
 mod clipboard;
@@ -45,7 +47,8 @@ mod update;
 mod utils;
 
 pub use acp::{ensure_acp_is_on, run_acp};
-pub use cli::{Cli, ListCommand, ListCommandGroup, TopLevelCommand};
+pub use acp_setup::{Editor, run_acp_setup};
+pub use cli::{AcpCommand, AcpCommandGroup, Cli, ListCommand, ListCommandGroup, TopLevelCommand};
 pub use migrate::migrate_config;
 pub use sandbox::Sandbox;
 pub use title_display::*;

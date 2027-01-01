@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand, ValueEnum};
 use forge_domain::{AgentId, ConversationId, Effort, ModelId, ProviderId};
 
+use crate::acp_setup::Editor;
 use crate::shell::Shell;
 
 #[derive(Parser)]
@@ -185,11 +186,7 @@ pub enum TopLevelCommand {
 
     /// Run as the agent of an editor over the Agent Client Protocol
     /// (experimental).
-    Acp {
-        /// Sign in to a provider and choose a model in this terminal instead.
-        #[arg(long)]
-        setup: bool,
-    },
+    Acp(AcpCommandGroup),
 
     /// Suggest shell commands from natural language.
     Suggest {
@@ -487,6 +484,30 @@ pub enum ListCommand {
     /// and outputs one path per line. Directories are suffixed with `/`.
     #[command(alias = "files")]
     File,
+}
+
+/// The agent for editors and its setup.
+#[derive(Parser, Debug, Clone)]
+pub struct AcpCommandGroup {
+    /// Without a command, Wissetty works as the agent of the editor that
+    /// started it.
+    #[command(subcommand)]
+    pub command: Option<AcpCommand>,
+}
+
+/// Commands around the agent for editors.
+#[derive(Subcommand, Debug, Clone)]
+pub enum AcpCommand {
+    /// Sign in to a provider and choose a model in this terminal.
+    Login,
+
+    /// Add Wissetty to the configuration of an editor, or show what to enter
+    /// there.
+    Setup {
+        /// Editor to set up. Without it, you choose from a list.
+        #[arg(value_enum)]
+        editor: Option<Editor>,
+    },
 }
 
 /// Choice of the shell for commands that work with every shell.
@@ -2286,5 +2307,42 @@ mod tests {
             _ => panic!("Expected Update command"),
         };
         assert!(!actual);
+    }
+    #[test]
+    fn test_acp_without_a_command_is_the_agent() {
+        let fixture = Cli::parse_from(["wissetty", "acp"]);
+        let actual = matches!(
+            fixture.subcommands,
+            Some(TopLevelCommand::Acp(AcpCommandGroup { command: None }))
+        );
+        assert!(actual);
+    }
+
+    #[test]
+    fn test_acp_login_signs_in() {
+        let fixture = Cli::parse_from(["wissetty", "acp", "login"]);
+        let actual = matches!(
+            fixture.subcommands,
+            Some(TopLevelCommand::Acp(AcpCommandGroup {
+                command: Some(AcpCommand::Login)
+            }))
+        );
+        assert!(actual);
+    }
+
+    #[test]
+    fn test_acp_setup_takes_an_optional_editor() {
+        let fixture = [
+            vec!["wissetty", "acp", "setup"],
+            vec!["wissetty", "acp", "setup", "jetbrains"],
+        ];
+        let actual = fixture.map(|args| match Cli::parse_from(args).subcommands {
+            Some(TopLevelCommand::Acp(AcpCommandGroup {
+                command: Some(AcpCommand::Setup { editor }),
+            })) => editor,
+            _ => panic!("Expected the setup of an editor"),
+        });
+        let expected = [None, Some(Editor::JetBrains)];
+        assert_eq!(actual, expected);
     }
 }
