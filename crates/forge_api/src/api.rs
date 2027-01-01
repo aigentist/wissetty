@@ -28,11 +28,15 @@ pub trait API: Sync + Send {
     /// providers that failed. If every configured provider fails (e.g. due to
     /// an invalid API key), the first error is returned so the caller sees the
     /// real underlying cause rather than an empty list.
+    async fn get_all_provider_models(&self) -> Result<AllProviderModels>;
+
+    /// Provides the models of all configured providers that are known within a
+    /// time limit, possibly from saved lists. No login is refreshed, and
+    /// providers that fail are left out
     ///
     /// # Arguments
-    /// * `limit` - Longest time to wait for each provider, or none to wait for
-    ///   its answer
-    async fn get_all_provider_models(&self, limit: Option<Duration>) -> Result<AllProviderModels>;
+    /// * `limit` - Longest time to wait
+    async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels>;
 
     /// Provides models of a single configured provider without contacting any
     /// other provider's model endpoint

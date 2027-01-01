@@ -2043,7 +2043,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     async fn on_show_models(&mut self, porcelain: bool) -> anyhow::Result<()> {
         self.spinner.start(Some("Fetching Models"))?;
 
-        let result = self.api.get_all_provider_models(None).await;
+        let result = self.api.get_all_provider_models().await;
         self.spinner.stop(None)?;
         let AllProviderModels { models: mut all_provider_models, failures } = result?;
         self.warn_provider_failures(&failures)?;
@@ -3938,7 +3938,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     models: vec![ProviderModels { provider_id, models }],
                     failures: Vec::new(),
                 }),
-            None => self.api.get_all_provider_models(None).await,
+            None => self.api.get_all_provider_models().await,
         };
         self.spinner.stop(None)?;
         let AllProviderModels { models: mut all_provider_models, failures } = result?;

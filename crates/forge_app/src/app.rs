@@ -412,16 +412,9 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
     ///
     /// Providers that fail are reported in [`AllProviderModels::failures`].
     ///
-    /// # Arguments
-    /// * `limit` - Longest time to wait for each provider, or none to wait for
-    ///   its answer
-    ///
     /// # Errors
     /// Returns the first failure if every configured provider fails.
-    pub async fn get_all_provider_models(
-        &self,
-        limit: Option<Duration>,
-    ) -> Result<AllProviderModels> {
+    pub async fn get_all_provider_models(&self) -> Result<AllProviderModels> {
         let futures = self
             .services
             .get_all_providers()
@@ -430,17 +423,55 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .filter_map(|any_provider| any_provider.into_configured())
             .map(|provider| async move {
                 let provider_id = provider.id.clone();
-                let models = self.fetch_models(provider);
-                let result = match limit {
-                    Some(limit) => tokio::time::timeout(limit, models)
-                        .await
-                        .unwrap_or_else(|_| Err(anyhow::anyhow!("The provider did not answer"))),
-                    None => models.await,
-                };
-                (provider_id, result)
+                (provider_id, self.fetch_models(provider).await)
             });
 
         AllProviderModels::from_results(futures::future::join_all(futures).await)
+    }
+
+    /// Gets the models of all configured providers that are known within a
+    /// time limit. Saved lists are used, and no login is refreshed: several
+    /// refreshes at once, or one that the limit stops, could lose a new token.
+    /// Providers that fail are left out.
+    ///
+    /// # Arguments
+    /// * `limit` - Longest time to wait
+    pub async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels> {
+        let end = tokio::time::Instant::now() + limit;
+        let providers = match tokio::time::timeout_at(end, self.services.get_all_providers()).await
+        {
+            Ok(Ok(providers)) => providers,
+            Ok(Err(error)) => {
+                tracing::warn!(?error, "Failed to load the providers");
+                return Vec::new();
+            }
+            Err(_) => {
+                tracing::warn!("The providers were not loaded in time");
+                return Vec::new();
+            }
+        };
+        let futures = providers
+            .into_iter()
+            .filter_map(|any_provider| any_provider.into_configured())
+            .map(|provider| async move {
+                let provider_id = provider.id.clone();
+                match tokio::time::timeout_at(end, self.services.models(provider)).await {
+                    Ok(Ok(models)) => Some(ProviderModels { provider_id, models }),
+                    Ok(Err(error)) => {
+                        tracing::warn!(%provider_id, ?error, "Failed to load provider models");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!(%provider_id, "The provider did not answer in time");
+                        None
+                    }
+                }
+            });
+        futures::future::join_all(futures)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Refreshes the provider's credential and loads the models it serves now.

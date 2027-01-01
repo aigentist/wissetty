@@ -112,8 +112,12 @@ impl<
         self.app().get_models().await
     }
 
-    async fn get_all_provider_models(&self, limit: Option<Duration>) -> Result<AllProviderModels> {
-        self.app().get_all_provider_models(limit).await
+    async fn get_all_provider_models(&self) -> Result<AllProviderModels> {
+        self.app().get_all_provider_models().await
+    }
+
+    async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels> {
+        self.app().get_known_provider_models(limit).await
     }
 
     async fn get_provider_models(&self, provider_id: &ProviderId) -> Result<Vec<Model>> {

@@ -12,15 +12,16 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 - Messages replaced by a summary before this change
 - Reasoning that a compaction copied (`crates/forge_app/src/compact.rs:244`) can be shown twice
 - Old conversations without a stored directory: only the list with `cwd` has them
-- A save still running when a turn is cancelled can miss in a history loaded at that moment
+- A save still running when a turn is cancelled can miss in a history loaded then
 - Two programs in the same conversation at once: the last save wins, as today
 - Piped input is hidden like other attached context
+- A provider with an expired login and no saved list shows only the models of the agents until it is used
 - Importing an older dump of a conversation (`--conversation`) keeps its later archive
 
 ## Status
 
-- Done: analysis, four reviews, tasks 1-3
-- Next: task 4
+- Done: analysis, five reviews, tasks 1-4
+- Next: task 5
 - Open questions: none. The pull request waits for the release of 1.3.0.
 
 ## Implementation Plan
@@ -39,12 +40,11 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
   - `ForgeAgentRegistryService` (`crates/forge_services/src/agent_registry.rs:13`) keeps an optional provider with model and an optional effort and applies them in `get_agent` and `get_agents`
   - They apply to the active agent, and to other agents only where these use the configured default, so a subagent with its own model keeps it. Naming exactly the default counts as using it (known limit)
   - A chosen level other than `none` also enables reasoning, because `enabled = false` would win (`crates/forge_domain/src/context.rs:694`)
-  - New methods on `AgentRegistry` and `API`; nothing calls `update_config`
   - Tests: active agent, subagent with and without own values, reload keeps the override, removing the effort
-- [ ] 4. Offer the choices in the editor (depends on 3)
+- [x] 4. Offer the choices in the editor (depends on 3)
   - New module `crates/forge_acp/src/options.rs` builds three selections: agent, model grouped by provider, reasoning level with "default"
   - Answers to `session/new` and `session/load` contain them; `session/set_config_option` changes one and returns all. Unknown values are an invalid parameter
-  - The model list comes from `get_all_provider_models` (`crates/forge_app/src/app.rs:411`), which gets an optional time limit for each provider: 10 seconds here, none in the terminal. The current model is always offered, also when no list can be loaded. The list stays in the session
+  - The model list comes from a new method that uses saved lists, waits at most 10 seconds and refreshes no login: parallel or stopped refreshes could lose a new token (`crates/forge_repo/src/provider/provider_repo.rs:636`). The models of the agents are always offered. A value names provider and model. The list stays in the session
   - A change is only noted in the session. A prompt takes the noted values when its turn is reserved (`begin`) and applies them before it starts, so an accepted turn and its subagents keep theirs
   - Tests: unit tests for the options; in `crates/forge_main/tests/acp.rs` the provider gets the chosen model and effort, a second session does not, a change during a turn waits for the next prompt, and the configuration file is unchanged
 - [ ] 5. List conversations (`session/list`, advertised in `initialize_response`, `crates/forge_acp/src/server.rs:126`)
@@ -55,8 +55,8 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 - [ ] 6. Load a conversation (`session/load`, advertised as `loadSession`) (depends on 1, 4)
   - `Session::new` (`crates/forge_acp/src/session.rs:33`) takes the conversation ID. An unknown ID is "session not found"
   - If the session is open, it is closed first, which cancels its turn
-  - New module `crates/forge_acp/src/replay.rs` turns the history into updates, all sent before the answer: messages before the summary, the archived ones, the rest. It shows what the user typed (`raw_content`), images, answers, reasoning, and tool calls with result and status. System, droppable and internal messages stay hidden.
-  - Where a summary has nothing archived, a short note says that earlier messages were summarized
+  - New module `crates/forge_acp/src/replay.rs` turns the history into updates, all sent before the answer: messages before the summary, the archived ones, the rest. It shows what the user typed (`raw_content`), images, answers, reasoning, and tool calls with result and status. Other messages stay hidden
+  - Where a summary has nothing archived, also if it is the oldest archived entry, a note says so
   - Tests: unit tests for the order, hidden messages and the note; integration tests: history after a compaction, the next prompt contains the history, a conversation from the editor continues in the terminal
 - [ ] 7. Documentation (depends on 1-6)
   - `docs/experimental/acp.md`: how it works, limits, background; `docs/security-and-privacy.md`: replaced messages are kept until the conversation is deleted
@@ -74,7 +74,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 - Separate table instead of a field in the context: each save and each list reads and writes the whole context, which would grow without limit
 - One transaction for conversation and archive: a turn cancelled between two saves would lose messages or store them twice
 - The list has the limit `max_conversations` like the terminal
-- All reasoning levels are offered for each model, as in the terminal, also if a provider ignores them
+- All reasoning levels are offered for each model, as in the terminal
 - Loading does not compare the directory with that of the conversation: the terminal allows it too
 
 ## Potential Risks and Mitigations
@@ -82,7 +82,7 @@ Issue #353: in an editor that uses `wissetty acp`, the user chooses the agent, t
 1. **The database grows**
    Mitigation: each message is stored once, deletion removes it
 2. **A slow provider delays a new chat**
-   Mitigation: time limit for each provider; the models of the others are offered
+   Mitigation: saved lists and a time limit; the models of the others are offered
 3. **A copy of a compacted conversation has no archive**
    Mitigation: the note is shown
 

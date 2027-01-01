@@ -15,7 +15,7 @@ use agent_client_protocol::v1::schema::{
     HttpHeader, InitializeRequest, McpServer, McpServerHttp, NewSessionRequest,
     PermissionOptionKind, PromptRequest, RequestPermissionOutcome, RequestPermissionRequest,
     RequestPermissionResponse, SelectedPermissionOutcome, SessionId, SessionNotification,
-    SessionUpdate, StopReason, TextContent, ToolCallStatus,
+    SessionUpdate, SetSessionConfigOptionRequest, StopReason, TextContent, ToolCallStatus,
 };
 use agent_client_protocol::{AcpAgent, AcpAgentConfig, Agent, Error, LineDirection};
 use pretty_assertions::assert_eq;
@@ -27,7 +27,10 @@ const SESSION: &str = "[session]
 provider_id = \"scripted\"
 model_id = \"scripted\"
 ";
-const CREDENTIALS: &str = r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#;
+const CREDENTIALS: &str = r#"[
+    {"id":"scripted","auth_details":{"api_key":"test"}},
+    {"id":"deepseek","auth_details":{"api_key":"test"}}
+]"#;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_wissetty");
 
@@ -84,8 +87,15 @@ id = "scripted"
 url = "{}"
 models = [{{ id = "scripted", context_length = 200000, tools_supported = true }}]
 response_type = "OpenAI"
+
+# Gets the reasoning level, other than the provider above
+[[providers]]
+id = "deepseek"
+url = "{}"
+models = [{{ id = "other", context_length = 200000, tools_supported = true }}]
+response_type = "OpenAI"
 "#,
-                provider.url
+                provider.url, provider.url
             ),
         )?;
         std::fs::write(root.join(".credentials.json"), CREDENTIALS)?;
@@ -270,6 +280,21 @@ async fn prompt(
     let request = prompt_request(session, text);
     let response = connection.send_request(request).block_task().await?;
     Ok(response.stop_reason)
+}
+
+/// Chooses a value and returns the chosen values of all options
+async fn choose(
+    connection: &ConnectionTo<Agent>,
+    session: &SessionId,
+    option: &'static str,
+    value: &str,
+) -> Result<Vec<Value>, Error> {
+    let request = SetSessionConfigOptionRequest::new(session.clone(), option, value);
+    let response = connection.send_request(request).block_task().await?;
+    let options = response.config_options.iter();
+    Ok(options
+        .map(|option| serde_json::to_value(option).unwrap()["currentValue"].clone())
+        .collect())
 }
 
 fn shell(command: &str) -> Reply {
@@ -496,6 +521,74 @@ async fn test_initialize_offers_only_what_works() {
         json!(false),
         true,
     );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_choices_apply_to_one_session() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let config = || std::fs::read_to_string(fixture.root.join(".wissetty.toml")).unwrap();
+    let config_before = config();
+    fixture.script(vec![Reply::Text("One"), Reply::Text("Two")]);
+
+    let ((values, unknown), _) = fixture
+        .run(async |connection| {
+            let first = open(&connection, &work).await?;
+            let second = open(&connection, &work).await?;
+            choose(&connection, &first, "agent", "sage").await?;
+            choose(&connection, &first, "reasoning", "high").await?;
+            let values = choose(&connection, &first, "model", "deepseek/other").await?;
+            let unknown = choose(&connection, &first, "model", "deepseek/else").await;
+            prompt(&connection, &first, "First").await?;
+            prompt(&connection, &second, "Second").await?;
+            Ok((values, unknown.unwrap_err().code))
+        })
+        .await;
+
+    let actual = (
+        values,
+        unknown,
+        fixture.provider.models.lock().unwrap().clone(),
+        config(),
+    );
+    let expected = (
+        vec![json!("sage"), json!("deepseek/other"), json!("high")],
+        Error::invalid_params().code,
+        vec![
+            ("other".to_string(), Some("high".to_string())),
+            ("scripted".to_string(), None),
+        ],
+        config_before,
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_choice_during_a_turn_waits_for_the_next_prompt() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let marker = work.join("started");
+    fixture.script(vec![
+        shell(&format!("echo 1 > started && {WAIT}")),
+        Reply::Text("One"),
+        Reply::Text("Two"),
+    ]);
+
+    fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            let turn = connection.send_request(prompt_request(&session, "First"));
+            wait_for(&marker).await;
+            choose(&connection, &session, "model", "deepseek/other").await?;
+            turn.block_task().await?;
+            prompt(&connection, &session, "Second").await
+        })
+        .await;
+
+    let models = fixture.provider.models.lock().unwrap().clone();
+    let actual: Vec<_> = models.into_iter().map(|(model, _)| model).collect();
+    let expected = to_strings(["scripted", "scripted", "other"]);
     assert_eq!(actual, expected);
 }
 

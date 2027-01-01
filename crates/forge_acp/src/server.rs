@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::ConnectionTo;
@@ -12,7 +13,8 @@ use agent_client_protocol::v1::schema::{
     InitializeResponse, McpCapabilities, NewSessionRequest, NewSessionResponse, PermissionOption,
     PermissionOptionId, PromptRequest, PromptResponse, RequestPermissionOutcome,
     RequestPermissionRequest, SessionCapabilities, SessionCloseCapabilities, SessionId,
-    SessionNotification, SessionUpdate, ToolCallUpdate,
+    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, ToolCallUpdate,
 };
 use agent_client_protocol::{Agent, Client as ClientRole, Error, Stdio};
 use anyhow::Context;
@@ -20,11 +22,15 @@ use forge_api::{API, AppAPI, ForgeConfig, SessionOptions};
 use tokio::sync::mpsc;
 
 use crate::convert;
+use crate::options::Options;
 use crate::session::Session;
 use crate::turn::Client;
 
 /// Most permission questions of a session that wait to be shown.
 const MAX_WAITING_QUESTIONS: usize = 16;
+
+/// Longest time that a new session waits for the lists of models.
+const MODELS_LIMIT: Duration = Duration::from_secs(10);
 
 /// Works as an agent for the client on stdin and stdout until it closes stdin.
 /// Then all turns are cancelled, and their conversations stay saved.
@@ -46,6 +52,7 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
     let prompted = sessions.clone();
     let cancelled = sessions.clone();
     let closed = sessions.clone();
+    let configured = sessions.clone();
 
     // The connection waits for each handler before it reads on, so they only
     // start the work. This keeps the order of the messages: a cancel right
@@ -90,6 +97,16 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
                     );
                 });
                 Ok(())
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: SetSessionConfigOptionRequest, responder, _connection| {
+                let result = match configured.get(&request.session_id) {
+                    Some(session) => session.choose(&request),
+                    None => Err(unknown_session(&request.session_id)),
+                };
+                responder.respond_with_result(result.map(SetSessionConfigOptionResponse::new))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -187,8 +204,9 @@ impl Sessions {
             .await
             .map_err(convert::session_error)?;
         let id = SessionId::from(session.id().into_string());
+        let config = session.config();
         self.lock().insert(id.clone(), Arc::new(session));
-        Ok(NewSessionResponse::new(id))
+        Ok(NewSessionResponse::new(id).config_options(config))
     }
 
     async fn close_all(&self) {
@@ -233,8 +251,13 @@ async fn open_session(
     let agent = api.get_active_agent().await.unwrap_or_default();
     // Fails here without a login, and not only with the first message
     api.get_agent_provider(agent.clone()).await?;
-    api.set_active_agent(agent).await?;
-    Ok(Session::new(api, questions, shows_retries))
+    api.set_active_agent(agent.clone()).await?;
+    let (agents, models) = tokio::join!(
+        api.get_agents(),
+        api.get_known_provider_models(MODELS_LIMIT)
+    );
+    let options = Options::new(agents?, models, agent);
+    Ok(Session::new(api, questions, shows_retries, options))
 }
 
 /// Reaches the client for one session.

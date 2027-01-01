@@ -26,6 +26,9 @@ pub struct Provider {
     /// Names of the tools in the last request
     pub tools: Arc<Mutex<Vec<String>>>,
     requests: Arc<Mutex<Vec<Vec<Value>>>>,
+    /// Model and reasoning level of each request
+    #[allow(dead_code)] // Not every test that includes this module uses it
+    pub models: Arc<Mutex<Vec<(String, Option<String>)>>>,
 }
 
 impl Provider {
@@ -37,10 +40,11 @@ impl Provider {
             script: Arc::default(),
             tools: Arc::default(),
             requests: Arc::default(),
+            models: Arc::default(),
         };
 
         let (script, requests) = (provider.script.clone(), provider.requests.clone());
-        let tools = provider.tools.clone();
+        let (tools, models) = (provider.tools.clone(), provider.models.clone());
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
                 let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
@@ -62,6 +66,10 @@ impl Provider {
                     .iter()
                     .filter_map(|tool| Some(tool["function"]["name"].as_str()?.to_string()))
                     .collect();
+                models.lock().unwrap().push((
+                    body["model"].as_str().unwrap_or_default().to_string(),
+                    body["reasoning_effort"].as_str().map(str::to_string),
+                ));
                 let messages = body["messages"].as_array().unwrap().clone();
                 let is_complete = has_complete_tool_calls(&messages);
                 let number = {
