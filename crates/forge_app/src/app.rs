@@ -449,7 +449,8 @@ mod tests {
             ModelId::new("test-model"),
         )
         .tool_supported(true)
-        .tools(vec![ToolKind::Worktree.name()]);
+        .tools(vec![ToolKind::Worktree.name()])
+        .system_prompt(Template::new("You are a test agent"));
         Parts::default()
             .agent(agent)
             .config(
@@ -487,6 +488,85 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Returns what the provider compares with its prompt cache: the tools
+    /// and the texts of the messages.
+    fn cached_content(request: &Context) -> (Vec<ToolDefinition>, Vec<String>) {
+        let texts = request
+            .messages
+            .iter()
+            .filter_map(|message| message.content())
+            .map(str::to_string)
+            .collect();
+        (request.tools.clone(), texts)
+    }
+
+    /// Checks that a file added after the first prompt does not change what
+    /// the second request repeats.
+    async fn check_start_of_next_request(is_subagent: bool) {
+        let conversation = Conversation::generate().title("test".to_string());
+        let parts = services(&conversation)
+            .replies("first", [answer("one")])
+            .replies("second", [answer("two")]);
+        let fixture = TestServices::new(parts);
+        fixture.add_file("old.rs");
+
+        for prompt in ["first", "second"] {
+            ForgeApp::new(Arc::new(fixture.clone()))
+                .is_subagent(is_subagent)
+                .chat(
+                    AgentId::WISSETTY,
+                    ChatRequest::new(Event::new(prompt), conversation.id),
+                )
+                .await
+                .unwrap()
+                .collect::<Vec<_>>()
+                .await;
+            fixture.add_file("new.md");
+        }
+        let requests = fixture.requests();
+        let (tools, mut texts) = cached_content(&requests[1]);
+        let expected = cached_content(&requests[0]);
+        texts.truncate(expected.1.len());
+        let actual = (tools, texts);
+
+        assert!(expected.1.iter().any(|text| text.contains("old.rs")));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_new_file_keeps_the_start_of_the_next_request() {
+        check_start_of_next_request(false).await;
+    }
+
+    #[tokio::test]
+    async fn test_new_file_keeps_the_start_of_the_next_request_of_a_subagent() {
+        check_start_of_next_request(true).await;
+    }
+
+    #[tokio::test]
+    async fn test_other_directory_gets_its_own_files() {
+        let worktree = ActiveWorktree::new("/project/topic", "topic", "/project");
+        let mut conversation = Conversation::generate()
+            .title("test".to_string())
+            .context(Context::default().workspace_files(WorkspaceFiles::new("/project")));
+        conversation.metrics.worktree = Some(worktree);
+        let parts = services(&conversation).replies("first", [answer("one")]);
+        let fixture = TestServices::new(parts);
+        fixture.add_file("main.rs");
+
+        chat(&fixture, conversation.id, "first")
+            .await
+            .collect::<Vec<_>>()
+            .await;
+        let context = fixture.saved(&conversation.id).context.unwrap();
+        let actual = context.workspace_files.unwrap();
+
+        let expected = WorkspaceFiles::new("/project/topic")
+            .files(vec![File { path: "main.rs".to_string(), is_dir: false }])
+            .extensions(Extension::new(Vec::new(), 0, 1, 1, "100"));
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

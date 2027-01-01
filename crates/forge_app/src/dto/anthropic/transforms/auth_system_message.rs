@@ -92,6 +92,7 @@ mod tests {
             response_format: None,
             initiator: None,
             fork: false,
+            workspace_files: None,
         };
 
         Request::try_from(context).unwrap()
