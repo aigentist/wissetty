@@ -144,7 +144,7 @@ The same command changes the login later, for example to replace a wrong key. It
 ## How it works
 
 - Each chat is its own session in the directory that the editor names, usually the project. Several chats can work at the same time. Wissetty reads your configuration when a chat starts, so a change applies to a new chat.
-- The chat uses the default agent `wissetty` with your configured model. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
+- A new chat starts with the default agent `wissetty` and your configured model. You can [choose others](#choose-the-agent-the-model-and-the-reasoning-level) for it. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
 - In [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules) the editor shows each question with the complete command or path and the directory. If you close the question, the tool does not run. An editor can have a setting that answers such questions for you.
 - A change to a file by the tools `write`, `patch`, `multi_patch`, `plan`, `undo` and `remove` is shown as a diff. A removed file is a diff that deletes everything.
 - The task list of the agent is shown as the plan of the chat and updated during the work.
@@ -153,6 +153,24 @@ The same command changes the login later, for example to replace a wrong key. It
 - Stopping the answer in the editor also ends the command that is running. The conversation is saved, and you can continue it in the same chat, or in a terminal with [`wissetty conversation`](../cli.md#conversations).
 - MCP servers that you set up in the editor are connected with the first message and used only in that chat. Wissetty does not save or log their configuration. The [permission rules](../security-and-privacy.md#restricted-mode-and-permission-rules) apply to their tools too.
 
+## Choose the agent, the model and the reasoning level
+
+An editor that supports the configuration options of the protocol offers three selections in the chat:
+
+- **Agent:** the [agents](../customization.md) that Wissetty knows in this directory.
+- **Model:** the models of the providers that you are signed in to, grouped by provider.
+- **Reasoning:** a level, or the default of the agent. All levels are offered for each model, also those that it does not support.
+
+A choice applies only to this chat and is not saved: your configuration, other chats and the terminal keep their values. While Wissetty works on a message, the choice waits for the next one. A subagent with a model of its own keeps it.
+
+## Open saved conversations
+
+An editor that supports it lists the saved conversations of the project and opens them, also those that you started in a terminal. The editor first shows the whole conversation, then you continue it. This includes the messages that a compaction replaced by a summary; the model still gets only the summary.
+
+The list has at most as many conversations as the setting `max_conversations` allows. An editor can also ask for the conversations of all directories that still exist, as Zed does for its import.
+
+To continue a conversation from the editor in a terminal, use [`wissetty conversation`](../cli.md#conversations) in the same directory. Do not work on one conversation in both places at the same time: the last one that saves wins.
+
 ## Commands
 
 | Command | What it does |
@@ -160,19 +178,25 @@ The same command changes the login later, for example to replace a wrong key. It
 | `/compact` | Shortens the conversation to free up context |
 | `/name text` | Runs your [custom command](../customization.md#create-and-run-a-custom-command) `name` with the text |
 
-The list is read when a chat starts. A message that starts with `/` and an unknown name goes to the agent as a normal text. The name `compact` always means the built-in command. The other commands of the terminal are not available.
+The list is read when a chat starts or is opened. A message that starts with `/` and an unknown name goes to the agent as a normal text. The name `compact` always means the built-in command. The other commands of the terminal are not available.
 
 ## Limits
 
+- An opened conversation starts with the default agent and your configured model, not with those it used last.
+- Messages that a compaction replaced before this feature existed are not saved. A note stands in their place. The same applies to a copy of a compacted conversation.
+- An opened conversation shows what you typed, but not attached files or piped input.
+- If a provider has no saved model list and a new one cannot be loaded within 10 seconds, or only after a new sign-in, a chat offers only the models that your agents use from it.
+- On Windows, conversations that you started with `wissetty -C <directory>` are not in the list of the project, only in the list of all directories.
 - The editor cannot ask whether you trust the [`.mcp.json`](../mcp.md#trust-a-project-server) or the [hooks](../customization.md#trust-and-changes) of a project. Until you have answered that question once in a terminal, they are not used.
 - A login that ends during a chat shows as an error of the message. Sign in again and send the message once more.
 - If a variable or the definition of the agent sets another provider than the one you chose in the sign-in, a new chat still asks for a login. The message names the provider that needs it.
-- You cannot choose the agent or the model in the editor, and it cannot open earlier conversations.
+- You cannot fork, rename or delete a conversation in the editor.
+- An opened conversation shows earlier changes to files as text, not as a diff, and no task list until the agent changes it.
 - You cannot accept or reject single parts of a diff. The diff appears after the change. The content of a file that is not text is shown with replaced characters.
 - Files that a shell command changes are not shown as a diff.
 - The task list of a subagent is not shown.
-- Messages can contain text and links to files, but no images or embedded files.
 - In an editor without forms the tool [`ask_user`](questions.md) cannot ask you anything. The agent is told so and goes on with an assumption. With `followup` the question appears as text, and your next message is the answer.
+- Messages that you send from the editor can contain text and links to files, but no images or embedded files.
 - A chat works on one message at a time. A message sent during the work is refused, unless the editor keeps it until the end.
 - The output of a command appears when the command has ended, in the form that the model gets.
 - A [`.env` file](../configuration.md#environment-variables-and-env) is read once, from the directory in which the editor starts Wissetty. That of another project is not used.
@@ -191,8 +215,8 @@ Tried by hand on Linux in restricted mode, with a scripted model:
 | Neovim 0.13.0-dev | avante.nvim `907003a` | Works: answers, reasoning and tool calls. It accepts questions itself unless you change the setting above; answering them by hand was not tried. |
 | PyCharm, RustRover, JetBrains Air | built in | Not tried |
 
-The editors were not tried on macOS and Windows. The sign-in from an editor was not tried yet, and neither were diffs, the task list, commands and forms. They use stable parts of the protocol, but an editor can show them differently or not at all.
+The editors were not tried on macOS and Windows. The sign-in from an editor, the selections, the saved conversations, diffs, the task list, commands and forms were not tried in an editor yet, only with a test client. They use stable parts of the protocol, but an editor can show them differently or not at all.
 
 ## Background
 
-[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in. The choice of agent and model and saved conversations are planned in [#353](https://github.com/aigentist/wissetty/issues/353). Diffs, plans, commands and questions: [#354](https://github.com/aigentist/wissetty/issues/354) and its [decision record](../decisions/2027-01-01-acp-diffs-plans-commands-questions.md).
+[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in. The selections and saved conversations: [#353](https://github.com/aigentist/wissetty/issues/353) and its [decision record](../decisions/2027-01-01-acp-sessions.md). Diffs, plans, commands and questions: [#354](https://github.com/aigentist/wissetty/issues/354) and its [decision record](../decisions/2027-01-01-acp-diffs-plans-commands-questions.md).

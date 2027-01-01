@@ -120,6 +120,10 @@ impl<
         self.app().get_all_provider_models().await
     }
 
+    async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels> {
+        self.app().get_known_provider_models(limit).await
+    }
+
     async fn get_provider_models(&self, provider_id: &ProviderId) -> Result<Vec<Model>> {
         self.app().get_provider_models(provider_id.clone()).await
     }
@@ -226,6 +230,22 @@ impl<
             .get_conversations(limit)
             .await?
             .unwrap_or_default())
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.services
+            .get_conversations_of_all_workspaces(limit)
+            .await
+    }
+
+    async fn replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> anyhow::Result<Vec<MessageEntry>> {
+        self.services.replaced_messages(conversation_id).await
     }
 
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
@@ -367,6 +387,10 @@ impl<
 
     async fn set_active_agent(&self, agent_id: AgentId) -> anyhow::Result<()> {
         self.services.set_active_agent_id(agent_id).await
+    }
+
+    async fn set_agent_override(&self, agent_override: AgentOverride) {
+        self.services.set_agent_override(agent_override).await
     }
 
     async fn get_agent_model(&self, agent_id: AgentId) -> Option<ModelId> {

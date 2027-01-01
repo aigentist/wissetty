@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use chrono::Local;
@@ -271,7 +272,11 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
                 // summarized
                 tracing_handler
                     .clone()
-                    .and(CompactionHandler::new(agent.clone(), environment.clone()))
+                    .and(CompactionHandler::new(
+                        services.clone(),
+                        agent.clone(),
+                        environment.clone(),
+                    ))
                     .and(DoomLoopDetector::default()),
             )
             .on_response(tracing_handler.clone())
@@ -365,15 +370,16 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
 
         // Apply compaction using the Compactor
         let environment = working_environment(self.services.get_environment(), &conversation);
-        let compacted_context =
-            Compactor::new(compact, environment).compact(context.clone(), true)?;
-        let result = CompactionResult::from_contexts(&context, &compacted_context);
+        let compaction = Compactor::new(compact, environment).compact(context.clone(), true)?;
+        let result = CompactionResult::from_contexts(&context, &compaction.context);
 
         // Update the conversation with the compacted context
-        conversation.context = Some(compacted_context);
+        conversation.context = Some(compaction.context);
 
-        // Save the updated conversation
-        self.services.upsert_conversation(conversation).await?;
+        // Save the updated conversation and keep the replaced messages
+        self.services
+            .save_compacted_conversation(conversation, compaction.replaced)
+            .await?;
 
         Ok(result)
     }
@@ -421,6 +427,51 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             });
 
         AllProviderModels::from_results(futures::future::join_all(futures).await)
+    }
+
+    /// Gets the models of all configured providers that are known within a
+    /// time limit. Saved lists are used, and no login is refreshed: several
+    /// refreshes at once, or one that the limit stops, could lose a new token.
+    /// Providers that fail are left out.
+    ///
+    /// # Arguments
+    /// * `limit` - Longest time to wait
+    pub async fn get_known_provider_models(&self, limit: Duration) -> Vec<ProviderModels> {
+        let end = tokio::time::Instant::now() + limit;
+        let providers = match tokio::time::timeout_at(end, self.services.get_all_providers()).await
+        {
+            Ok(Ok(providers)) => providers,
+            Ok(Err(error)) => {
+                tracing::warn!(?error, "Failed to load the providers");
+                return Vec::new();
+            }
+            Err(_) => {
+                tracing::warn!("The providers were not loaded in time");
+                return Vec::new();
+            }
+        };
+        let futures = providers
+            .into_iter()
+            .filter_map(|any_provider| any_provider.into_configured())
+            .map(|provider| async move {
+                let provider_id = provider.id.clone();
+                match tokio::time::timeout_at(end, self.services.models(provider)).await {
+                    Ok(Ok(models)) => Some(ProviderModels { provider_id, models }),
+                    Ok(Err(error)) => {
+                        tracing::warn!(%provider_id, ?error, "Failed to load provider models");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!(%provider_id, "The provider did not answer in time");
+                        None
+                    }
+                }
+            });
+        futures::future::join_all(futures)
+            .await
+            .into_iter()
+            .flatten()
+            .collect()
     }
 
     /// Refreshes the provider's credential and loads the models it serves now.
@@ -578,6 +629,35 @@ mod tests {
         let expected = WorkspaceFiles::new("/project/topic")
             .files(vec![File { path: "main.rs".to_string(), is_dir: false }])
             .extensions(Extension::new(Vec::new(), 0, 1, 1, "100"));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_saves_the_replaced_messages() {
+        let context = (0..20).fold(
+            Context::default().add_message(ContextMessage::user("first", None)),
+            |context, index| {
+                context.add_message(ContextMessage::assistant(
+                    format!("answer {index}"),
+                    None,
+                    None,
+                    None,
+                ))
+            },
+        );
+        let conversation = Conversation::generate().context(context.clone());
+        let fixture = TestServices::new(services(&conversation));
+
+        let result = ForgeApp::new(Arc::new(fixture.clone()))
+            .compact_conversation(AgentId::WISSETTY, &conversation.id)
+            .await
+            .unwrap();
+        let actual = fixture.replaced();
+
+        // The summary takes the place of the replaced messages
+        let count = result.original_messages + 1 - result.compacted_messages;
+        let expected = context.messages[1..=count].to_vec();
+        assert!(count > 1);
         assert_eq!(actual, expected);
     }
 

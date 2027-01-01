@@ -42,6 +42,11 @@ pub(crate) struct Parts {
     replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
     #[setters(skip)]
     conversations: Mutex<HashMap<ConversationId, Conversation>>,
+    /// No compacted conversation can be saved
+    is_read_only: bool,
+    /// Messages that compactions replaced
+    #[setters(skip)]
+    replaced: Mutex<Vec<MessageEntry>>,
     /// Whether each command got a sender for its output
     #[setters(skip)]
     has_sender: Mutex<Vec<bool>>,
@@ -131,6 +136,11 @@ impl TestServices {
     /// Returns the number of saved conversations.
     pub(crate) fn saved_count(&self) -> usize {
         self.0.conversations.lock().unwrap().len()
+    }
+
+    /// Returns the messages that compactions replaced.
+    pub(crate) fn replaced(&self) -> Vec<MessageEntry> {
+        self.0.replaced.lock().unwrap().clone()
     }
 
     /// Returns the saved conversation.
@@ -463,6 +473,20 @@ impl ConversationService for Parts {
         Ok(())
     }
 
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.is_read_only, "The conversations are read-only");
+        self.replaced.lock().unwrap().extend(replaced);
+        self.upsert_conversation(conversation).await
+    }
+
+    async fn replaced_messages(&self, _id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>> {
+        unimplemented!()
+    }
+
     async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Conversation) -> T + Send,
@@ -477,6 +501,13 @@ impl ConversationService for Parts {
         &self,
         _limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>> {
+        unimplemented!()
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        _limit: usize,
+    ) -> anyhow::Result<Vec<(std::path::PathBuf, Conversation)>> {
         unimplemented!()
     }
 
@@ -721,6 +752,10 @@ impl AgentRegistry for Parts {
             .iter()
             .find(|agent| agent.id == *agent_id)
             .cloned())
+    }
+
+    async fn set_agent_override(&self, _agent_override: forge_domain::AgentOverride) {
+        unimplemented!()
     }
 
     async fn reload_agents(&self) -> anyhow::Result<()> {
