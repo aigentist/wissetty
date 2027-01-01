@@ -190,6 +190,7 @@ Review @[app/[locale]/page.tsx]
 - A long text file is cut after `max_read_lines` lines (2000 by default).
 - A directory adds the names of its entries, not their contents.
 - `.png`, `.jpg`, `.jpeg` and `.webp` files are sent as images, in uppercase or lowercase. The model must support images.
+- An image file above 256 KiB (`max_image_size_bytes`) is made smaller before it is sent, and a line shows the old and the new size. Your file does not change. The model gets a JPEG with the same proportions, so transparent parts are white and an animated WebP is only its first picture. If small text becomes hard to read, attach the important part of the image or raise the [limit](configuration.md). An image that cannot be made small enough, for example a damaged one or one with a side of more than 20000 pixels, is an error and the prompt is not sent.
 - To attach a screenshot without saving it first, turn on the experiment [images from the clipboard](experimental/paste-image.md).
 - Other binary files, such as PDF and Word documents, cannot be attached.
 - If a path does not exist, the prompt is not sent and the error names every missing path. Correct the paths and send it again.

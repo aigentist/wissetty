@@ -1,6 +1,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use anyhow::Context;
 use forge_app::{
     Content, EnvironmentInfra, FileInfoInfra, FileReaderInfra as InfraFsReadService, FsReadService,
     ReadOutput, compute_hash,
@@ -9,6 +10,7 @@ use forge_config::ForgeConfig;
 use forge_domain::{FileInfo, Image};
 use forge_fs::has_text_extension;
 
+use crate::image_scale::{can_scale, fit_image};
 use crate::range::resolve_range;
 use crate::utils::assert_absolute_path;
 
@@ -110,8 +112,9 @@ pub async fn assert_file_size<F: FileInfoInfra>(
 /// end_line parameters, ensuring the total range does not exceed the
 /// max_read_lines limit; a wider range is clamped to it. Text files of any
 /// size can be read this way, and a range loads only the requested lines.
-/// Images and PDFs are returned as visual content for the model, subject to
-/// the max_image_size_bytes limit.
+/// Images and PDFs are returned as visual content for the model. A PNG, JPEG or
+/// WebP above the max_image_size_bytes limit is reduced to it, any other visual
+/// content above it is an error.
 pub struct ForgeFsRead<F> {
     infra: Arc<F>,
 }
@@ -161,6 +164,73 @@ impl<F: InfraFsReadService> ForgeFsRead<F> {
     }
 }
 
+impl<F: FileInfoInfra + InfraFsReadService> ForgeFsRead<F> {
+    /// Reads an image or PDF with its MIME type and returns nothing for a text
+    /// file. Only images that can be scaled down may be above the limit for
+    /// images.
+    async fn load_visual(
+        &self,
+        path: &Path,
+        config: &ForgeConfig,
+    ) -> anyhow::Result<Option<(Vec<u8>, String)>> {
+        // Known text files stream, so their size does not matter
+        if has_text_extension(path) {
+            return Ok(None);
+        }
+
+        // Classify everything else by a bounded probe. One byte past the
+        // image limit proves that the file is larger than the limit without
+        // a second read.
+        let probe_len = config
+            .max_image_size_bytes
+            .saturating_add(1)
+            .max(PROBE_FLOOR_BYTES);
+        let probe = self.infra.read_prefix(path, probe_len).await?;
+        let mime_type = detect_mime_type(path, &probe);
+
+        if !is_visual_content(&mime_type) {
+            return Ok(None);
+        }
+        if probe.len() as u64 <= config.max_image_size_bytes {
+            // Within the limit the probe is the whole file
+            return Ok(Some((probe, mime_type)));
+        }
+        if can_scale(&mime_type) {
+            let limit = config.max_file_size_bytes.max(config.max_image_size_bytes);
+            assert_file_size(&*self.infra, path, limit).await?;
+            let content = self
+                .infra
+                .read(path)
+                .await
+                .with_context(|| format!("Failed to read file from {}", path.display()))?;
+            return Ok(Some((content, mime_type)));
+        }
+
+        // The size in the message comes from a stat and is only cosmetic; the
+        // rejection comes from the probe itself.
+        let file_size = self
+            .infra
+            .file_size(path)
+            .await
+            .unwrap_or(probe.len() as u64);
+        Err(anyhow::anyhow!(
+            "File size ({file_size} bytes) exceeds the maximum allowed size of {} bytes",
+            config.max_image_size_bytes
+        )
+        .context(if mime_type == "application/pdf" {
+            "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
+        } else {
+            "Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
+        }))
+    }
+}
+
+/// Hash of an image or PDF as it is on disk, also when a smaller image is sent.
+/// Stored conversations have the hash of the data URL.
+fn visual_hash(content: &[u8], mime_type: &str) -> String {
+    compute_hash(Image::new_bytes(content.to_vec(), mime_type).url())
+}
+
 #[async_trait::async_trait]
 impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + InfraFsReadService>
     FsReadService for ForgeFsRead<F>
@@ -176,46 +246,13 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + I
 
         let config = self.infra.get_config()?;
 
-        // Known text files stream, so their size does not matter
-        if has_text_extension(path) {
-            return self.read_text(path, start_line, end_line, &config).await;
-        }
-
-        // Classify everything else by a bounded probe. One byte past the
-        // image limit proves that the file is larger than the limit without
-        // a second read.
-        let probe_len = config
-            .max_image_size_bytes
-            .saturating_add(1)
-            .max(PROBE_FLOOR_BYTES);
-        let probe = self.infra.read_prefix(path, probe_len).await?;
-        let mime_type = detect_mime_type(path, &probe);
-
-        // Handle visual content (PDFs and images)
-        if is_visual_content(&mime_type) {
-            if probe.len() as u64 > config.max_image_size_bytes {
-                // The probe hit the lookahead byte, so the file is over the
-                // limit. The size in the message comes from a stat and is
-                // only cosmetic; the rejection comes from the probe itself.
-                let file_size = self
-                    .infra
-                    .file_size(path)
-                    .await
-                    .unwrap_or(probe.len() as u64);
-                return Err(anyhow::anyhow!(
-                    "File size ({file_size} bytes) exceeds the maximum allowed size of {} bytes",
-                    config.max_image_size_bytes
-                )
-                .context(if mime_type == "application/pdf" {
-                    "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
-                } else {
-                    "Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES."
-                }));
-            }
-
-            // Within the limit the probe is the whole file
-            let image = Image::new_bytes(probe, mime_type.clone());
-            let hash = compute_hash(image.url());
+        if let Some((content, mime_type)) = self.load_visual(path, &config).await? {
+            let hash = visual_hash(&content, &mime_type);
+            let image = if can_scale(&mime_type) {
+                fit_image(content, &mime_type, config.max_image_size_bytes).await?
+            } else {
+                Image::new_bytes(content, mime_type)
+            };
 
             return Ok(ReadOutput {
                 content: Content::image(image),
@@ -226,18 +263,34 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + I
         // Handle text content (including Jupyter notebooks)
         self.read_text(path, start_line, end_line, &config).await
     }
+
+    async fn content_hash(&self, path: String) -> anyhow::Result<String> {
+        let path = Path::new(&path);
+        assert_absolute_path(path)?;
+
+        let config = self.infra.get_config()?;
+        if let Some((content, mime_type)) = self.load_visual(path, &config).await? {
+            return Ok(visual_hash(&content, &mime_type));
+        }
+        let output = self.read_text(path, None, None, &config).await?;
+        Ok(output.info.content_hash)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
+    use image::ImageFormat;
     use pretty_assertions::assert_eq;
     use tempfile::NamedTempFile;
     use tokio::fs;
 
     use super::*;
     use crate::attachment::tests::{MockCompositeService, MockFileService};
+    use crate::image_scale::tests::{file, noise};
 
     fn typescript_with_embedded_pdf_magic() -> String {
         let mut fixture = "// ".to_string();
@@ -423,6 +476,62 @@ mod tests {
             let expected = (Some(image), info);
             assert_eq!(actual, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn test_fs_read_reduces_a_large_image_and_keeps_the_hash_of_the_file() {
+        let path = "/test/large.png";
+        let content = file(&noise(400, 300), ImageFormat::Png);
+        let before = content.len() as u64;
+        let infra = Arc::new(MockCompositeService::new());
+        infra.add_file(PathBuf::from(path), content.clone());
+        let fixture = ForgeFsRead::new(infra);
+
+        let output = fixture.read(path.to_string(), None, None).await.unwrap();
+
+        let image = output.content.as_image().unwrap();
+        let after = BASE64_STANDARD.decode(image.data()).unwrap().len() as u64;
+        assert!(after <= 262_144, "{after} bytes");
+        let actual = (
+            *image.reduction(),
+            output.info.content_hash,
+            fixture.content_hash(path.to_string()).await.unwrap(),
+        );
+        let hash = compute_hash(Image::new_bytes(content, "image/png").url());
+        let expected = (Some((before, after)), hash.clone(), hash);
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_content_hash_of_text_is_the_one_of_read() {
+        let path = "/test/file1.txt".to_string();
+        let fixture = ForgeFsRead::new(Arc::new(MockCompositeService::new()));
+
+        let actual = fixture.content_hash(path.clone()).await.unwrap();
+
+        let expected = fixture.read(path, None, None).await.unwrap();
+        assert_eq!(actual, expected.info.content_hash);
+    }
+
+    #[tokio::test]
+    async fn test_fs_read_refuses_other_large_visual_content() {
+        let infra = Arc::new(MockCompositeService::new());
+        for (path, magic) in [("/test/a.gif", "GIF89a"), ("/test/a.pdf", "%PDF-1.4")] {
+            infra.add_file(PathBuf::from(path), magic.repeat(50_000));
+        }
+        let fixture = ForgeFsRead::new(infra);
+
+        let mut actual = Vec::new();
+        for path in ["/test/a.gif", "/test/a.pdf"] {
+            let error = fixture.read(path.to_string(), None, None).await.err();
+            actual.push(error.unwrap().to_string());
+        }
+
+        let expected = vec![
+            "Image exceeds size limit. Compress the image or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.",
+            "PDF exceeds size limit. Use a smaller PDF or increase WISSETTY_MAX_IMAGE_SIZE_BYTES.",
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

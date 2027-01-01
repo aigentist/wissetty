@@ -97,7 +97,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .ok_or_else(|| forge_domain::Error::ConversationNotFound(chat.conversation_id))?;
 
         // Before anything is saved or sent, because a hook can block the prompt
-        let warnings = if self.is_subagent {
+        let mut warnings = if self.is_subagent {
             Vec::new()
         } else {
             submit_prompt(&*services, &conversation, agent_id.clone(), &mut chat.event).await?
@@ -162,7 +162,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
                 .await?;
 
         // Insert user prompt
-        let conversation = UserPromptGenerator::new(
+        let (conversation, notices) = UserPromptGenerator::new(
             self.services.clone(),
             agent.clone(),
             chat.event.clone(),
@@ -170,6 +170,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         )
         .add_user_prompt(conversation)
         .await?;
+        warnings.extend(notices);
 
         // Detect and render externally changed files notification
         let conversation = ChangedFiles::new(services.clone(), agent.clone())

@@ -1,4 +1,5 @@
 use std::ops::Deref;
+use std::path::Path;
 use std::sync::Arc;
 
 use forge_domain::{Agent, *};
@@ -6,6 +7,7 @@ use serde_json::json;
 use tracing::debug;
 
 use crate::command_hooks::submit_prompt;
+use crate::utils::format_display_path;
 use crate::{
     AttachmentService, CommandHookService, EnvironmentInfra, TemplateEngine, TerminalContextService,
 };
@@ -36,11 +38,12 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
     }
 
     /// Sets the user prompt in the context based on agent configuration and
-    /// event data
+    /// event data. Returns the conversation and the messages for the user about
+    /// images that were reduced.
     pub async fn add_user_prompt(
         &self,
         conversation: Conversation,
-    ) -> anyhow::Result<Conversation> {
+    ) -> anyhow::Result<(Conversation, Vec<String>)> {
         // Check if this is a resume BEFORE adding new messages
         let is_resume = conversation
             .context
@@ -56,24 +59,24 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
         };
         let conversation = self.add_additional_context(conversation).await?;
         let conversation = self.add_terminal_output(conversation);
-        let conversation = if let Some(content) = content {
-            self.add_attachments(conversation, &content).await?
-        } else {
-            conversation
-        };
-
-        Ok(conversation)
+        match content {
+            Some(content) => self.add_attachments(conversation, &content).await,
+            None => Ok((conversation, Vec::new())),
+        }
     }
 
     /// Adds a message that the user wrote during the turn. The model still
     /// knows its todos then, and the excerpt of the terminal belongs to the
     /// prompt.
-    async fn add_message(&self, conversation: Conversation) -> anyhow::Result<Conversation> {
+    async fn add_message(
+        &self,
+        conversation: Conversation,
+    ) -> anyhow::Result<(Conversation, Vec<String>)> {
         let (conversation, content) = self.add_rendered_message(conversation).await?;
         let conversation = self.add_additional_context(conversation).await?;
         match content {
             Some(content) => self.add_attachments(conversation, &content).await,
-            None => Ok(conversation),
+            None => Ok((conversation, Vec::new())),
         }
     }
 
@@ -277,18 +280,26 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
     }
 
     /// Parses and adds attachments to the conversation based on the provided
-    /// content
+    /// content. Returns also a message for each image that was reduced.
     async fn add_attachments(
         &self,
         mut conversation: Conversation,
         content: &str,
-    ) -> anyhow::Result<Conversation> {
+    ) -> anyhow::Result<(Conversation, Vec<String>)> {
         let mut context = conversation.context.take().unwrap_or_default();
 
         // Parse Attachments (do NOT parse piped input for attachments)
         let session = self.services.get_environment().cwd;
         let directory = conversation.metrics.working_directory(session);
         let attachments = self.services.attachments(content, &directory).await?;
+
+        let notices = attachments
+            .iter()
+            .filter_map(|attachment| {
+                let name = format_display_path(Path::new(&attachment.path), &directory);
+                attachment.content.as_image()?.reduction_notice(&name)
+            })
+            .collect();
 
         // Track file attachments as read operations in metrics
         let mut metrics = conversation.metrics.clone();
@@ -311,13 +322,13 @@ impl<S: AttachmentService + EnvironmentInfra<Config = forge_config::ForgeConfig>
 
         context = context.add_attachments(attachments, Some(self.agent.model.clone()));
 
-        Ok(conversation.context(context))
+        Ok((conversation.context(context), notices))
     }
 }
 
 /// Runs the `UserPromptSubmit` hooks for a message that the user wrote during
 /// the turn and adds it to the conversation. Returns the conversation and the
-/// messages about hooks that failed.
+/// messages about hooks that failed and images that were reduced.
 ///
 /// # Arguments
 ///
@@ -342,11 +353,13 @@ where
         + EnvironmentInfra<Config = forge_config::ForgeConfig>,
 {
     let mut event = Event::new(text);
-    let warnings = submit_prompt(&*services, &conversation, agent.id.clone(), &mut event).await?;
-    let conversation =
+    let mut warnings =
+        submit_prompt(&*services, &conversation, agent.id.clone(), &mut event).await?;
+    let (conversation, notices) =
         UserPromptGenerator::new(services, agent.clone(), event, chrono::Local::now())
             .add_message(conversation)
             .await?;
+    warnings.extend(notices);
     Ok((conversation, warnings))
 }
 
@@ -360,7 +373,10 @@ mod tests {
 
     use super::*;
 
-    struct MockService;
+    #[derive(Default)]
+    struct MockService {
+        attachments: Vec<Attachment>,
+    }
 
     #[async_trait::async_trait]
     impl AttachmentService for MockService {
@@ -369,7 +385,7 @@ mod tests {
             _url: &str,
             _directory: &std::path::Path,
         ) -> anyhow::Result<Vec<Attachment>> {
-            Ok(Vec::new())
+            Ok(self.attachments.clone())
         }
     }
 
@@ -422,7 +438,12 @@ mod tests {
     }
 
     fn fixture_generator(agent: Agent, event: Event) -> UserPromptGenerator<MockService> {
-        UserPromptGenerator::new(Arc::new(MockService), agent, event, chrono::Local::now())
+        UserPromptGenerator::new(
+            Arc::new(MockService::default()),
+            agent,
+            event,
+            chrono::Local::now(),
+        )
     }
 
     #[tokio::test]
@@ -432,7 +453,7 @@ mod tests {
         let conversation = fixture_conversation();
         let generator = fixture_generator(agent.clone(), event);
 
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         let messages = actual.context.unwrap().messages;
         assert_eq!(
@@ -468,6 +489,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_reduced_images_are_named_for_the_user() {
+        let image = Image::new_base64("AAAA".to_string(), "image/jpeg");
+        let attachment = |path: &str, image| Attachment {
+            path: path.to_string(),
+            content: AttachmentContent::Image(image),
+        };
+        let services = MockService {
+            attachments: vec![
+                attachment("/other/small.png", image.clone()),
+                attachment("/other/large.png", image.reduced(3_145_728, 245_000)),
+            ],
+        };
+        let fixture = UserPromptGenerator::new(
+            Arc::new(services),
+            fixture_agent_without_user_prompt(),
+            Event::new("Look"),
+            chrono::Local::now(),
+        );
+
+        let (_, actual) = fixture
+            .add_user_prompt(fixture_conversation())
+            .await
+            .unwrap();
+
+        let expected = vec![
+            "Image /other/large.png reduced from 3.0 MiB to 240 KiB, small text may be hard to read",
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_terminal_output_is_a_marked_message() {
         let event = Event::new("Why?")
             .additional_context("piped")
@@ -477,7 +529,8 @@ mod tests {
         let actual = fixture
             .add_user_prompt(fixture_conversation())
             .await
-            .unwrap();
+            .unwrap()
+            .0;
 
         let expected = vec![
             "Why?".to_string(),
@@ -509,16 +562,19 @@ mod tests {
         let fixture = fixture_generator(agent.clone(), first)
             .add_user_prompt(fixture_conversation())
             .await
-            .unwrap();
+            .unwrap()
+            .0;
 
         let continued = fixture_generator(agent.clone(), Event::empty())
             .add_user_prompt(fixture.clone())
             .await
-            .unwrap();
+            .unwrap()
+            .0;
         let actual = fixture_generator(agent, Event::new("Second"))
             .add_user_prompt(fixture.clone())
             .await
-            .unwrap();
+            .unwrap()
+            .0;
 
         assert_eq!(contents(&continued), contents(&fixture));
         let expected = vec!["First", piped, "Second"];
@@ -532,7 +588,7 @@ mod tests {
         let conversation = fixture_conversation();
         let generator = fixture_generator(agent.clone(), event);
 
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         let messages = actual.context.unwrap().messages;
         assert_eq!(messages.len(), 2);
@@ -549,7 +605,7 @@ mod tests {
         let conversation = fixture_conversation();
         let generator = fixture_generator(agent.clone(), event);
 
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         let messages = actual.context.unwrap().messages;
         assert_eq!(messages.len(), 1, "Should only have the main message");
@@ -566,6 +622,7 @@ mod tests {
             .add_user_prompt(fixture_conversation())
             .await
             .unwrap()
+            .0
             .context
             .unwrap();
 
@@ -587,6 +644,7 @@ mod tests {
             .add_user_prompt(fixture_conversation())
             .await
             .unwrap()
+            .0
             .context
             .unwrap()
             .messages
@@ -605,7 +663,7 @@ mod tests {
         let conversation = fixture_conversation();
         let generator = fixture_generator(agent.clone(), event);
 
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         let messages = actual.context.unwrap().messages;
         assert_eq!(
@@ -622,7 +680,7 @@ mod tests {
         let conversation = fixture_conversation();
         let generator = fixture_generator(agent.clone(), event);
 
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         let messages = actual.context.unwrap().messages;
         let message = messages.first().unwrap();
@@ -704,7 +762,7 @@ mod tests {
         );
 
         // Execute
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         // Assert - Both files should be tracked as read operations
         let file1_op = actual.metrics.file_operations.get("/test/file1.rs");
@@ -812,7 +870,7 @@ mod tests {
         );
 
         // Execute
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         // Assert - Should have system, previous user, new user message, and
         // todo list
@@ -906,7 +964,7 @@ mod tests {
         );
 
         // Execute
-        let actual = generator.add_user_prompt(conversation).await.unwrap();
+        let (actual, _) = generator.add_user_prompt(conversation).await.unwrap();
 
         // Assert - Should only have the user message, no todos
         let messages = actual.context.unwrap().messages;

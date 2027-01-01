@@ -152,7 +152,7 @@ impl Runner {
             .await?;
 
         // Render user prompt into context.
-        let conversation = UserPromptGenerator::new(
+        let (conversation, _) = UserPromptGenerator::new(
             services.clone(),
             agent.clone(),
             event.clone(),
