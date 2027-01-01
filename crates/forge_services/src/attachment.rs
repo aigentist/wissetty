@@ -203,6 +203,7 @@ pub mod tests {
     use std::sync::{Arc, Mutex};
 
     use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
     use bytes::Bytes;
     use forge_app::domain::{AttachmentContent, Environment};
     use forge_app::utils::compute_hash;
@@ -675,8 +676,11 @@ pub mod tests {
             .unwrap();
 
         let image = attachments[0].content.as_image().unwrap();
-        let (size, after) = image.reduction().unwrap();
-        assert!(size == before && after <= 262_144, "{size} {after}");
+        let after = BASE64_STANDARD.decode(image.data()).unwrap().len() as u64;
+        assert!(after <= 262_144, "{after} bytes");
+        let actual = *image.reduction();
+        let expected = Some((before, after));
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

@@ -260,6 +260,8 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = forge_config::ForgeConfig> + I
 mod tests {
     use std::path::PathBuf;
 
+    use base64::Engine;
+    use base64::prelude::BASE64_STANDARD;
     use image::ImageFormat;
     use pretty_assertions::assert_eq;
     use tempfile::NamedTempFile;
@@ -466,14 +468,16 @@ mod tests {
 
         let output = fixture.read(path.to_string(), None, None).await.unwrap();
 
-        let (size, after) = output.content.as_image().unwrap().reduction().unwrap();
-        assert!(size == before && after <= 262_144, "{size} {after}");
+        let image = output.content.as_image().unwrap();
+        let after = BASE64_STANDARD.decode(image.data()).unwrap().len() as u64;
+        assert!(after <= 262_144, "{after} bytes");
         let actual = (
+            *image.reduction(),
             output.info.content_hash,
             fixture.content_hash(path.to_string()).await.unwrap(),
         );
         let hash = compute_hash(Image::new_bytes(content, "image/png").url());
-        let expected = (hash.clone(), hash);
+        let expected = (Some((before, after)), hash.clone(), hash);
         assert_eq!(actual, expected);
     }
 

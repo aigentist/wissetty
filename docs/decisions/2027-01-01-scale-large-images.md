@@ -12,11 +12,12 @@ A PNG, JPEG or WebP above `max_image_size_bytes` is decoded and encoded as a JPE
 
 - Resolution matters more for reading text in a screenshot than slight artefacts. PNG has no quality setting, so it would lose many more pixels, and the WebP encoder of the crate `image` is lossless only.
 - The services that read the file scale it, so the stored conversation is small too.
-- The size in pixels and the memory (20000 pixels for each side, 256 MiB) are checked before the pixels are decoded, and one image is scaled at a time. So a small file or many attachments cannot use up the memory.
+- The size in pixels and the memory (20000 pixels for each side, 256 MiB) are checked before the pixels are decoded, and one image is scaled at a time. So a small file cannot use up the memory, and many attachments do not multiply the memory for decoding. The files themselves are still all read at once.
 - The detector for changed files compares the hash with the file on disk. It gets the hash without scaling, because it reads every known file at the start of each turn.
 
 ## Rejected
 
+- **`imageops::resize`:** slightly more even letters, but 1.2 GB of memory for a photo with 64 megapixels where `thumbnail` needs 340 MB.
 - **PNG first and JPEG second:** sharper for simple graphics, but two encodings for each attempt and results that are hard to predict.
 - **Counting the longer base64 text:** closer to the limits of the providers, but it would change images that are sent unchanged today.
 - **Checking the dimensions of files within the limit:** Wissetty does not decode them, so they cannot use up its memory.

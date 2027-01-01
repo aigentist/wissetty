@@ -5,8 +5,7 @@ use std::io::Cursor;
 use anyhow::Context;
 use forge_app::domain::Image;
 use image::codecs::jpeg::JpegEncoder;
-use image::imageops::{self, FilterType};
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage};
+use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage, imageops};
 use tokio::sync::Semaphore;
 
 /// Largest width and height in pixels, and largest memory of a decoded image
@@ -70,12 +69,8 @@ fn scale(content: &[u8], limit: u64) -> anyhow::Result<Vec<u8>> {
         let jpeg = if factor < 1.0 {
             let side = |pixels: u32| ((f64::from(pixels) * factor).round() as u32).max(1);
             let (width, height) = (side(image.width()), side(image.height()));
-            encode(&imageops::resize(
-                &image,
-                width,
-                height,
-                FilterType::Triangle,
-            ))?
+            // `resize` needs up to 16 bytes for each pixel of a large photo
+            encode(&imageops::thumbnail(&image, width, height))?
         } else {
             encode(&image)?
         };
@@ -89,6 +84,7 @@ fn scale(content: &[u8], limit: u64) -> anyhow::Result<Vec<u8>> {
 
 /// Decodes the first picture of a file in the orientation of its metadata
 fn decode(content: &[u8]) -> anyhow::Result<DynamicImage> {
+    check_webp_metadata(content)?;
     let mut reader = ImageReader::new(Cursor::new(content)).with_guessed_format()?;
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_SIDE);
@@ -103,6 +99,29 @@ fn decode(content: &[u8]) -> anyhow::Result<DynamicImage> {
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
+}
+
+/// Refuses a WebP with metadata longer than the file. The decoder allocates the
+/// declared length, up to 4 GiB, before it reads, and a failed allocation ends
+/// the process.
+fn check_webp_metadata(content: &[u8]) -> anyhow::Result<()> {
+    let Some(([b'R', b'I', b'F', b'F', .., b'W', b'E', b'B', b'P'], mut rest)) =
+        content.split_first_chunk::<12>()
+    else {
+        return Ok(());
+    };
+    while let Some((header, data)) = rest.split_first_chunk::<8>() {
+        let [name @ .., a, b, c, d] = header;
+        let size = u32::from_le_bytes([*a, *b, *c, *d]) as usize;
+        if name == b"EXIF" && size > data.len() {
+            anyhow::bail!("The metadata of the image is damaged");
+        }
+        // Chunks are padded to an even length
+        rest = data
+            .get(size.saturating_add(size % 2)..)
+            .unwrap_or_default();
+    }
+    Ok(())
 }
 
 /// Puts transparent parts on white, because JPEG has no transparency
@@ -223,7 +242,14 @@ pub mod tests {
         // A little-endian TIFF header with the orientation 6 as the only entry
         let exif = b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
         encoder.set_exif_metadata(exif.to_vec()).unwrap();
-        encoder.encode_image(&noise(400, 200)).unwrap();
+        let mut picture = noise(400, 200).into_rgb8();
+        for (x, _, pixel) in picture.enumerate_pixels_mut() {
+            // The left half is dark and has to become the upper half
+            pixel.0 = pixel
+                .0
+                .map(|value| value / 2 + if x < 200 { 0 } else { 128 });
+        }
+        encoder.encode_image(&picture).unwrap();
         let orientation = ImageReader::new(Cursor::new(&fixture))
             .with_guessed_format()
             .unwrap()
@@ -235,8 +261,13 @@ pub mod tests {
 
         let image = fit_image(fixture, "image/jpeg", LIMIT).await.unwrap();
 
-        let actual = decoded(&image);
-        assert!(actual.height().abs_diff(actual.width() * 2) <= 1);
+        let picture = decoded(&image).into_luma8();
+        let (width, height) = picture.dimensions();
+        assert!(height.abs_diff(width * 2) <= 1);
+        let actual =
+            [height / 4, height * 3 / 4].map(|y| picture.get_pixel(width / 2, y).0[0] < 128);
+        let expected = [true, false];
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -258,6 +289,20 @@ pub mod tests {
         let actual = error(fixture, LIMIT).await;
 
         assert!(actual.contains("WISSETTY_MAX_IMAGE_SIZE_BYTES"), "{actual}");
+    }
+
+    #[tokio::test]
+    async fn test_webp_with_metadata_longer_than_the_file_fails() {
+        let picture = file(&noise(400, 200), ImageFormat::WebP);
+        let mut fixture = b"RIFF\xf0\xff\xff\xffWEBPVP8X\x0a\0\0\0\x08\0\0\0".to_vec();
+        fixture.extend_from_slice(&[0x8f, 1, 0, 199, 0, 0]);
+        fixture.extend_from_slice(&picture[12..]);
+        fixture.extend_from_slice(b"EXIF\0\0\0\xe0");
+
+        let actual = error(fixture, LIMIT).await;
+
+        let expected = "The metadata of the image is damaged";
+        assert!(actual.ends_with(expected), "{actual}");
     }
 
     #[tokio::test]
