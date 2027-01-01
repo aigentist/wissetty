@@ -43,8 +43,8 @@ Both parts:
 
 ## Decisions
 
-- A queue that stops delivery while an input is open needs no ids for messages. The input already says that the agent waits.
-- Option A of #442 as its own experiment, because it removes the terminal from commands. The user can turn it off when a command needs a password.
+- A queue that stops delivery while an input is open needs no ids for messages.
+- Option A of #442 as its own experiment, because it removes the terminal from commands.
 - Tab, because letters start a message, arrows and Enter belong to the agents, and Ctrl keys belong to the terminal.
 
 ## Potential Risks and Mitigations
