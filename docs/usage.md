@@ -180,7 +180,7 @@ Review @[app/[locale]/page.tsx]
 - `@[file:10]` starts at line 10 and `@[file:10:40]` includes lines 10 to 40.
 - A long text file is cut after `max_read_lines` lines (2000 by default).
 - A directory adds the names of its entries, not their contents.
-- `.png`, `.jpg`, `.jpeg` and `.webp` files are sent as images. The model must support images.
+- `.png`, `.jpg`, `.jpeg` and `.webp` files are sent as images, in uppercase or lowercase. The model must support images.
 - To attach a screenshot without saving it first, turn on the experiment [images from the clipboard](experimental/paste-image.md).
 - Other binary files, such as PDF and Word documents, cannot be attached.
 - If a path does not exist, the prompt is not sent and the error names every missing path. Correct the paths and send it again.

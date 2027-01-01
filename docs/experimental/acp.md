@@ -1,6 +1,6 @@
 # Agent for editors
 
-You use Wissetty in the chat of an editor that supports the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP). The editor starts Wissetty and shows its answers, its tool calls and its permission questions. This is an [experimental feature](README.md): it is off by default and can change or be removed.
+You use Wissetty in the chat of an editor that supports the [Agent Client Protocol](https://agentclientprotocol.com/) (ACP). The editor starts Wissetty and shows its answers, its tool calls, its changes to files and its questions. This is an [experimental feature](README.md): it is off by default and can change or be removed.
 
 ## Turn it on or off
 
@@ -146,6 +146,10 @@ The same command changes the login later, for example to replace a wrong key. It
 - Each chat is its own session in the directory that the editor names, usually the project. Several chats can work at the same time. Wissetty reads your configuration when a chat starts, so a change applies to a new chat.
 - A new chat starts with the default agent `wissetty` and your configured model. You can [choose others](#choose-the-agent-the-model-and-the-reasoning-level) for it. Your `AGENTS.md`, skills, hooks and [MCP servers](../mcp.md) work as in the terminal.
 - In [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules) the editor shows each question with the complete command or path and the directory. If you close the question, the tool does not run. An editor can have a setting that answers such questions for you.
+- A change to a file by the tools `write`, `patch`, `multi_patch`, `plan`, `undo` and `remove` is shown as a diff. A removed file is a diff that deletes everything.
+- The task list of the agent is shown as the plan of the chat and updated during the work.
+- The editor offers [commands](#commands) after `/`.
+- With the experiment [questions during the work](questions.md), a question of the agent is shown as a form, if the editor supports forms. If you choose `Type your own answer…`, a second form asks for the text. If you close the form, the agent stops and waits for your next message.
 - Stopping the answer in the editor also ends the command that is running. The conversation is saved, and you can continue it in the same chat, or in a terminal with [`wissetty conversation`](../cli.md#conversations).
 - MCP servers that you set up in the editor are connected with the first message and used only in that chat. Wissetty does not save or log their configuration. The [permission rules](../security-and-privacy.md#restricted-mode-and-permission-rules) apply to their tools too.
 
@@ -167,6 +171,15 @@ The list has at most as many conversations as the setting `max_conversations` al
 
 To continue a conversation from the editor in a terminal, use [`wissetty conversation`](../cli.md#conversations) in the same directory. Do not work on one conversation in both places at the same time: the last one that saves wins.
 
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/compact` | Shortens the conversation to free up context |
+| `/name text` | Runs your [custom command](../customization.md#create-and-run-a-custom-command) `name` with the text |
+
+The list is read when a chat starts or is opened. A message that starts with `/` and an unknown name goes to the agent as a normal text. The name `compact` always means the built-in command. The other commands of the terminal are not available.
+
 ## Limits
 
 - An opened conversation starts with the default agent and your configured model, not with those it used last.
@@ -178,9 +191,12 @@ To continue a conversation from the editor in a terminal, use [`wissetty convers
 - A login that ends during a chat shows as an error of the message. Sign in again and send the message once more.
 - If a variable or the definition of the agent sets another provider than the one you chose in the sign-in, a new chat still asks for a login. The message names the provider that needs it.
 - You cannot fork, rename or delete a conversation in the editor.
-- File changes are shown as text, not as a diff. The editor gets no task list and no Wissetty commands.
+- An opened conversation shows earlier changes to files as text, not as a diff, and no task list until the agent changes it.
+- You cannot accept or reject single parts of a diff. The diff appears after the change. The content of a file that is not text is shown with replaced characters.
+- Files that a shell command changes are not shown as a diff.
+- The task list of a subagent is not shown.
+- In an editor without forms the tool [`ask_user`](questions.md) cannot ask you anything. The agent is told so and goes on with an assumption. With `followup` the question appears as text, and your next message is the answer.
 - Messages that you send from the editor can contain text and links to files, but no images or embedded files.
-- The tool [`ask_user`](questions.md) cannot ask you anything. With `followup` the question appears as text, and your next message is the answer.
 - A chat works on one message at a time. A message sent during the work is refused, unless the editor keeps it until the end.
 - The output of a command appears when the command has ended, in the form that the model gets.
 - A [`.env` file](../configuration.md#environment-variables-and-env) is read once, from the directory in which the editor starts Wissetty. That of another project is not used.
@@ -199,8 +215,8 @@ Tried by hand on Linux in restricted mode, with a scripted model:
 | Neovim 0.13.0-dev | avante.nvim `907003a` | Works: answers, reasoning and tool calls. It accepts questions itself unless you change the setting above; answering them by hand was not tried. |
 | PyCharm, RustRover, JetBrains Air | built in | Not tried |
 
-The editors were not tried on macOS and Windows. The sign-in from an editor, the selections and the saved conversations were not tried in an editor yet, only with a test client.
+The editors were not tried on macOS and Windows. The sign-in from an editor, the selections, the saved conversations, diffs, the task list, commands and forms were not tried in an editor yet, only with a test client. They use stable parts of the protocol, but an editor can show them differently or not at all.
 
 ## Background
 
-[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in, [#353](https://github.com/aigentist/wissetty/issues/353) for the selections and saved conversations. Diffs, plans, commands and questions are planned in [#354](https://github.com/aigentist/wissetty/issues/354).
+[Issue #352](https://github.com/aigentist/wissetty/issues/352), and [#438](https://github.com/aigentist/wissetty/issues/438) for the sign-in. The selections and saved conversations: [#353](https://github.com/aigentist/wissetty/issues/353) and its [decision record](../decisions/2027-01-01-acp-sessions.md). Diffs, plans, commands and questions: [#354](https://github.com/aigentist/wissetty/issues/354) and its [decision record](../decisions/2027-01-01-acp-diffs-plans-commands-questions.md).

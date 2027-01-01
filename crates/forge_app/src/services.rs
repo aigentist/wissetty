@@ -119,6 +119,8 @@ pub struct FsWriteOutput {
     pub path: String,
     // Set when the file already exists
     pub before: Option<String>,
+    // What was written, with the line endings of the file
+    pub after: String,
     pub errors: Vec<SyntaxError>,
     pub content_hash: String,
 }

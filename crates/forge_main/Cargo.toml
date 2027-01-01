@@ -68,7 +68,7 @@ tiny_http.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["process", "term"] }
 
 [target.'cfg(windows)'.dependencies]
 enable-ansi-support.workspace = true
@@ -90,7 +90,7 @@ fake = { version = "5.1.0", features = ["derive"] }
 portable-pty = "0.9.0"
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["process", "term"] }
 
 [[test]]
 name = "powershell"

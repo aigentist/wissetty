@@ -5688,6 +5688,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
             // The panel or the layout shows these
             ChatResponse::Subagent { .. } => {}
+            // The output of the tool already shows these
+            ChatResponse::FileChanged(_) | ChatResponse::TodosChanged(_) => {}
             ChatResponse::GenerationSpeed { speed } => {
                 status.set_speed(speed);
                 self.spinner.set_status(status.parts());
