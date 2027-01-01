@@ -53,7 +53,7 @@ fn test_command_of_a_subagent_reads_an_answer() {
         return;
     };
     *fixture.provider.script.lock().unwrap() = vec![
-        shell("echo one; echo two >&2; exit 3"),
+        shell("echo one; sleep 0.3; echo two >&2; exit 3"),
         task(&["Look around"]),
         shell("printf 'name? '; read -r name; printf \"\\ngot-$name\"; false"),
         Reply::Text("Answer of the subagent"),
@@ -65,7 +65,7 @@ fn test_command_of_a_subagent_reads_an_answer() {
     fixture.line("sun");
     let actual = turn(&fixture, &[]);
 
-    let expected = r#"● Execute  echo one; echo two >&2; exit 3
+    let expected = r#"● Execute  echo one; sleep 0.3; echo two >&2; exit 3
   │ one
   │ two
   ✗ exit code 3
