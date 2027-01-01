@@ -14,7 +14,7 @@ Issue #354: someone who uses Wissetty in the chat of an editor sees file edits a
 
 ## Status
 
-- Done: analysis, tasks 1 to 7, and the pages and the decision record of task 8
+- Done: all tasks, all checks, review of the code by Codex without blocking findings. Not tried: a real editor
 - Next: after release 1.3.0 the pull request. Before the merge remove this plan.
 - Open questions: none
 
@@ -30,7 +30,7 @@ Issue #354: someone who uses Wissetty in the chat of an editor sees file edits a
 - [x] 5. Offer commands (depends on 4). After the response to a new session, `crates/forge_acp/src/server.rs` sends `available_commands_update` with `compact` and the custom commands. `Session::chat` (`crates/forge_acp/src/session.rs`) runs a prompt that starts with `/` and a known name; `compact` calls `compact_conversation` and answers with one line. An unknown name stays normal text, because a prompt can start with a path. `compact` wins over a custom command with this name. If the commands cannot be loaded, the session works without them and the error is logged. Tests: parsing in `session.rs`, list and run of a custom command, and `compact` as the first prompt and later, in `crates/forge_main/tests/acp.rs`.
 - [x] 6. Send questions through the channel of the session. In `crates/forge_infra/src/interaction.rs` the channel carries an enum of permission question and question with text, rows and whether several are allowed; the answer is a text or the positions of the rows. `Interaction::Client` also knows whether the client can answer. Only then `can_prompt` is true and `prompt_question`, `select_one` and `select_many` in `crates/forge_infra/src/forge_infra.rs:318` ask it. `select_one_with_details` stays without an answer, because only the trust questions use it. `crates/forge_services/src/tool_services/followup.rs` does not change. Tests in `forge_infra.rs`: answers, dropped question, client without support, trust question.
 - [x] 7. Ask in the editor (depends on 6). `server.rs` remembers from `initialize` whether the client supports forms and passes it to new sessions. `crates/forge_acp/src/turn.rs` handles both kinds in its one list of open questions, with the same withdrawal on cancel and when the tool has ended. `convert.rs` builds an `elicitation/create` form with one required field and reads the answer; decline, cancel, an error and an unknown value are no answer. Tests: form and answer in `convert.rs`, cancel during a question in `turn.rs`, and `ask_user` with and without support in `tests/acp.rs`.
-- [ ] 8. Document it in `docs/experimental/acp.md` and `docs/experimental/questions.md`, record the decisions in `docs/decisions/`, and remove this plan before the merge.
+- [x] 8. Document it in `docs/experimental/acp.md` and `docs/experimental/questions.md`, record the decisions in `docs/decisions/`, and remove this plan before the merge.
 
 ## Verification Criteria
 
