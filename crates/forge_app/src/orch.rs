@@ -147,8 +147,13 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             }
 
             // Send the start notification for system tools and not agent as a
-            // tool
-            let is_system_tool = system_tools.contains(&tool_call.name);
+            // tool. The registry also accepts other spellings of a name, so
+            // compare the name it resolves to
+            let name = normalize_tool_name(&tool_call.name);
+            let is_system_tool = system_tools.contains(&name)
+                || name
+                    .to_legacy_mcp_name()
+                    .is_some_and(|name| system_tools.contains(&name));
             if is_system_tool {
                 // Wait for the UI to acknowledge it has rendered the tool
                 // header before we execute the tool. This

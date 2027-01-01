@@ -4,8 +4,8 @@ use std::sync::{Arc, LazyLock};
 use anyhow::Context;
 use bytes::Bytes;
 use forge_app::domain::{
-    ExecuteRule, Fetch, McpRule, Permission, PermissionOperation, Policy, PolicyConfig,
-    PolicyEngine, ReadRule, Rule, WriteRule,
+    ExecuteRule, Fetch, McpRule, Permission, PermissionOperation, PermissionQuestion, Policy,
+    PolicyConfig, PolicyEngine, PolicyPermission, ReadRule, Rule, WriteRule,
 };
 use forge_app::utils::escape_control;
 use forge_app::{
@@ -13,23 +13,13 @@ use forge_app::{
     PolicyDecision, PolicyService, UserInfra,
 };
 use glob::Pattern;
-use strum_macros::{Display, EnumIter};
+use tokio::sync::Mutex;
 
 use crate::utils::follow_links;
 
-/// User response for permission confirmation requests
-#[derive(Debug, Clone, PartialEq, Eq, Display, EnumIter, strum_macros::EnumString)]
-pub enum PolicyPermission {
-    /// Accept the operation
-    #[strum(to_string = "Accept")]
-    Accept,
-    /// Reject the operation
-    #[strum(to_string = "Reject")]
-    Reject,
-    /// Accept the operation and remember this choice for similar operations
-    #[strum(to_string = "Accept and Remember")]
-    AcceptAndRemember,
-}
+/// Held while the file with the rules is read or written, because several
+/// sessions of this process can use it at the same time.
+static POLICIES_FILE: Mutex<()> = Mutex::const_new(());
 
 /// Longest part of a command shown in a question. The full command is printed
 /// above it.
@@ -156,14 +146,21 @@ static DEFAULT_POLICIES: LazyLock<PolicyConfig> = LazyLock::new(|| {
     )
 });
 
-impl<I> ForgePolicyService<I>
-where
-    I: FileReaderInfra + FileWriterInfra + FileInfoInfra + EnvironmentInfra + DirectoryReaderInfra,
-{
+impl<I> ForgePolicyService<I> {
     pub fn new(infra: Arc<I>) -> Self {
         Self { infra }
     }
+}
 
+impl<I> ForgePolicyService<I>
+where
+    I: FileReaderInfra
+        + FileWriterInfra
+        + FileInfoInfra
+        + EnvironmentInfra
+        + DirectoryReaderInfra
+        + 'static,
+{
     fn permissions_path(&self) -> PathBuf {
         self.infra.get_environment().permissions_path()
     }
@@ -178,20 +175,20 @@ where
     async fn add_policy_for_operation(
         &self,
         operation: &PermissionOperation,
-    ) -> anyhow::Result<Option<PathBuf>>
-    where
-        I: UserInfra,
-    {
+    ) -> anyhow::Result<Option<PathBuf>> {
         if let Some(new_policy) = create_policy_for_operation(operation) {
             // TODO: Can return a diff later
-            self.modify_policy(new_policy).await?;
+            self.with_policies_file(
+                |service| async move { service.modify_policy(new_policy).await },
+            )
+            .await?;
             Ok(Some(self.permissions_path()))
         } else {
             Ok(None)
         }
     }
 
-    /// Load all policy definitions from the forge/policies directory
+    /// Load the policies file. Only for work that holds the file.
     async fn read_policies(&self) -> anyhow::Result<Option<PolicyConfig>> {
         let policies_path = self.permissions_path();
         if !self.infra.exists(&policies_path).await? {
@@ -205,61 +202,50 @@ where
         Ok(Some(policies))
     }
 
-    /// Add or modify a policy in the policies file
-    async fn modify_policy(&self, policy: Policy) -> anyhow::Result<()> {
-        let policies_path = self.permissions_path();
-        let mut policies = self.read_policies().await?.unwrap_or_default();
-
-        // Add the new policy to the collection
-        policies = policies.add_policy(policy);
-
-        // Serialize the updated policies to YAML
-        let new_content = serde_norway::to_string(&policies)
-            .with_context(|| "Failed to serialize policies to YAML")?;
-
-        // Write the updated content
-        self.infra
-            .write(&policies_path, Bytes::from(new_content.to_owned()))
-            .await?;
-
-        Ok(())
-    }
-
-    /// Create a default policies file if it does not exist
-    async fn init_policies(&self) -> anyhow::Result<()> {
-        let policies_path = self.permissions_path();
-
-        // Check if the file already exists
-        if self.infra.exists(&policies_path).await? {
-            return Ok(());
-        }
-
-        // Get the default policies content
-        let default_policies = Self::load_default_policies();
-        let content = serde_norway::to_string(&default_policies)
-            .with_context(|| "Failed to serialize default policies to YAML")?;
-
-        // Write the default policies to the file
-        self.infra
-            .write(&policies_path, Bytes::from(content))
-            .await?;
-
-        Ok(())
-    }
-
-    /// Get or create policies, prompting user if needed
-    #[async_recursion::async_recursion]
-    async fn get_or_create_policies(&self) -> anyhow::Result<(PolicyConfig, Option<PathBuf>)>
+    /// Runs work on the policies file while nobody else in this process uses
+    /// it. The work has a task of its own: if the caller is cancelled, it still
+    /// ends before the file is free again.
+    async fn with_policies_file<T, W>(&self, work: impl FnOnce(Self) -> W) -> anyhow::Result<T>
     where
-        I: UserInfra,
+        T: Send + 'static,
+        W: Future<Output = anyhow::Result<T>> + Send + 'static,
     {
-        if let Some(policies) = self.read_policies().await? {
-            Ok((policies, None))
-        } else {
-            self.init_policies().await?;
-            let (policies, _) = self.get_or_create_policies().await?;
-            Ok((policies, Some(self.permissions_path())))
-        }
+        let work = work(Self { infra: self.infra.clone() });
+        tokio::spawn(async move {
+            let _guard = POLICIES_FILE.lock().await;
+            work.await
+        })
+        .await
+        .context("Failed to use the policies file")?
+    }
+
+    /// Add a policy to the policies file. Only for work that holds the file.
+    async fn modify_policy(&self, policy: Policy) -> anyhow::Result<()> {
+        let policies = self.read_policies().await?.unwrap_or_default();
+        self.write_policies(&policies.add_policy(policy)).await
+    }
+
+    /// Write the policies file. Only for work that holds the file.
+    async fn write_policies(&self, policies: &PolicyConfig) -> anyhow::Result<()> {
+        let content = serde_norway::to_string(policies)
+            .with_context(|| "Failed to serialize policies to YAML")?;
+        self.infra
+            .write(&self.permissions_path(), Bytes::from(content))
+            .await
+    }
+
+    /// Get the policies, or create the file with the default ones. Returns the
+    /// path of the file if it was created.
+    async fn get_or_create_policies(&self) -> anyhow::Result<(PolicyConfig, Option<PathBuf>)> {
+        self.with_policies_file(|service| async move {
+            if let Some(policies) = service.read_policies().await? {
+                return Ok((policies, None));
+            }
+            let policies = Self::load_default_policies();
+            service.write_policies(&policies).await?;
+            Ok((policies, Some(service.permissions_path())))
+        })
+        .await
     }
 }
 
@@ -271,7 +257,8 @@ where
         + FileInfoInfra
         + EnvironmentInfra
         + DirectoryReaderInfra
-        + UserInfra,
+        + UserInfra
+        + 'static,
 {
     /// Check if an operation is allowed based on policies and handle user
     /// confirmation
@@ -325,11 +312,9 @@ where
                     }
                 };
 
-                match self
-                    .infra
-                    .select_one_enum::<PolicyPermission>(&confirmation_msg)
-                    .await?
-                {
+                let question =
+                    PermissionQuestion::new(confirmation_msg, changed.unwrap_or(operation).clone());
+                match self.infra.confirm_permission(question).await? {
                     Some(PolicyPermission::Accept) => Ok(PolicyDecision { allowed: true, path }),
                     Some(PolicyPermission::AcceptAndRemember) => {
                         let update_path = self.add_policy_for_operation(operation).await?;
@@ -410,9 +395,307 @@ fn site_pattern(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use forge_app::domain::{ConfigOperation, Environment, FileInfo};
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::utils::TempDir;
+
+    /// Infrastructure with a real policies file, whose writes are slow, and
+    /// with prepared answers.
+    struct MockInfra {
+        base_path: PathBuf,
+        answer: Option<PolicyPermission>,
+        questions: std::sync::Mutex<Vec<PermissionQuestion>>,
+        writing: tokio::sync::Notify,
+    }
+
+    impl MockInfra {
+        fn new(dir: &TempDir, answer: Option<PolicyPermission>) -> Self {
+            Self {
+                base_path: dir.path(),
+                answer,
+                questions: Default::default(),
+                writing: Default::default(),
+            }
+        }
+    }
+
+    impl EnvironmentInfra for MockInfra {
+        type Config = forge_config::ForgeConfig;
+
+        fn get_environment(&self) -> Environment {
+            Environment {
+                os: "test".to_string(),
+                cwd: PathBuf::from("/test/cwd"),
+                home: None,
+                shell: "bash".to_string(),
+                base_path: self.base_path.clone(),
+            }
+        }
+
+        fn get_config(&self) -> anyhow::Result<Self::Config> {
+            unimplemented!()
+        }
+
+        async fn update_environment(&self, _ops: Vec<ConfigOperation>) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+
+        fn get_env_var(&self, _key: &str) -> Option<String> {
+            unimplemented!()
+        }
+
+        fn get_env_vars(&self) -> std::collections::BTreeMap<String, String> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FileReaderInfra for MockInfra {
+        async fn read_utf8(&self, path: &Path) -> anyhow::Result<String> {
+            Ok(std::fs::read_to_string(path)?)
+        }
+
+        fn read_batch_utf8(
+            &self,
+            _batch_size: usize,
+            _paths: Vec<PathBuf>,
+        ) -> impl futures::Stream<Item = (PathBuf, anyhow::Result<String>)> + Send {
+            futures::stream::empty()
+        }
+
+        async fn read(&self, _path: &Path) -> anyhow::Result<Vec<u8>> {
+            unimplemented!()
+        }
+
+        async fn range_read_utf8(
+            &self,
+            _path: &Path,
+            _start_line: u64,
+            _end_line: u64,
+        ) -> anyhow::Result<(String, FileInfo)> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FileWriterInfra for MockInfra {
+        async fn write(&self, path: &Path, contents: Bytes) -> anyhow::Result<()> {
+            std::fs::write(path, "")?;
+            self.writing.notify_one();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            Ok(std::fs::write(path, contents)?)
+        }
+
+        async fn append(&self, _path: &Path, _contents: Bytes) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+
+        async fn write_temp(
+            &self,
+            _prefix: &str,
+            _ext: &str,
+            _content: &str,
+        ) -> anyhow::Result<PathBuf> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl FileInfoInfra for MockInfra {
+        async fn is_binary(&self, _path: &Path) -> anyhow::Result<bool> {
+            unimplemented!()
+        }
+
+        async fn is_file(&self, _path: &Path) -> anyhow::Result<bool> {
+            unimplemented!()
+        }
+
+        async fn exists(&self, path: &Path) -> anyhow::Result<bool> {
+            Ok(path.exists())
+        }
+
+        async fn file_size(&self, _path: &Path) -> anyhow::Result<u64> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl DirectoryReaderInfra for MockInfra {
+        async fn list_directory_entries(
+            &self,
+            _directory: &Path,
+        ) -> anyhow::Result<Vec<(PathBuf, bool)>> {
+            unimplemented!()
+        }
+
+        async fn read_directory_files(
+            &self,
+            _directory: &Path,
+            _pattern: Option<&str>,
+        ) -> anyhow::Result<Vec<(PathBuf, String)>> {
+            unimplemented!()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl UserInfra for MockInfra {
+        fn can_prompt(&self) -> bool {
+            unimplemented!()
+        }
+
+        async fn prompt_question(&self, _question: &str) -> anyhow::Result<Option<String>> {
+            unimplemented!()
+        }
+
+        async fn select_one<T: Clone + std::fmt::Display + Send + 'static>(
+            &self,
+            _message: &str,
+            _options: Vec<T>,
+        ) -> anyhow::Result<Option<T>> {
+            unimplemented!()
+        }
+
+        async fn select_one_with_details<T: Clone + std::fmt::Display + Send + 'static>(
+            &self,
+            _message: &str,
+            _details: &str,
+            _options: Vec<T>,
+        ) -> anyhow::Result<Option<T>> {
+            unimplemented!()
+        }
+
+        async fn select_many<T: std::fmt::Display + Clone + Send + 'static>(
+            &self,
+            _message: &str,
+            _options: Vec<T>,
+        ) -> anyhow::Result<Option<Vec<T>>> {
+            unimplemented!()
+        }
+
+        async fn confirm_permission(
+            &self,
+            question: PermissionQuestion,
+        ) -> anyhow::Result<Option<PolicyPermission>> {
+            self.questions.lock().unwrap().push(question);
+            Ok(self.answer.clone())
+        }
+    }
+
+    fn service_fixture(
+        dir: &TempDir,
+        answer: Option<PolicyPermission>,
+    ) -> ForgePolicyService<MockInfra> {
+        ForgePolicyService::new(Arc::new(MockInfra::new(dir, answer)))
+    }
+
+    /// Returns the default policies with a rule for each accepted command.
+    fn remembered(commands: &[&str]) -> PolicyConfig {
+        commands
+            .iter()
+            .filter_map(|command| create_policy_for_operation(&execute_fixture(command)))
+            .fold(DEFAULT_POLICIES.clone(), PolicyConfig::add_policy)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_parallel_sessions_keep_the_rules_of_each_other() {
+        let dir = TempDir::new().unwrap();
+        let fixture =
+            [(); 2].map(|_| service_fixture(&dir, Some(PolicyPermission::AcceptAndRemember)));
+        let commands = ["git push", "make"].map(execute_fixture);
+
+        let (first, second) = tokio::join!(
+            fixture[0].check_operation_permission(&commands[0], None),
+            fixture[1].check_operation_permission(&commands[1], None),
+        );
+
+        let policies = fixture[0].get_or_create_policies().await.unwrap().0;
+        let actual = (first.unwrap().allowed, second.unwrap().allowed, policies);
+        let expected = (true, true, remembered(&["git push", "make"]));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_cancelled_session_does_not_leave_a_half_written_file() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, Some(PolicyPermission::AcceptAndRemember));
+        fixture.get_or_create_policies().await.unwrap();
+        fixture.infra.writing.notified().await;
+        let command = execute_fixture("make");
+
+        // The start of the write cancels the check
+        tokio::select! {
+            _ = fixture.check_operation_permission(&command, None) => unreachable!(),
+            _ = fixture.infra.writing.notified() => {}
+        }
+
+        let actual = fixture.get_or_create_policies().await.unwrap();
+        let expected = (remembered(&["make"]), None);
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_answers_decide_and_only_one_is_remembered() {
+        let mut actual = Vec::new();
+        for answer in [
+            Some(PolicyPermission::Accept),
+            Some(PolicyPermission::AcceptAndRemember),
+            Some(PolicyPermission::Reject),
+            None,
+        ] {
+            let dir = TempDir::new().unwrap();
+            let fixture = service_fixture(&dir, answer);
+            let decision = fixture
+                .check_operation_permission(&execute_fixture("make"), None)
+                .await
+                .unwrap();
+            let policies = fixture.get_or_create_policies().await.unwrap().0;
+            actual.push((decision.allowed, policies));
+        }
+
+        let expected = vec![
+            (true, remembered(&[])),
+            (true, remembered(&["make"])),
+            (false, remembered(&[])),
+            (false, remembered(&[])),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_question_has_the_complete_command_that_runs() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+        let long = execute_fixture(&"b".repeat(80));
+        let changed = execute_fixture(&format!("rtk {}", "b".repeat(80)));
+
+        for change in [None, Some(&changed)] {
+            fixture
+                .check_operation_permission(&long, change)
+                .await
+                .unwrap();
+        }
+
+        let actual = fixture.infra.questions.lock().unwrap().clone();
+        let cut = "b".repeat(60);
+        let expected = vec![
+            PermissionQuestion::new(
+                format!("Run command: `{cut}…`. How would you like to proceed?"),
+                long,
+            ),
+            PermissionQuestion::new(
+                format!(
+                    "Run command: `rtk {}…` (changed by a hook from `{cut}…`). How would you like to proceed?",
+                    "b".repeat(56)
+                ),
+                changed,
+            ),
+        ];
+        assert_eq!(actual, expected);
+    }
 
     fn mcp_fixture(tool: &str) -> PermissionOperation {
         PermissionOperation::Mcp { tool: tool.to_string(), cwd: PathBuf::from("/test/cwd") }

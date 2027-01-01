@@ -346,6 +346,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub agent_view: bool,
 
+    /// Experimental: whether `wissetty acp` runs the agent for an editor over
+    /// the Agent Client Protocol. Defaults to `false`.
+    #[serde(default)]
+    pub acp: bool,
+
     /// Experimental: whether each call of a tool or an agent has a header with
     /// its output indented below, calls of subagents are indented, failed calls
     /// are marked and reasoning has a header. Defaults to `false`.
@@ -395,6 +400,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
+            Experiment::Acp => self.acp,
             Experiment::ToolLayout => self.tool_layout,
         }
     }
@@ -413,6 +419,7 @@ impl ForgeConfig {
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,
+            Experiment::Acp => self.acp = on,
             Experiment::ToolLayout => self.tool_layout = on,
         }
     }

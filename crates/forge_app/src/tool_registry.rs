@@ -195,7 +195,8 @@ fn hide_task_context(definition: &mut ToolDefinition) {
     let schema = &mut definition.input_schema;
     for (parent, key) in [("/properties", "context"), ("/$defs", "TaskContext")] {
         if let Some(Value::Object(object)) = schema.pointer_mut(parent) {
-            object.remove(key);
+            // Keeps the order of the others, which the model sees
+            object.shift_remove(key);
         }
     }
     if schema.get("$defs") == Some(&json!({})) {

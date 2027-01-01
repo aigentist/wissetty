@@ -12,14 +12,31 @@ use forge_app::{
 };
 use forge_config::ForgeConfig;
 use forge_domain::{Agent, ConsoleWriter, *};
-use forge_infra::ForgeInfra;
+use forge_infra::{ForgeInfra, Interaction, PermissionRequest};
 use forge_repo::ForgeRepo;
 use forge_services::ForgeServices;
 use forge_stream::MpscStream;
 use futures::stream::BoxStream;
+use tokio::sync::mpsc;
 use url::Url;
 
 use crate::API;
+
+/// The API with the services of the application.
+pub type AppAPI = ForgeAPI<ForgeServices<ForgeRepo<ForgeInfra>>, ForgeRepo<ForgeInfra>>;
+
+/// What a session of a client has for itself.
+pub struct SessionOptions {
+    /// Working directory of the session
+    pub cwd: PathBuf,
+    /// Configuration of the application
+    pub config: ForgeConfig,
+    /// MCP servers of the client, in addition to the configured ones. They are
+    /// not saved.
+    pub mcp_servers: McpConfig,
+    /// Gets the permission questions of the session
+    pub permissions: mpsc::Sender<PermissionRequest>,
+}
 
 pub struct ForgeAPI<S, F> {
     services: Arc<S>,
@@ -41,7 +58,7 @@ impl<A, F> ForgeAPI<A, F> {
     }
 }
 
-impl ForgeAPI<ForgeServices<ForgeRepo<ForgeInfra>>, ForgeRepo<ForgeInfra>> {
+impl AppAPI {
     /// Creates a fully-initialized [`ForgeAPI`] from a pre-read configuration.
     ///
     /// # Arguments
@@ -51,10 +68,27 @@ impl ForgeAPI<ForgeServices<ForgeRepo<ForgeInfra>>, ForgeRepo<ForgeInfra>> {
     /// # Errors
     /// Returns an error if the conversation database cannot be opened.
     pub fn init(cwd: PathBuf, config: ForgeConfig) -> Result<Self> {
-        let infra = Arc::new(ForgeInfra::new(cwd, config));
-        let repo = Arc::new(ForgeRepo::new(infra.clone())?);
-        let app = Arc::new(ForgeServices::new(repo.clone()));
-        Ok(ForgeAPI::new(app, repo))
+        Self::with_infra(ForgeInfra::new(cwd, config), McpConfig::default())
+    }
+
+    /// Creates a [`ForgeAPI`] for a session of a client. Several sessions can
+    /// exist at the same time.
+    ///
+    /// # Arguments
+    /// * `options` - What this session has for itself
+    ///
+    /// # Errors
+    /// Returns an error if the conversation database cannot be opened.
+    pub fn init_session(options: SessionOptions) -> Result<Self> {
+        let infra = ForgeInfra::new(options.cwd, options.config)
+            .interaction(Interaction::Client(options.permissions));
+        Self::with_infra(infra, options.mcp_servers)
+    }
+
+    fn with_infra(infra: ForgeInfra, session_servers: McpConfig) -> Result<Self> {
+        let repo = Arc::new(ForgeRepo::new(Arc::new(infra))?);
+        let services = Arc::new(ForgeServices::new(repo.clone(), session_servers));
+        Ok(ForgeAPI::new(services, repo))
     }
 }
 
@@ -454,5 +488,41 @@ impl<A: Send + Sync, F: ConsoleWriter> ConsoleWriter for ForgeAPI<A, F> {
 
     fn flush_err(&self) -> std::io::Result<()> {
         self.infra.flush_err()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pretty_assertions::assert_eq;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn test_sessions_are_separate() {
+        let base = tempfile::tempdir().unwrap();
+        // SAFETY: This is the only test of the crate, and nothing has read the
+        // environment yet
+        unsafe { std::env::set_var("WISSETTY_CONFIG", base.path()) };
+        let fixture = ["one", "two"].map(|name| {
+            let server = McpServerConfig::new_stdio(name, Vec::new(), None);
+            let servers = std::iter::once((ServerName::from(name.to_string()), server));
+            AppAPI::init_session(SessionOptions {
+                cwd: base.path().join(name),
+                config: ForgeConfig::default(),
+                mcp_servers: McpConfig::from(servers.collect::<std::collections::BTreeMap<_, _>>()),
+                permissions: mpsc::channel(1).0,
+            })
+            .unwrap()
+        });
+
+        let mut actual = Vec::new();
+        for api in &fixture {
+            let servers = api.read_trusted_mcp_config().await.unwrap().mcp_servers;
+            let servers = servers.keys().map(ToString::to_string).collect::<Vec<_>>();
+            actual.push((api.environment().cwd, servers));
+        }
+
+        let expected = ["one", "two"].map(|name| (base.path().join(name), vec![name.to_string()]));
+        assert_eq!(actual, expected);
     }
 }

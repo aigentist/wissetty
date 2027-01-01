@@ -401,10 +401,10 @@ impl<
             }
             ToolCatalog::FsSearch(input) => {
                 let mut params = input.clone();
-                // Normalize path if provided
-                if let Some(ref path) = params.path {
-                    params.path = Some(self.normalize_path(path.clone()));
-                }
+                params.path = Some(match params.path.filter(|path| !path.is_empty()) {
+                    Some(path) => self.normalize_path(path),
+                    None => self.services.get_environment().cwd.display().to_string(),
+                });
                 let output = self.services.search(params).await?;
                 (input, output).into()
             }
@@ -644,6 +644,25 @@ mod tests {
             }
             other => panic!("Unexpected event: {other:?}"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_search_runs_in_the_directory_of_the_session() {
+        let fixture = TestServices::new(Parts::default());
+        let executor = ToolExecutor::new(Arc::new(fixture.clone()));
+        let context = ToolCallContext::new(Metrics::default());
+
+        for path in [None, Some(""), Some("src"), Some("/other")] {
+            let search = FSSearch { path: path.map(str::to_string), ..Default::default() };
+            executor
+                .call_internal(ToolCatalog::FsSearch(search), &context, None)
+                .await
+                .unwrap();
+        }
+
+        let actual = fixture.searched();
+        let expected = ["/project", "/project", "/project/src", "/other"].map(PathBuf::from);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

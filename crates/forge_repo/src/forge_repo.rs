@@ -13,8 +13,8 @@ use forge_config::ForgeConfig;
 use forge_domain::{
     AnyProvider, AuthCredential, ChatCompletionMessage, ChatRepository, CommandOutput, Context,
     Conversation, ConversationId, ConversationRepository, Environment, FileInfo, McpServerConfig,
-    MigrationResult, Model, ModelId, Provider, ProviderId, ProviderRepository, ResultStream, Skill,
-    SkillRepository, Snapshot, SnapshotRepository,
+    MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider, ProviderId,
+    ProviderRepository, ResultStream, Skill, SkillRepository, Snapshot, SnapshotRepository,
 };
 use forge_eventsource::EventSource;
 // Re-export CacacheStorage from forge_infra
@@ -442,6 +442,13 @@ where
         <T as std::str::FromStr>::Err: std::fmt::Debug,
     {
         self.infra.select_one_enum(message).await
+    }
+
+    async fn confirm_permission(
+        &self,
+        question: PermissionQuestion,
+    ) -> anyhow::Result<Option<PolicyPermission>> {
+        self.infra.confirm_permission(question).await
     }
 
     async fn select_one_with_details<T: Clone + std::fmt::Display + Send + 'static>(

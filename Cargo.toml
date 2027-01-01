@@ -16,6 +16,8 @@ opt-level = 3
 strip = true
 
 [workspace.dependencies]
+agent-client-protocol = "=5.10.0"
+aho-corasick = "1.1.4"
 anyhow = "1.0.102"
 async-recursion = "1.1.1"
 async-trait = "0.1.89"
@@ -72,7 +74,9 @@ rcgen = { version = "0.14.12", features = ["ring", "pem"], default-features = fa
 include_dir = "0.7.4"
 schemars = "1.2"
 serde = { version = "1.0.217", features = ["derive"] }
-serde_json = "1.0.143"
+# The ACP SDK turns on preserve_order for the whole program. It is set here, so
+# that a build of a single crate behaves the same
+serde_json = { version = "1.0.143", features = ["preserve_order"] }
 serde_norway = "0.9.42"
 sha2 = "0.11"
 similar = { version = "3.0", features = ["inline"] }
@@ -153,6 +157,7 @@ gix = "0.91"
 google-cloud-auth = "1.8.0" # Google Cloud authentication with automatic token refresh
 
 # Internal crates
+forge_acp = { path = "crates/forge_acp" }
 forge_embed = { path = "crates/forge_embed" }
 forge_api = { path = "crates/forge_api" }
 forge_app = { path = "crates/forge_app" }

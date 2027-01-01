@@ -96,6 +96,7 @@ The variable `NO_COLOR` turns the colours off; the signs stay. A long command th
 - When several subagents run commands without the agent view, output can stand below the header of another one, and rests of the status line can stay behind it. This also happens without the tool layout.
 - The header of a failed subagent has its name without the number. The list in the agent view shows which one failed.
 - The output of `:` commands and of commands that you run yourself does not change.
+- An editor that uses the [agent over ACP](acp.md) draws the calls itself, so the setting changes nothing there.
 
 ## Background
 

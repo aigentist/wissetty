@@ -18,3 +18,8 @@ futures.workspace = true
 forge_app.workspace = true
 serde_json.workspace = true
 forge_config.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+pretty_assertions.workspace = true
+tempfile.workspace = true

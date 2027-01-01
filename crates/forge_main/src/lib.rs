@@ -1,3 +1,4 @@
+mod acp;
 mod agent_panel;
 mod agent_threads;
 mod agent_view;
@@ -40,6 +41,7 @@ mod ui;
 mod update;
 mod utils;
 
+pub use acp::run_acp;
 pub use cli::{Cli, ListCommand, ListCommandGroup, TopLevelCommand};
 pub use migrate::migrate_config;
 pub use sandbox::Sandbox;

@@ -22,6 +22,8 @@ pub enum Experiment {
     InlineImages,
     /// Rows and a live view for the threads of subagents.
     AgentView,
+    /// The agent in the chat of an editor, over the Agent Client Protocol.
+    Acp,
     /// One layout for the calls of tools and agents and for the reasoning.
     ToolLayout,
 }
@@ -37,6 +39,7 @@ impl Experiment {
             Experiment::AgentWorktree => "Worktree for the agent",
             Experiment::InlineImages => "Images in the terminal",
             Experiment::AgentView => "Agent view",
+            Experiment::Acp => "Agent for editors",
             Experiment::ToolLayout => "Tool layout",
         }
     }
@@ -53,6 +56,7 @@ impl Experiment {
             }
             Experiment::InlineImages => "Images of the conversation are shown in Kitty and Ghostty",
             Experiment::AgentView => "You see each subagent in a row and can watch it work",
+            Experiment::Acp => "You use Wissetty in the chat of an editor that supports ACP",
             Experiment::ToolLayout => "Clear headers for tools and agents, with their output below",
         }
     }
@@ -67,6 +71,7 @@ impl Experiment {
             Experiment::AgentWorktree => "agent_worktree",
             Experiment::InlineImages => "inline_images",
             Experiment::AgentView => "agent_view",
+            Experiment::Acp => "acp",
             Experiment::ToolLayout => "tool_layout",
         }
     }

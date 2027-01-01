@@ -3,7 +3,8 @@ use forge_domain::{
     ChatResponseContent, CommandHookEvent, CommandHookOutcome, Compact, Content, Context,
     ContextMessage, EventValue, FileInfo, FinishReason, Image, InputModality, InterruptionReason,
     Metrics, Model, ModelId, ProviderId, ReasoningConfig, Role, Todo, TodoStatus, TokenCount,
-    ToolCallArguments, ToolCallFull, ToolCallId, ToolCatalog, ToolOutput, ToolResult, Usage,
+    ToolCallArguments, ToolCallFull, ToolCallId, ToolCatalog, ToolDefinition, ToolOutput,
+    ToolResult, Usage,
 };
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -331,6 +332,44 @@ async fn test_tool_call_start_end_responses_for_non_agent_tools() {
         "ToolCallEnd should contain the tool result"
     );
     assert!(!ctx.output.tools().is_empty(), "Context should've tools.");
+}
+
+#[tokio::test]
+async fn test_tool_calls_with_another_spelling_are_announced() {
+    let calls = [
+        ToolCallFull::new("Read"),
+        ToolCallFull::new("mcp__github__search"),
+    ];
+    let results = calls.clone().map(|call| {
+        let result = ToolResult::from(call.clone()).output(Ok(ToolOutput::text("content")));
+        (call, result)
+    });
+    let mut fixture = TestContext::default()
+        .tools(vec![
+            ToolDefinition::new("read"),
+            ToolDefinition::new("mcp_github_tool_search"),
+        ])
+        .mock_tool_call_responses(results.to_vec())
+        .mock_assistant_responses(vec![
+            ChatCompletionMessage::assistant("Reading")
+                .tool_calls(calls.clone().map(Into::into).to_vec()),
+            ChatCompletionMessage::assistant("Done").finish_reason(FinishReason::Stop),
+        ]);
+
+    fixture.run("Read a file").await.unwrap();
+
+    let actual: Vec<_> = fixture
+        .output
+        .chat_responses
+        .iter()
+        .flatten()
+        .filter_map(|response| match response {
+            ChatResponse::ToolCallStart { tool_call, .. } => Some(tool_call.name.clone()),
+            _ => None,
+        })
+        .collect();
+    let expected = calls.map(|call| call.name).to_vec();
+    assert_eq!(actual, expected);
 }
 
 #[tokio::test]

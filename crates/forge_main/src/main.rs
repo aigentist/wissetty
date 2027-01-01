@@ -8,7 +8,9 @@ use clap::Parser;
 use forge_api::{ForgeAPI, stop_detached_commands};
 use forge_config::{ConfigReader, ForgeConfig};
 use forge_domain::TitleFormat;
-use forge_main::{Cli, Sandbox, TitleDisplayExt, UI, clean_up_terminal, migrate_config};
+use forge_main::{
+    Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI, clean_up_terminal, migrate_config, run_acp,
+};
 
 /// Enables ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console handle.
 ///
@@ -99,7 +101,7 @@ async fn run() -> Result<ExitCode> {
             "Unexpected error occurred".to_string()
         };
 
-        println!("{}", TitleFormat::error(message.to_string()).display());
+        eprintln!("{}", TitleFormat::error(message.to_string()).display());
         // The logger only accepts targets starting with `forge_`
         tracing::error!(target: "forge_main", panic = %message, location = ?panic_info.location());
         // Exiting skips destructors, so let the log writer thread catch up
@@ -130,6 +132,11 @@ async fn run() -> Result<ExitCode> {
     // Read and validate configuration at startup so any errors are surfaced
     // immediately rather than silently falling back to defaults at runtime.
     let config = ForgeConfig::read().context("Failed to read the Wissetty configuration")?;
+
+    // Before the terminal interface, because stdout belongs to the protocol
+    if matches!(cli.subcommands, Some(TopLevelCommand::Acp)) {
+        return run_acp(config).await.map(|()| ExitCode::SUCCESS);
+    }
 
     // Only in interactive mode: the shell plugin starts a new process for
     // every prompt, and `wissetty zsh doctor` reports the names there
@@ -206,7 +213,6 @@ fn resolve_cwd(sandbox: Option<&String>, directory: Option<&PathBuf>) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use forge_main::TopLevelCommand;
     use pretty_assertions::assert_eq;
 
     use super::*;
