@@ -6,16 +6,19 @@ use std::str::FromStr;
 
 use agent_client_protocol::Error;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, Diff, McpServer, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, ResourceLink, ToolCall, ToolCallContent,
-    ToolCallStatus, ToolKind,
+    AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, ContentBlock, Diff,
+    McpServer, PermissionOption, PermissionOptionId, PermissionOptionKind, Plan, PlanEntry,
+    PlanEntryPriority, PlanEntryStatus, ResourceLink, ToolCall, ToolCallContent, ToolCallStatus,
+    ToolKind, UnstructuredCommandInput,
 };
 use forge_domain::{
-    Error as DomainError, FileChange, FileTag, McpConfig, McpServerConfig, PermissionOperation,
-    PolicyPermission, ServerName, TitleFormat, Todo, TodoStatus, ToolCallFull, ToolCatalog,
-    escape_invisible,
+    Command, Error as DomainError, FileChange, FileTag, McpConfig, McpServerConfig,
+    PermissionOperation, PolicyPermission, ServerName, TitleFormat, Todo, TodoStatus, ToolCallFull,
+    ToolCatalog, escape_invisible,
 };
 use url::Url;
+
+use crate::session::COMPACT;
 
 /// Converts the prompt of a client to the text of a user message. A link to a
 /// file becomes a file tag, so its content is attached.
@@ -202,6 +205,22 @@ pub fn plan(todos: &[Todo]) -> Plan {
     Plan::new(entries.collect())
 }
 
+/// Lists the commands that the user can start with a prompt.
+///
+/// # Arguments
+/// * `custom` - The custom commands, in any order
+pub fn available_commands(mut custom: Vec<Command>) -> AvailableCommandsUpdate {
+    custom.retain(|command| command.name != COMPACT);
+    custom.sort_by(|a, b| a.name.cmp(&b.name));
+    let compact = AvailableCommand::new(COMPACT, "Shorten the conversation to free up context");
+    let custom = custom.into_iter().map(|command| {
+        let input = UnstructuredCommandInput::new("additional text (optional)");
+        AvailableCommand::new(command.name, command.description)
+            .input(AvailableCommandInput::Unstructured(input))
+    });
+    AvailableCommandsUpdate::new(std::iter::once(compact).chain(custom).collect())
+}
+
 /// Returns the question about an operation on one line. Hidden characters are
 /// visible in it.
 pub fn question_title(message: &str) -> String {
@@ -305,6 +324,29 @@ mod tests {
 
     fn link(name: &str, uri: &str) -> ContentBlock {
         ContentBlock::ResourceLink(ResourceLink::new(name, uri))
+    }
+
+    #[test]
+    fn test_commands_are_sorted_and_compact_is_listed_once() {
+        let fixture = ["test", COMPACT, "check"]
+            .map(|name| Command::default().name(name).description("Mine"))
+            .to_vec();
+        let actual = serde_json::to_value(available_commands(fixture)).unwrap();
+        let custom = |name: &str| {
+            json!({
+                "name": name,
+                "description": "Mine",
+                "input": { "hint": "additional text (optional)" },
+            })
+        };
+        let compact = json!({
+            "name": "compact",
+            "description": "Shorten the conversation to free up context",
+        });
+        let expected = json!({
+            "availableCommands": [compact, custom("check"), custom("test")],
+        });
+        assert_eq!(actual, expected);
     }
 
     #[test]

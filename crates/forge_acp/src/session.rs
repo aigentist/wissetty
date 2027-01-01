@@ -1,15 +1,49 @@
 //! A session of a client: one conversation in one directory.
 
 use agent_client_protocol::v1::schema::StopReason;
-use forge_api::{API, PermissionRequest};
+use forge_api::{API, MpscStream, PermissionRequest};
 use forge_domain::{
-    AgentThread, ChatRequest, Conversation, ConversationId, Event, EventValue, ThreadId,
+    AgentThread, ChatRequest, ChatResponseContent, Command, CompactionResult, Conversation,
+    ConversationId, Event, EventValue, ThreadId, UserCommand,
 };
 use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
 
 use crate::turn::{self, Client, Events};
 use crate::updates::Updates;
+
+/// Name of the command that shortens the conversation.
+pub const COMPACT: &str = "compact";
+
+/// What a prompt asks for.
+#[derive(Debug, PartialEq)]
+enum Request {
+    Compact,
+    Custom(UserCommand),
+    Text(String),
+}
+
+impl Request {
+    /// Finds the command that a prompt starts with. A prompt with an unknown
+    /// name is a normal text, because it can also start with a path.
+    fn parse(prompt: String, commands: Vec<Command>) -> Self {
+        let Some(line) = prompt.trim_start().strip_prefix('/') else {
+            return Self::Text(prompt);
+        };
+        let (name, text) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        if name == COMPACT {
+            return Self::Compact;
+        }
+        match commands.into_iter().find(|command| command.name == name) {
+            Some(command) => Self::Custom(UserCommand::from_prompt(
+                command.name,
+                command.prompt.unwrap_or_default(),
+                text,
+            )),
+            None => Self::Text(prompt),
+        }
+    }
+}
 
 /// One conversation with its own application instance.
 pub struct Session<A> {
@@ -97,6 +131,15 @@ impl<A: API> Session<A> {
         .await
     }
 
+    /// The custom commands of the user and of the project. Without them if they
+    /// cannot be loaded.
+    pub async fn commands(&self) -> Vec<Command> {
+        self.api.get_commands().await.unwrap_or_else(|error| {
+            tracing::warn!(error = format!("{error:#}"), "The commands were not loaded");
+            Vec::new()
+        })
+    }
+
     async fn chat(&self, text: String) -> anyhow::Result<Events> {
         // Only now, so that a session without a prompt leaves nothing behind
         if self.api.conversation(&self.id).await?.is_none() {
@@ -104,11 +147,31 @@ impl<A: API> Session<A> {
                 .upsert_conversation(Conversation::new(self.id))
                 .await?;
         }
-        let event = Event::new(EventValue::text(text));
+        let event = match Request::parse(text, self.commands().await) {
+            Request::Compact => {
+                let result = self.api.compact_conversation(&self.id).await?;
+                return Ok(compacted(result));
+            }
+            Request::Custom(command) => command.into(),
+            Request::Text(text) => Event::new(EventValue::text(text)),
+        };
         let thread = AgentThread::new(ThreadId::generate()).is_detached(true);
         let request = ChatRequest::new(event, self.id).thread(thread);
         self.api.chat(request).await
     }
+}
+
+/// Tells the user how much shorter the conversation is.
+fn compacted(result: CompactionResult) -> Events {
+    let text = format!(
+        "Context size reduced by {:.1}% (tokens), {:.1}% (messages)",
+        result.token_reduction_percentage(),
+        result.message_reduction_percentage()
+    );
+    MpscStream::spawn(|events| async move {
+        let content = ChatResponseContent::Markdown { text, partial: false };
+        let _ = events.send(Ok(content.into())).await;
+    })
 }
 
 #[cfg(test)]
@@ -120,6 +183,37 @@ mod tests {
     fn fixture() -> Session<()> {
         let (_, permissions) = mpsc::channel(1);
         Session::new((), permissions, true)
+    }
+
+    #[test]
+    fn test_prompt_with_a_known_name_is_a_command() {
+        let fixture = || {
+            vec![
+                Command::default().name("review").prompt("Review it"),
+                Command::default().name(COMPACT).prompt("Never used"),
+            ]
+        };
+        let actual = [
+            "/review",
+            " /review\nsrc main",
+            "/compact",
+            "/reviews",
+            "/home/me/a.txt is wrong",
+            "Use /review",
+            "/",
+        ]
+        .map(|prompt| Request::parse(prompt.to_string(), fixture()));
+        let text = |text: &str| Request::Text(text.to_string());
+        let expected = [
+            Request::Custom(UserCommand::from_prompt("review", "Review it", "")),
+            Request::Custom(UserCommand::from_prompt("review", "Review it", "src main")),
+            Request::Compact,
+            text("/reviews"),
+            text("/home/me/a.txt is wrong"),
+            text("Use /review"),
+            text("/"),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

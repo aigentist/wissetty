@@ -769,3 +769,125 @@ async fn test_mcp_server_of_the_editor_works_and_is_not_stored() {
     let expected = (true, true, Vec::new(), Vec::new());
     assert_eq!(actual, expected);
 }
+
+#[tokio::test]
+async fn test_edits_arrive_as_diffs_and_the_task_list_as_plan() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let file = work.join("notes.txt");
+    let todos = |status: &str| {
+        let todo = json!({ "content": "Write the notes", "status": status });
+        Reply::Calls(vec![("todo_write", json!({ "todos": [todo] }))])
+    };
+    fixture.script(vec![
+        todos("in_progress"),
+        Reply::Calls(vec![(
+            "write",
+            json!({ "file_path": file, "content": "one\ntwo\n" }),
+        )]),
+        Reply::Calls(vec![("read", json!({ "file_path": file }))]),
+        Reply::Calls(vec![(
+            "patch",
+            json!({ "file_path": file, "old_string": "two", "new_string": "three" }),
+        )]),
+        todos("completed"),
+        Reply::Text("Done"),
+    ]);
+
+    let (_, received) = fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            prompt(&connection, &session, "Write notes").await
+        })
+        .await;
+
+    let updates = received.updates.lock().unwrap();
+    let actual: Vec<_> = updates
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::Plan(plan) => Some(serde_json::to_value(&plan.entries).unwrap()),
+            SessionUpdate::ToolCallUpdate(update) => {
+                let content = serde_json::to_value(update.fields.content.as_ref()?).unwrap();
+                (content[0]["type"] == "diff").then_some(content)
+            }
+            _ => None,
+        })
+        .collect();
+    let plan = |status: &str| json!([{ "content": "Write the notes", "priority": "medium", "status": status }]);
+    let expected = vec![
+        plan("in_progress"),
+        json!([{ "type": "diff", "path": file, "newText": "one\ntwo\n" }]),
+        json!([{
+            "type": "diff",
+            "path": file,
+            "oldText": "one\ntwo\n",
+            "newText": "one\nthree\n",
+        }]),
+        plan("completed"),
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_commands_are_announced_and_run() {
+    let fixture = Setup::new("").unwrap();
+    let work = fixture.directory("work");
+    let commands = work.join(".wissetty/commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(
+        commands.join("review.md"),
+        "---\nname: review\ndescription: Review the code\n---\nFind the mistakes",
+    )
+    .unwrap();
+    fixture.script(vec![Reply::Text("None"), Reply::Text("None")]);
+
+    let (_, received) = fixture
+        .run(async |connection| {
+            let session = open(&connection, &work).await?;
+            // The first one finds no context yet
+            for text in [
+                "/compact",
+                "/review in src",
+                "/etc/hosts is wrong",
+                "/compact",
+            ] {
+                prompt(&connection, &session, text).await?;
+            }
+            Ok(())
+        })
+        .await;
+
+    let names: Vec<_> = received
+        .updates
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|update| match update {
+            SessionUpdate::AvailableCommandsUpdate(update) => Some(&update.available_commands),
+            _ => None,
+        })
+        .flatten()
+        .map(|command| command.name.clone())
+        .collect();
+    let requests = fixture.provider.take_requests();
+    let prompts = requests.iter().map(|messages| {
+        let last = messages.iter().rfind(|message| message["role"] == "user");
+        last.unwrap()["content"].to_string()
+    });
+    let expected_parts = ["Find the mistakes\\n\\nin src", "/etc/hosts is wrong"];
+    let actual = (
+        names,
+        prompts
+            .zip(expected_parts)
+            .map(|(prompt, part)| prompt.contains(part))
+            .collect::<Vec<_>>(),
+        received.log(),
+    );
+    let compacted = "Context size reduced by 0.0% (tokens), 0.0% (messages)";
+    let expected = (
+        to_strings(["compact", "review"]),
+        vec![true, true],
+        to_strings([&format!("text:{compacted}NoneNone{compacted}")]),
+    );
+    assert_eq!(actual, expected);
+}

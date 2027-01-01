@@ -60,10 +60,20 @@ async fn connect(version: String, sessions: &Arc<Sessions>) -> Result<(), Error>
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: NewSessionRequest, responder, _connection| {
+            async move |request: NewSessionRequest, responder, connection| {
                 let sessions = created.clone();
                 tokio::spawn(async move {
-                    let _ = responder.respond_with_result(sessions.create(request).await);
+                    let result = sessions.create(request).await;
+                    let session = result.as_ref().ok().map(|it| it.session_id.clone());
+                    let _ = responder.respond_with_result(result);
+                    // Only now does the client know the session
+                    if let Some(id) = session
+                        && let Some(session) = sessions.get(&id)
+                    {
+                        let commands = convert::available_commands(session.commands().await);
+                        let client = ConnectedClient { connection, session: id };
+                        client.update(SessionUpdate::AvailableCommandsUpdate(commands));
+                    }
                 });
                 Ok(())
             },
