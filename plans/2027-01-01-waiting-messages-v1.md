@@ -12,7 +12,7 @@ Issues #441 and #442. A message that the user writes while the agent works stays
 
 ## Status
 
-In progress: tasks 1-9 are done, next task 10. Codex accepted the plan. Both parts are delivered on the branch `feat/441-waiting-messages`; tasks 1-4 work without tasks 5-8.
+Done, waits for the trial of the user. Before the merge, move what lasts from this plan and remove it. Codex accepted the plan. Both parts are delivered on the branch `feat/441-waiting-messages`; tasks 1-4 work without tasks 5-8.
 
 ## Implementation Plan
 
@@ -33,7 +33,7 @@ Part 2, #442, new experiment `message_during_command`, off by default, effective
 Both parts:
 
 - [x] 9. Docs: `docs/experimental/messages.md`, a new page `messages-during-commands.md` with its row in the table, `agent-view.md`, `docs/configuration.md`, and a record in `docs/decisions/` that changes 0018 and 0028 for this experiment.
-- [ ] 10. All quality checks, a trial by hand in tmux with both modes, ZSH and Bash.
+- [x] 10. All quality checks, a trial by hand in tmux with both modes, ZSH and Bash.
 
 ## Verification Criteria
 
