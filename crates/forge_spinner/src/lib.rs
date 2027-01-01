@@ -129,6 +129,25 @@ fn terminal_size() -> (usize, usize) {
         .unwrap_or((80, 24))
 }
 
+/// Returns whether another program reads stdout.
+#[cfg(unix)]
+fn is_stdout_pipe() -> bool {
+    use std::os::fd::AsFd;
+    use std::os::unix::fs::FileTypeExt;
+
+    std::io::stdout()
+        .as_fd()
+        .try_clone_to_owned()
+        .and_then(|stdout| std::fs::File::from(stdout).metadata())
+        .is_ok_and(|stdout| stdout.file_type().is_fifo() || stdout.file_type().is_socket())
+}
+
+/// Returns whether stdout is not a terminal, which includes files here.
+#[cfg(not(unix))]
+fn is_stdout_pipe() -> bool {
+    !std::io::stdout().is_terminal()
+}
+
 fn visible_width(value: &str) -> usize {
     console::measure_text_width(value)
 }
@@ -492,15 +511,16 @@ pub struct SpinnerManager<P: ConsoleWriter> {
     /// Rows below them, read by the render thread on every tick.
     rows: Arc<Mutex<Vec<String>>>,
     printer: Arc<P>,
-    /// Whether stderr is a terminal. When false, the spinner thread is never
-    /// started and no ANSI escape codes are emitted, keeping piped output
-    /// clean.
-    is_terminal: bool,
+    /// Whether the spinner can be shown, at first if stderr is a terminal. When
+    /// false, the spinner thread is never started and no ANSI escape codes are
+    /// emitted, keeping piped output clean.
+    is_enabled: bool,
+    is_stdout_pipe: bool,
 }
 
 impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     /// Creates a new SpinnerManager with the given output printer.
-    /// Automatically detects whether stderr is a terminal.
+    /// Automatically detects whether stderr is a terminal and stdout a pipe.
     pub fn new(printer: Arc<P>) -> Self {
         Self {
             spinner: None,
@@ -512,16 +532,17 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             first_rows: Default::default(),
             rows: Default::default(),
             printer,
-            is_terminal: std::io::stderr().is_terminal(),
+            is_enabled: std::io::stderr().is_terminal(),
+            is_stdout_pipe: is_stdout_pipe(),
         }
     }
 
     /// Start the spinner with a message.
-    /// No-ops when stderr is not a terminal (e.g. piped output).
+    /// No-ops when stderr is not a terminal, or after output to a pipe.
     pub fn start(&mut self, message: Option<&str>) -> Result<()> {
         self.stop(None)?;
 
-        if !self.is_terminal {
+        if !self.is_enabled {
             return Ok(());
         }
 
@@ -567,6 +588,21 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     pub fn pause(&mut self) {
         if let Some(spinner) = &self.spinner {
             spinner.pause();
+        }
+    }
+
+    /// Makes room for output to stdout; call it before each write. Pauses the
+    /// active spinner, or removes it for good if stdout is a pipe.
+    pub fn pause_for_output(&mut self) {
+        if !self.is_stdout_pipe {
+            self.pause();
+            return;
+        }
+        // The reader of the pipe can print to the same terminal at any later
+        // time, and a spinner would draw into its text or erase it
+        self.is_enabled = false;
+        if let Some(mut spinner) = self.spinner.take() {
+            self.accumulated_elapsed = spinner.finish();
         }
     }
 
@@ -670,15 +706,8 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
 
     /// Writes a line to stdout, suspending the spinner if active.
     pub fn write_ln(&mut self, message: impl ToString) -> Result<()> {
-        let msg = message.to_string();
-        let was_active = self.spinner.is_some();
-        if was_active {
-            self.pause();
-        }
-        self.println(&msg);
-        if was_active {
-            self.resume();
-        }
+        self.println(&message.to_string());
+        self.resume();
         Ok(())
     }
 
@@ -697,7 +726,8 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     }
 
     /// Prints a line to stdout through the printer.
-    fn println(&self, msg: &str) {
+    fn println(&mut self, msg: &str) {
+        self.pause_for_output();
         let line = format!("{msg}\n");
         let _ = self.printer.write(line.as_bytes());
         let _ = self.printer.flush();
@@ -713,7 +743,8 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     /// Force terminal detection for testing purposes.
     #[cfg(test)]
     fn set_terminal_for_testing(&mut self, is_terminal: bool) {
-        self.is_terminal = is_terminal;
+        self.is_enabled = is_terminal;
+        self.is_stdout_pipe = false;
     }
 }
 
@@ -886,6 +917,30 @@ mod tests {
 
         let actual = fixture_printer.output();
         let expected = ("answer\ndone\n".to_string(), "warning\n".to_string());
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_spinner_stays_away_after_output_to_a_pipe() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = SpinnerManager::new(fixture_printer.clone());
+        fixture_spinner.set_terminal_for_testing(true);
+        fixture_spinner.is_stdout_pipe = true;
+        let wait = || std::thread::sleep(Duration::from_millis(200));
+
+        fixture_spinner.start(Some("Thinking")).unwrap();
+        wait();
+        let was_shown = fixture_printer.output().1.contains("Thinking");
+        fixture_spinner.write_ln("answer").unwrap();
+        let before = fixture_printer.output().1;
+        wait();
+        fixture_spinner.start(Some("Processing")).unwrap();
+        wait();
+        fixture_spinner.stop(None).unwrap();
+        drop(fixture_spinner);
+
+        let actual = (was_shown, fixture_printer.output());
+        let expected = (true, ("answer\n".to_string(), before));
         assert_eq!(actual, expected);
     }
 

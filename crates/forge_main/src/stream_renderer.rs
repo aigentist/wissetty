@@ -59,6 +59,14 @@ impl<P: ConsoleWriter + 'static> SharedSpinner<P> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).pause()
     }
 
+    /// Makes room for output to stdout, see `SpinnerManager`.
+    pub fn pause_for_output(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pause_for_output()
+    }
+
     /// Returns whether there is a spinner that is paused.
     pub fn is_paused(&self) -> bool {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).is_paused()
@@ -371,7 +379,7 @@ impl<P: ConsoleWriter + 'static> StreamDirectWriter<P> {
     }
 
     fn pause_spinner(&self) {
-        self.spinner.pause();
+        self.spinner.pause_for_output();
     }
 
     fn resume_spinner(&self) {
