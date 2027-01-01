@@ -364,6 +364,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub paste_image: bool,
 
+    /// Experimental: whether a prompt with `:.` in the shell opens a line for
+    /// the next prompt below the answer, until ESC ends it. Defaults to
+    /// `false`.
+    #[serde(default)]
+    pub follow_up: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -410,6 +416,7 @@ impl ForgeConfig {
             Experiment::Acp => self.acp,
             Experiment::ToolLayout => self.tool_layout,
             Experiment::PasteImage => self.paste_image,
+            Experiment::FollowUp => self.follow_up,
         }
     }
 
@@ -430,6 +437,7 @@ impl ForgeConfig {
             Experiment::Acp => self.acp = on,
             Experiment::ToolLayout => self.tool_layout = on,
             Experiment::PasteImage => self.paste_image = on,
+            Experiment::FollowUp => self.follow_up = on,
         }
     }
 

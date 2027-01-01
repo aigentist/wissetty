@@ -7,7 +7,7 @@ function _wissetty_ensure_conversation {
 
 # Runs a custom command, or sends the text to an agent. Without a text it makes
 # the agent the active one.
-function _wissetty_action_default([string]$Name, [string]$Text) {
+function _wissetty_action_default([string]$Name, [string]$Text, [string[]]$PromptOptions = @()) {
     $type = ''
     if ($Name) {
         _wissetty_load_commands
@@ -33,7 +33,7 @@ function _wissetty_action_default([string]$Name, [string]$Text) {
     }
     if ($Text) {
         _wissetty_ensure_conversation
-        _wissetty_exec '-p', $Text, '--cid', $ConversationId
+        _wissetty_exec (@('-p', $Text, '--cid', $ConversationId) + $PromptOptions)
     } elseif ($Name) {
         _wissetty_log info "$Bold$($Name.ToUpperInvariant())$Reset ${Gray}is now the active agent"
     }
@@ -41,11 +41,14 @@ function _wissetty_action_default([string]$Name, [string]$Text) {
 
 function _wissetty_dispatch([string]$Line) {
     $action = ''
+    $promptOptions = @()
     if ($Line -cmatch $CommandPattern) {
         $action = $Matches[1]
         $text = $Matches[3]
     } else {
-        $text = $Line.Substring(2)
+        $start, $text = $Line -split ' ', 2
+        # With a dot, the next prompt can follow after the answer
+        if ($start -ceq ':.') { $promptOptions = @('--follow-up') }
     }
 
     # Aliases of agents
@@ -108,7 +111,7 @@ function _wissetty_dispatch([string]$Line) {
         '^(copy)$' { _wissetty_action_copy }
         '^(provider-login|login|provider)$' { _wissetty_action_login $text }
         '^(logout)$' { _wissetty_action_logout $text }
-        default { _wissetty_action_default $action $text }
+        default { _wissetty_action_default $action $text $promptOptions }
     }
 }
 

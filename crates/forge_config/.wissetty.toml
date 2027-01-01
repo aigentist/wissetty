@@ -35,6 +35,7 @@ agent_view = false
 acp = false
 tool_layout = false
 paste_image = false
+follow_up = false
 currency_symbol = "$"
 currency_conversion_rate = 1.0
 subagents = true

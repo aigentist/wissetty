@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use forge_api::Environment;
 
 use crate::editor::{ForgeEditor, LongPastes, ReadResult};
-use crate::live_input::prefixed_message;
+use crate::live_input::{LiveInput, prefixed_message};
 use crate::model::{AppCommand, ForgeCommandManager};
 use crate::prompt::ForgePrompt;
 
@@ -77,10 +77,66 @@ impl Console {
         }
     }
 
+    /// Waits for a follow-up prompt below an answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the terminal cannot be read
+    pub fn follow_up(&self) -> anyhow::Result<FollowUp> {
+        let mut editor = self.editor.lock().unwrap();
+        loop {
+            let input = editor.follow_up()?;
+            let result = read_follow_up(&mut editor.pastes(), input);
+            match result {
+                Some(FollowUp::Command(text)) => {
+                    editor.set_buffer(text.clone());
+                    return Ok(FollowUp::Command(text));
+                }
+                Some(result) => return Ok(result),
+                None => continue,
+            }
+        }
+    }
+
     /// Sets the buffer content for the next prompt
     pub fn set_buffer(&self, content: String) {
         let mut editor = self.editor.lock().unwrap();
         editor.set_buffer(content);
+    }
+}
+
+/// What the user wrote in the line for a follow-up prompt.
+#[derive(Debug, PartialEq)]
+pub enum FollowUp {
+    /// The next prompt
+    Prompt(String),
+    /// A command, which does not run here
+    Command(String),
+    /// The user ended the program
+    End,
+}
+
+/// Returns the meaning of a follow-up line, or nothing if it has no text.
+fn read_follow_up(pastes: &mut LongPastes, input: ReadResult) -> Option<FollowUp> {
+    // Pasted text must not decide whether a line is a command
+    let (line, text) = match input {
+        ReadResult::Exit => return Some(FollowUp::End),
+        ReadResult::Continue | ReadResult::Empty => return None,
+        ReadResult::Message(text) => return Some(FollowUp::Prompt(text)),
+        ReadResult::Success(text) => (text.clone(), text),
+        ReadResult::Pasted { line, text } => (line, text),
+    };
+    match LiveInput::parse(&line) {
+        LiveInput::Empty => None,
+        LiveInput::Command => Some(FollowUp::Command(text)),
+        LiveInput::Message(message) => {
+            if line == text {
+                return Some(FollowUp::Prompt(message));
+            }
+            let prompt = pastes.wrap(&message);
+            pastes.remember_message(&text, prompt.clone());
+            Some(FollowUp::Prompt(prompt))
+        }
     }
 }
 
@@ -122,6 +178,49 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn test_read_follow_up() {
+        // Long enough for a placeholder
+        let pasted = ["/one"; 12].join("\n");
+        let mut fixture = LongPastes::default();
+        let shown = fixture.add(pasted.clone());
+        let lines = [
+            "  ",
+            ":",
+            "go on",
+            ": go on",
+            ": :new",
+            ":new",
+            "/compact",
+            "!ls",
+            shown.as_str(),
+            &format!(": {shown}"),
+            &format!(":new {shown}"),
+        ];
+
+        let actual = lines.map(|line| {
+            let input = fixture.read(line);
+            read_follow_up(&mut fixture, input)
+        });
+
+        let prompt = |text: &str| Some(FollowUp::Prompt(text.to_string()));
+        let command = |text: &str| Some(FollowUp::Command(text.to_string()));
+        let expected = [
+            None,
+            None,
+            prompt("go on"),
+            prompt("go on"),
+            prompt(":new"),
+            command(":new"),
+            command("/compact"),
+            command("!ls"),
+            prompt(&pasted),
+            prompt(&pasted),
+            command(&format!(":new {pasted}")),
+        ];
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn test_parse_pasted_keeps_the_text() {

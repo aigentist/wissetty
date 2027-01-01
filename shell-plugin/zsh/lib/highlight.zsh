@@ -12,10 +12,11 @@ typeset -ga ZSH_HIGHLIGHT_HIGHLIGHTERS
 # Style tagged files
 ZSH_HIGHLIGHT_PATTERNS+=('@\[[^]]#\]' 'fg=cyan,bold')
 
-# Highlight colon + command name (supports letters, numbers, hyphens, underscores) in yellow
-ZSH_HIGHLIGHT_PATTERNS+=('(#s):[a-zA-Z0-9_-]#' 'fg=yellow,bold')
+# Highlight colon + command name (supports letters, numbers, hyphens, underscores)
+# or a dot in yellow
+ZSH_HIGHLIGHT_PATTERNS+=('(#s):(.|[a-zA-Z0-9_-]#)' 'fg=yellow,bold')
 
 # Highlight everything after the command name + space in white
-ZSH_HIGHLIGHT_PATTERNS+=('(#s):[a-zA-Z0-9_-]# [[:graph:]]*' 'fg=white')
+ZSH_HIGHLIGHT_PATTERNS+=('(#s):(.|[a-zA-Z0-9_-]#) [[:graph:]]*' 'fg=white')
 
 ZSH_HIGHLIGHT_HIGHLIGHTERS+=(pattern)

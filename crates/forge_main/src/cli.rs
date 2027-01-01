@@ -24,6 +24,13 @@ pub struct Cli {
     #[arg(long, short = 'p', allow_hyphen_values = true)]
     pub prompt: Option<String>,
 
+    /// Open a line for the next prompt after the answer, until ESC ends it.
+    ///
+    /// Needs a terminal and the experimental setting `follow_up`. Otherwise the
+    /// program ends after the answer.
+    #[arg(long, requires = "prompt")]
+    pub follow_up: bool,
+
     /// Piped input from stdin (populated internally)
     ///
     /// This field is automatically populated when content is piped to wissetty

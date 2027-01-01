@@ -51,7 +51,7 @@ use crate::error::UIError;
 use crate::experiments::experiment_rows;
 use crate::info::{Info, format_path_for_display};
 use crate::inline_image::{Canvas, ImageSupport};
-use crate::input::Console;
+use crate::input::{Console, FollowUp};
 use crate::key_listener::KeyListener;
 use crate::live_input::ask_for_message;
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
@@ -62,6 +62,7 @@ use crate::shell::{SetupOptions, Shell, ShellRPrompt, ShellSpec, nerd_font_enabl
 use crate::state::UIState;
 use crate::status_line::StatusLine;
 use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_width};
+use crate::terminal_input::{discard_typed_keys, is_terminal};
 use crate::title_display::TitleDisplayExt;
 use crate::tool_layout::ToolLayout;
 use crate::tools_display::format_tools;
@@ -376,6 +377,10 @@ fn mcp_toggle_rows(config: &forge_domain::McpConfig) -> Vec<SelectRow> {
         .collect()
 }
 
+const FOLLOW_UP_OFF: &str =
+    "The line for the next prompt is off. Turn on \"Follow-up prompts\" with :experiments";
+const FOLLOW_UP_COMMAND: &str = "Commands do not run here. Press ESC to end first, or put \": \" in front of the text to send it as a prompt";
+
 /// Why Wissetty does not use a server that only an unaccepted project file
 /// defines
 const PROJECT_NOT_ACCEPTED: &str = "project file not accepted";
@@ -478,6 +483,8 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Agent of the command line until it is applied. Later messages must not
     /// undo a switch to another agent.
     startup_agent: Option<AgentId>,
+    /// Whether a line for the next prompt opens below the answer.
+    is_follow_up: bool,
     spinner: SharedSpinner<A>,
     config: ForgeConfig,
     /// Messages for the running turn. They are kept here so that they can be
@@ -776,7 +783,13 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     /// * `f` - Factory closure invoked once at startup and again on each `/new`
     ///   command; receives the latest [`ForgeConfig`] so that config changes
     ///   from `wissetty config set` are reflected in new conversations
-    pub fn init(cli: Cli, config: ForgeConfig, f: F) -> Result<Self> {
+    pub fn init(cli: Cli, mut config: ForgeConfig, f: F) -> Result<Self> {
+        let is_follow_up = cli.follow_up && config.follow_up && is_terminal();
+        if is_follow_up {
+            // The result of a fork would change the start of the next request
+            // and so invalidate the prompt cache
+            config.fork_subagent = false;
+        }
         // Parse CLI arguments first to get flags
         let api = Arc::new(f(config.clone())?);
         let env = api.environment();
@@ -793,6 +806,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 command.clone(),
             ),
             startup_agent: cli.agent.clone(),
+            is_follow_up,
             cli,
             command,
             spinner,
@@ -897,22 +911,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         // Handle direct prompt or piped input if provided (raw text messages)
         let input = self.cli.prompt.clone().or(self.cli.piped_input.clone());
         if let Some(input) = input {
-            self.spinner.start(None)?;
-            tokio::select! {
-                // The query for images blocks, so Ctrl+C must be watched before
-                biased;
-                _ = tokio::signal::ctrl_c() => {
-                    tracing::info!("User interrupted operation with Ctrl+C");
-                    self.spinner.reset();
-                    self.show_deferred().await?;
-                    self.show_undelivered()?;
-                    return Ok(());
-                }
-                result = self.on_message(Some(input)) => {
-                    result?;
-                }
-            }
-            return Ok(());
+            return self.answer_prompts(input).await;
         }
 
         // Get initial input from prompt
@@ -963,6 +962,71 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             // Centralized prompt call at the end of the loop
             command = self.prompt().await;
         }
+    }
+
+    /// Runs the prompt of the command line and, if the user asked for it, the
+    /// prompts that they write after the answer.
+    async fn answer_prompts(&mut self, input: String) -> Result<()> {
+        let mut result = self.answer_prompt(input, false).await;
+        if !self.is_follow_up {
+            if self.cli.follow_up && !self.config.follow_up && is_terminal() {
+                self.writeln_title(TitleFormat::warning(FOLLOW_UP_OFF))?;
+            }
+            return result;
+        }
+        loop {
+            self.spinner.stop(None)?;
+            if let Err(error) = result {
+                tracing::error!(error = ?error);
+                self.writeln_to_stderr(
+                    TitleFormat::error(format!("{error:?}"))
+                        .display()
+                        .to_string(),
+                )?;
+            }
+            // Enter during the work must not send a prompt
+            discard_typed_keys();
+            let input = loop {
+                match self.console.follow_up()? {
+                    FollowUp::Prompt(text) => break text,
+                    FollowUp::Command(_) => {
+                        self.writeln_title(TitleFormat::warning(FOLLOW_UP_COMMAND))?
+                    }
+                    FollowUp::End => return Ok(()),
+                }
+            };
+            result = self.answer_prompt(input, true).await;
+        }
+    }
+
+    /// Runs one prompt until the answer is complete or the user presses Ctrl+C.
+    async fn answer_prompt(&mut self, input: String, is_follow_up: bool) -> Result<()> {
+        self.spinner.start(None)?;
+        tokio::select! {
+            // The query for images blocks, so Ctrl+C must be watched before
+            biased;
+            _ = tokio::signal::ctrl_c() => {
+                tracing::info!("User interrupted operation with Ctrl+C");
+                self.spinner.reset();
+                self.show_deferred().await?;
+                self.show_undelivered()
+            }
+            result = async {
+                if is_follow_up {
+                    self.on_follow_up(input).await
+                } else {
+                    self.on_message(Some(input)).await
+                }
+            } => result,
+        }
+    }
+
+    /// Sends a follow-up prompt. Piped text and the output of the terminal
+    /// belong to the first prompt only.
+    async fn on_follow_up(&mut self, input: String) -> Result<()> {
+        let conversation_id = self.init_conversation().await?;
+        self.on_chat(ChatRequest::new(Event::new(input), conversation_id))
+            .await
     }
 
     // Improve startup time by hydrating caches

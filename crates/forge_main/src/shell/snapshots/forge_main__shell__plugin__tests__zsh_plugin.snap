@@ -619,7 +619,7 @@ function forge-bracketed-paste() {
         if [[ -n "$left" && "$formatted" != "$pasted" && "$formatted" == "$_WISSETTY_PASTE_START$number,"* ]]; then
             _WISSETTY_PASTES+=("$formatted")
             _WISSETTY_PASTE_TEXTS+=("$pasted")
-            [[ "$left" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*)?$" ]] && left+=" "
+            [[ "$left" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*|\\.)?$" ]] && left+=" "
             LBUFFER="$left$formatted"
         elif [[ -n "$formatted" && ( -z "$left" || "$left" == *[[:space:]\]] ) ]]; then
             [[ -z "$RBUFFER" ]] || formatted+="${pasted##*[^$'\n']}"
@@ -654,9 +654,9 @@ function forge-edit-line() {
     local original_buffer="$BUFFER" original_cursor=$CURSOR
     local input_text="$BUFFER" prefix=":" REPLY
     local match mbegin mend
-    if [[ "$BUFFER" =~ "^(:[a-zA-Z][a-zA-Z0-9_-]*)( (.*))?$" ]]; then
+    if [[ "$BUFFER" =~ "^(:([a-zA-Z][a-zA-Z0-9_-]*|\\.))( (.*))?$" ]]; then
         prefix="${match[1]}"
-        input_text="${match[3]}"
+        input_text="${match[4]}"
         [[ "$prefix" == (:edit|:ed) ]] && prefix=":"
     elif [[ "$BUFFER" == :* ]]; then
         input_text="${${BUFFER#:}# }"
@@ -827,6 +827,7 @@ fi
 function _forge_action_default() {
     local user_action="$1"
     local input_text="$2"
+    local -a prompt_options=("${@:3}")
     local command_type=""
     if [[ -n "$user_action" ]]; then
         local commands_list=$(_forge_get_commands)
@@ -874,12 +875,13 @@ function _forge_action_default() {
     if [[ -n "$user_action" ]]; then
         _WISSETTY_ACTIVE_AGENT="$user_action"
     fi
-    _forge_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID"
+    _forge_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID" "${prompt_options[@]}"
 }
 function forge-accept-line() {
     local original_buffer="$BUFFER" REPLY
     local user_action=""
     local input_text=""
+    local -a prompt_options
     if [[ "$BUFFER" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*)( (.*))?$" ]]; then
         user_action="${match[1]}"
         if [[ -n "${match[2]}" ]]; then
@@ -887,9 +889,10 @@ function forge-accept-line() {
         else
             input_text=""
         fi
-    elif [[ "$BUFFER" =~ "^: (.*)$" ]]; then
+    elif [[ "$BUFFER" =~ "^:(\\.?) (.*)$" ]]; then
         user_action=""
-        input_text="${match[1]}"
+        input_text="${match[2]}"
+        [[ -z "${match[1]}" ]] || prompt_options=(--follow-up)
     else
         zle accept-line
         return
@@ -1068,7 +1071,7 @@ function forge-accept-line() {
             _forge_action_logout "$input_text"
         ;;
         *)
-            _forge_action_default "$user_action" "$input_text"
+            _forge_action_default "$user_action" "$input_text" "${prompt_options[@]}"
         ;;
     esac
     local action_status=$?
@@ -1204,8 +1207,8 @@ function _forge_log() {
 typeset -gA ZSH_HIGHLIGHT_PATTERNS
 typeset -ga ZSH_HIGHLIGHT_HIGHLIGHTERS
 ZSH_HIGHLIGHT_PATTERNS+=('@\[[^]]#\]' 'fg=cyan,bold')
-ZSH_HIGHLIGHT_PATTERNS+=('(#s):[a-zA-Z0-9_-]#' 'fg=yellow,bold')
-ZSH_HIGHLIGHT_PATTERNS+=('(#s):[a-zA-Z0-9_-]# [[:graph:]]*' 'fg=white')
+ZSH_HIGHLIGHT_PATTERNS+=('(#s):(.|[a-zA-Z0-9_-]#)' 'fg=yellow,bold')
+ZSH_HIGHLIGHT_PATTERNS+=('(#s):(.|[a-zA-Z0-9_-]#) [[:graph:]]*' 'fg=white')
 ZSH_HIGHLIGHT_HIGHLIGHTERS+=(pattern)
 function wissetty_prompt_info() {
     local forge_bin="${_WISSETTY_BIN:-${WISSETTY_BIN:-wissetty}}"

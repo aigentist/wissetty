@@ -22,25 +22,25 @@ Known limits:
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: all tasks
+- Next: open the pull request and remove this plan
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Add the experiment `follow_up` to `crates/forge_domain/src/experiment.rs`, `crates/forge_config/src/config.rs`, `crates/forge_config/.wissetty.toml` and the schema. Check: a test in `crates/forge_config/src/reader.rs`.
-- [ ] 2. Add the follow-up line to `crates/forge_main/src/editor.rs` and `input.rs`.
+- [x] 1. Add the experiment `follow_up` to `crates/forge_domain/src/experiment.rs`, `crates/forge_config/src/config.rs`, `crates/forge_config/.wissetty.toml` and the schema. Check: a test in `crates/forge_config/src/reader.rs`.
+- [x] 2. Add the follow-up line to `crates/forge_main/src/editor.rs` and `input.rs`.
   - ESC ends in an empty line and clears a line with text. Ctrl+C clears the text, Ctrl+D and Enter in an empty line do nothing.
   - `text` and `: text` are prompts. `:command`, `/command` and `!command` stay in the line and show a hint.
   - Check: unit tests for the keys and the meaning of a line.
-- [ ] 3. Add `--follow-up` to `crates/forge_main/src/cli.rs` and the loop to `run_inner` in `ui.rs`. Depends on 1 and 2.
+- [x] 3. Add `--follow-up` to `crates/forge_main/src/cli.rs` and the loop to `run_inner` in `ui.rs`. Depends on 1 and 2.
   - An error or Ctrl+C ends the turn and opens the line. Keys typed during the turn are discarded before the line opens.
   - A follow-up has neither piped text nor terminal output.
   - Forks are off, because their result would change the start of the next request.
   - Without a terminal the flag changes nothing. With the experiment off a note tells how to turn it on.
-- [ ] 4. Add `:. text` to the plugins for ZSH, Bash with ble.sh and PowerShell in `shell-plugin/`: dispatch, highlighting, paste and `:edit`. Depends on 3. Check: the tests in `crates/forge_main/tests/`.
-- [ ] 5. Test in a real terminal in `crates/forge_main/tests/follow_up.rs`: same conversation, ESC, Ctrl+C, Ctrl+D, Enter during the turn, an error, no forks and the experiment off. Depends on 4.
-- [ ] 6. Document it in `docs/experimental/follow-up.md`, its `README.md`, `docs/cli.md`, `docs/configuration.md` and the pages of the shells. Depends on 3 and 4. Check: `crates/forge_ci/tests/docs.rs`.
+- [x] 4. Add `:. text` to the plugins for ZSH, Bash with ble.sh and PowerShell in `shell-plugin/`: dispatch, highlighting, paste and `:edit`. Depends on 3. Check: the tests in `crates/forge_main/tests/`.
+- [x] 5. Test in a real terminal in `crates/forge_main/tests/follow_up.rs`: same conversation, ESC, Ctrl+C, Ctrl+D, Enter during the turn, an error, no forks and the experiment off. Depends on 4.
+- [x] 6. Document it in `docs/experimental/follow-up.md`, its `README.md`, `docs/cli.md`, `docs/configuration.md` and the pages of the shells. Depends on 3 and 4. Check: `crates/forge_ci/tests/docs.rs`.
 
 ## Verification Criteria
 

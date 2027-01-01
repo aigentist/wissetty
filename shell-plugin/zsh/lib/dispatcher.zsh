@@ -10,6 +10,8 @@
 function _forge_action_default() {
     local user_action="$1"
     local input_text="$2"
+    # Further arguments are options of the prompt
+    local -a prompt_options=("${@:3}")
     local command_type=""
     
     # Validate that the command exists in show-commands (if user_action is provided)
@@ -80,7 +82,7 @@ function _forge_action_default() {
     fi
     
     # Execute the wissetty command directly with proper escaping
-    _forge_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID"
+    _forge_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID" "${prompt_options[@]}"
 }
 
 function forge-accept-line() {
@@ -90,7 +92,8 @@ function forge-accept-line() {
     # Parse the buffer first in parent shell context to avoid subshell issues
     local user_action=""
     local input_text=""
-    
+    local -a prompt_options
+
     # Check if the line starts with any of the supported patterns
     if [[ "$BUFFER" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*)( (.*))?$" ]]; then
         # Action with or without parameters: :foo or :foo bar baz
@@ -101,10 +104,12 @@ function forge-accept-line() {
         else
             input_text=""
         fi
-    elif [[ "$BUFFER" =~ "^: (.*)$" ]]; then
+    elif [[ "$BUFFER" =~ "^:(\\.?) (.*)$" ]]; then
         # Default action with parameters: : something
         user_action=""
-        input_text="${match[1]}"
+        input_text="${match[2]}"
+        # With a dot, the next prompt can follow after the answer
+        [[ -z "${match[1]}" ]] || prompt_options=(--follow-up)
     else
         # For non-:commands, use normal accept-line
         zle accept-line
@@ -315,7 +320,7 @@ function forge-accept-line() {
             _forge_action_logout "$input_text"
         ;;
         *)
-            _forge_action_default "$user_action" "$input_text"
+            _forge_action_default "$user_action" "$input_text" "${prompt_options[@]}"
         ;;
     esac
     

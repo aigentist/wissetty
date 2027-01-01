@@ -442,6 +442,9 @@ fn test_every_action_calls_wissetty() {
     }
     for line in [
         ":new hello",
+        ":. go  on",
+        ": . text",
+        ":.text",
         ":info",
         ":dump html",
         ":dump --html",
@@ -472,6 +475,8 @@ fn test_every_action_calls_wissetty() {
     let expected = [
         "conversation new",
         "-p hello --cid id-1",
+        "-p go  on --cid id-1 --follow-up",
+        "-p . text --cid id-1",
         "info --cid id-1",
         "conversation dump id-1 --html",
         "conversation dump id-1 --html",

@@ -576,7 +576,7 @@ if ($env:WISSETTY_BIN) {
     $script:Executable = $env:FORGE_BIN
 }
 $script:MaxCommitDiff = _wissetty_setting MAX_COMMIT_DIFF 100000
-$script:LinePattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?| .*)\z'
+$script:LinePattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?|\.? .*)\z'
 $script:CommandPattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*)( (.*))?\z'
 $script:CommandPrefixPattern = '^:([a-zA-Z][a-zA-Z0-9_-]*)?\z'
 $script:Commands = ''
@@ -632,7 +632,7 @@ function _wissetty_context_variables {
 function _wissetty_ensure_conversation {
     if (-not $ConversationId) { $script:ConversationId = _wissetty_query conversation, new }
 }
-function _wissetty_action_default([string]$Name, [string]$Text) {
+function _wissetty_action_default([string]$Name, [string]$Text, [string[]]$PromptOptions = @()) {
     $type = ''
     if ($Name) {
         _wissetty_load_commands
@@ -658,18 +658,20 @@ function _wissetty_action_default([string]$Name, [string]$Text) {
     }
     if ($Text) {
         _wissetty_ensure_conversation
-        _wissetty_exec '-p', $Text, '--cid', $ConversationId
+        _wissetty_exec (@('-p', $Text, '--cid', $ConversationId) + $PromptOptions)
     } elseif ($Name) {
         _wissetty_log info "$Bold$($Name.ToUpperInvariant())$Reset ${Gray}is now the active agent"
     }
 }
 function _wissetty_dispatch([string]$Line) {
     $action = ''
+    $promptOptions = @()
     if ($Line -cmatch $CommandPattern) {
         $action = $Matches[1]
         $text = $Matches[3]
     } else {
-        $text = $Line.Substring(2)
+        $start, $text = $Line -split ' ', 2
+        if ($start -ceq ':.') { $promptOptions = @('--follow-up') }
     }
     switch -CaseSensitive -Regex ($action) {
         '^(ask)$' { $action = 'sage' }
@@ -726,7 +728,7 @@ function _wissetty_dispatch([string]$Line) {
         '^(copy)$' { _wissetty_action_copy }
         '^(provider-login|login|provider)$' { _wissetty_action_login $text }
         '^(logout)$' { _wissetty_action_logout $text }
-        default { _wissetty_action_default $action $text }
+        default { _wissetty_action_default $action $text $promptOptions }
     }
 }
 function Invoke-WissettyLine {

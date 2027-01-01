@@ -18,6 +18,8 @@ _wissetty_ensure_conversation() {
 _wissetty_action_default() {
     local user_action="$1"
     local input_text="$2"
+    # Further arguments are options of the prompt
+    local prompt_options=("${@:3}")
     local command_type="" name type rest
 
     if [[ -n "$user_action" ]]; then
@@ -63,12 +65,12 @@ _wissetty_action_default() {
     if [[ -n "$user_action" ]]; then
         _WISSETTY_ACTIVE_AGENT="$user_action"
     fi
-    _wissetty_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID"
+    _wissetty_exec_interactive -p "$input_text" --cid "$_WISSETTY_CONVERSATION_ID" "${prompt_options[@]}"
 }
 
 # Runs the action for a line that matches _WISSETTY_LINE_PATTERN
 _wissetty_dispatch() {
-    local user_action="" input_text="" IFS=$' \t\n'
+    local user_action="" input_text="" prompt_options=() IFS=$' \t\n'
 
     if [[ "$1" =~ $_WISSETTY_COMMAND_PATTERN ]]; then
         # Action with or without parameters: :foo or :foo bar baz
@@ -76,7 +78,9 @@ _wissetty_dispatch() {
         input_text="${BASH_REMATCH[3]}"
     elif [[ "$1" =~ $_WISSETTY_PROMPT_PATTERN ]]; then
         # Default action with parameters: : something
-        input_text="${BASH_REMATCH[1]}"
+        input_text="${BASH_REMATCH[2]}"
+        # With a dot, the next prompt can follow after the answer
+        [[ -z "${BASH_REMATCH[1]}" ]] || prompt_options=(--follow-up)
     else
         return 0
     fi
@@ -237,7 +241,7 @@ _wissetty_dispatch() {
             _wissetty_action_logout "$input_text"
         ;;
         *)
-            _wissetty_action_default "$user_action" "$input_text"
+            _wissetty_action_default "$user_action" "$input_text" "${prompt_options[@]}"
         ;;
     esac
 }

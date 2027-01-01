@@ -19,8 +19,9 @@ if ($env:WISSETTY_BIN) {
 }
 $script:MaxCommitDiff = _wissetty_setting MAX_COMMIT_DIFF 100000
 
-# Lines that belong to wissetty: `:command`, `:command text` and `: text`
-$script:LinePattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?| .*)\z'
+# Lines that belong to wissetty: `:command`, `:command text`, `: text` and
+# `:. text`
+$script:LinePattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?|\.? .*)\z'
 $script:CommandPattern = '(?s)^:([a-zA-Z][a-zA-Z0-9_-]*)( (.*))?\z'
 $script:CommandPrefixPattern = '^:([a-zA-Z][a-zA-Z0-9_-]*)?\z'
 

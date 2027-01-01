@@ -4,16 +4,21 @@ const DESCRIPTION: &str =
     "The agent waits while this input is open. Enter sends the message, Ctrl+C closes the input.";
 const COMMAND_HINT: &str = "Commands do not run while the agent works. To send this text as a message, put \": \" in front of it.";
 
-/// Meaning of a text that the user wrote while the agent works.
+/// Meaning of a text that the user wrote where commands do not run: while the
+/// agent works or as a follow-up prompt.
 #[derive(Debug, PartialEq)]
-enum LiveInput {
+pub enum LiveInput {
+    /// No text
     Empty,
+    /// A text for the agent
     Message(String),
+    /// A command, which does not run here
     Command,
 }
 
 impl LiveInput {
-    fn parse(text: &str) -> Self {
+    /// Reads a line of the user.
+    pub fn parse(text: &str) -> Self {
         let text = text.trim();
         if text.is_empty() || text == ":" {
             Self::Empty

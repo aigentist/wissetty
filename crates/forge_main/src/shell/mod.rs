@@ -155,6 +155,7 @@ mod tests {
                             .trim_start_matches("_wissetty_action_")
                             .replace("$text", "\"$input_text\"")
                             .replace("$action", "\"$user_action\"")
+                            .replace("$promptOptions", "\"${prompt_options[@]}\"")
                             .replace('\'', "\"");
                         (names.replace("default", "*"), target)
                     })

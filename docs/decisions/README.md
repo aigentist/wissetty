@@ -48,6 +48,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0042 | 2027-01-01 | [The result of a subagent names its session in the text](0042-2027-01-01-resumed-subagents.md) | in force | [#443](https://github.com/aigentist/wissetty/issues/443) |
 | 0043 | 2027-01-01 | [A conversation keeps the list of files from its start](0043-2027-01-01-stable-file-list.md) | in force | [#444](https://github.com/aigentist/wissetty/issues/444) |
 | 0044 | 2026-12-31 | [Alt+V attaches the image of the clipboard, as an experiment](0044-2026-12-31-paste-image.md) | in force | [#386](https://github.com/aigentist/wissetty/issues/386) |
+| 0045 | 2027-01-01 | [Follow-up prompts run in the same process until ESC](0045-2027-01-01-follow-up-prompts.md) | in force | [#445](https://github.com/aigentist/wissetty/issues/445) |
 
 ## Add a record
 

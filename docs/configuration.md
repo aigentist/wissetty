@@ -91,6 +91,7 @@ max_attempts = 5
 | `acp` | `false` | [Experimental](experimental/README.md): use Wissetty [in the chat of an editor](experimental/acp.md) with `wissetty acp` |
 | `tool_layout` | `false` | [Experimental](experimental/README.md): [clear headers](experimental/tool-layout.md) for tools and agents, with their output below |
 | `paste_image` | `false` | [Experimental](experimental/README.md): Alt+V attaches the [image of the clipboard](experimental/paste-image.md) |
+| `follow_up` | `false` | [Experimental](experimental/README.md): [write the next prompt](experimental/follow-up.md) below the answer of a `:.` prompt |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |
 | `use_forge_committer` | `true` | Set Wissetty as the committer in `wissetty commit` |

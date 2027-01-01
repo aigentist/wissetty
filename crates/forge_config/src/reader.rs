@@ -582,6 +582,28 @@ mod tests {
     }
 
     #[test]
+    fn test_follow_up_is_off_until_the_variable_turns_it_on() {
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .build()
+                .unwrap()
+                .follow_up
+        };
+        let without = {
+            let _guard = EnvGuard::set_and_remove(&[], &["WISSETTY_FOLLOW_UP"]);
+            read()
+        };
+        let _guard = EnvGuard::set(&[("WISSETTY_FOLLOW_UP", "true")]);
+
+        let actual = [without, read()];
+
+        let expected = [false, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_acp_is_off_until_the_variable_turns_it_on() {
         let read = || {
             ConfigReader::default()

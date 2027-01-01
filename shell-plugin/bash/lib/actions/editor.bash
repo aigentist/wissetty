@@ -3,16 +3,16 @@
 # Editor and command suggestion action handlers
 
 # Action handler: Open external editor for command composition
-# An editor key passes the whole line in _WISSETTY_EDIT_LINE. A `:command` before
-# the text is kept out of the editor and put back afterwards.
+# An editor key passes the whole line in _WISSETTY_EDIT_LINE. A `:command` or `:.`
+# before the text is kept out of the editor and put back afterwards.
 _wissetty_action_editor() {
     local initial_text="$1" line="$_WISSETTY_EDIT_LINE" prefix=":"
     local directory=".wissetty" file content editor_status
 
     _WISSETTY_EDIT_LINE=""
-    if [[ "$line" =~ ^(:[a-zA-Z][a-zA-Z0-9_-]*)(\ (.*))?$ ]]; then
+    if [[ "$line" =~ ^(:([a-zA-Z][a-zA-Z0-9_-]*|\.))(\ (.*))?$ ]]; then
         prefix="${BASH_REMATCH[1]}"
-        initial_text="${BASH_REMATCH[3]}"
+        initial_text="${BASH_REMATCH[4]}"
         # With `:edit` in front, Enter would open the editor again
         [[ "$prefix" != :edit && "$prefix" != :ed ]] || prefix=":"
     elif [[ -n "$line" ]]; then
