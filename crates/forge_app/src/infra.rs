@@ -345,6 +345,29 @@ pub trait WalkerInfra: Send + Sync {
     async fn walk(&self, config: Walker) -> anyhow::Result<Vec<WalkedFile>>;
 }
 
+/// Reads many files in parallel
+#[async_trait::async_trait]
+pub trait FileVisitorInfra: Send + Sync {
+    /// Visits a file, or all files of a directory except hidden and ignored
+    /// ones, on several threads. Returns what the visitors return, in no fixed
+    /// order. When the returned future is dropped, the visit stops, also within
+    /// a file.
+    ///
+    /// # Arguments
+    /// * `path` - The file or directory
+    /// * `new_visitor` - Creates the visitor of each thread. A visitor gets the
+    ///   path of a file and its content. The file is opened at the first read,
+    ///   so an error of opening it is returned there.
+    ///
+    /// # Errors
+    /// Returns an error if a visitor panics.
+    async fn visit_files<T, V, N>(&self, path: PathBuf, new_visitor: N) -> anyhow::Result<Vec<T>>
+    where
+        T: Send + 'static,
+        V: FnMut(&Path, &mut dyn std::io::Read) -> Option<T> + Send + 'static,
+        N: Fn() -> V + Send + 'static;
+}
+
 /// HTTP service trait for making HTTP requests
 #[async_trait::async_trait]
 pub trait HttpInfra: Send + Sync + 'static {

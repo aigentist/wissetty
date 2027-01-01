@@ -45,6 +45,7 @@ http.workspace = true
 infer.workspace = true
 
 [dev-dependencies]
+forge_walker.workspace = true
 derive_setters.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
 pretty_assertions.workspace = true

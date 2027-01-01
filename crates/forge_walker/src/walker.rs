@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
@@ -47,6 +47,17 @@ pub struct Walker {
     /// When `true` (the default), dotfiles are excluded from results.
     /// Set to `false` to include them, matching `fd --hidden`.
     hidden: bool,
+}
+
+/// Creates the walk of a path that leaves out hidden and ignored files
+pub(crate) fn walk_builder(path: &Path) -> WalkBuilder {
+    let mut builder = WalkBuilder::new(path);
+    builder
+        .standard_filters(true) // use standard ignore filters.
+        .require_git(false)
+        // Always exclude the `.git` directory, matching `fd --exclude .git`.
+        .filter_entry(|entry| entry.file_name() != ".git");
+    builder
 }
 
 const DEFAULT_MAX_FILE_SIZE: u64 = 1024 * 1024; // 1MB
@@ -134,18 +145,11 @@ impl Walker {
         let skip_binary = self.skip_binary;
 
         // TODO: Convert to async and return a stream
-        let walk_parallel = WalkBuilder::new(&self.cwd)
-            .standard_filters(true) // use standard ignore filters.
+        let walk_parallel = walk_builder(&self.cwd)
             .hidden(self.hidden)
-            .require_git(false)
             .max_depth(Some(self.max_depth))
             // Skip files that exceed size limit
             .max_filesize(Some(self.max_file_size))
-            .filter_entry(|entry| {
-                // Always exclude the `.git` directory, matching `fd --exclude
-                // .git`.
-                entry.file_name() != ".git"
-            })
             .build_parallel();
 
         walk_parallel.run(|| {

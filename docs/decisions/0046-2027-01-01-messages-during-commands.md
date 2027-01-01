@@ -1,4 +1,4 @@
-# 0045: With an experiment, commands give up the terminal for messages
+# 0046: With an experiment, commands give up the terminal for messages
 
 - **Date:** 2027-01-01
 - **Status:** in force
