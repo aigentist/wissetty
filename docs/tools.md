@@ -58,7 +58,7 @@ Without `range` the tool returns the first 2000 lines (`max_read_lines`), and a 
 
 A `read` with a range loads only the requested lines and streams the rest to count them and to checksum the file, so text files of any size can be read this way. A full read keeps a file above the 100 MiB `max_file_size_bytes` in memory, while a range does not.
 
-Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
+Images, for example PNG and JPG, and PDFs are sent to the model as images instead, unless the model is known to accept only text. For a subagent with a `model` of its own, that model decides, not the one of the main agent. Such a file larger than 256 KiB is an error; raise `max_image_size_bytes` to pass it. The tool reads files only, not directories; list a directory with the `shell` tool. [Undo file changes](usage.md#undo-file-changes) explains how to revert what the agent has changed.
 
 Many local servers, such as vLLM, do not say whether a model accepts images. `wissetty list model` then shows `[empty]` in the column for images, and the tool sends them. If the server rejects the image, every later request of the conversation fails too. Declare the model as text-only with `input_modalities = ["text"]` in the [model list of the provider](providers.md#configure-custom-endpoints), and start a new conversation if the error stays.
 

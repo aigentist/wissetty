@@ -28,6 +28,11 @@ pub(crate) type Reply = std::result::Result<Vec<ChatCompletionMessage>, &'static
 #[setters(into)]
 pub(crate) struct Parts {
     agents: Vec<Agent>,
+    /// Agent of the session
+    #[setters(strip_option)]
+    active_agent: Option<AgentId>,
+    /// Models of every provider
+    models: Vec<Model>,
     config: ForgeConfig,
     /// Output of each command
     pieces: Vec<&'static str>,
@@ -358,7 +363,7 @@ impl ProviderService for Parts {
     }
 
     async fn models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
-        Ok(Vec::new())
+        Ok(self.models.clone())
     }
 
     async fn latest_models(&self, _provider: Provider<Url>) -> anyhow::Result<Vec<Model>> {
@@ -626,14 +631,16 @@ impl FsReadService for Parts {
         _start_line: Option<u64>,
         _end_line: Option<u64>,
     ) -> anyhow::Result<ReadOutput> {
-        let content = self
-            .contents
-            .get(Path::new(&path))
-            .context("No such file")?;
-        Ok(ReadOutput {
-            content: crate::services::Content::file(*content),
-            info: FileInfo::new(1, 1, 1, String::new()),
-        })
+        let content = if path.ends_with(".png") {
+            crate::Content::image(Image::new_bytes(vec![1], "image/png"))
+        } else {
+            let content = self
+                .contents
+                .get(Path::new(&path))
+                .context("No such file")?;
+            crate::Content::file(*content)
+        };
+        Ok(ReadOutput { content, info: FileInfo::new(1, 1, 1, String::new()) })
     }
 }
 
@@ -738,7 +745,7 @@ impl ShellService for Parts {
 #[async_trait::async_trait]
 impl AgentRegistry for Parts {
     async fn get_active_agent_id(&self) -> anyhow::Result<Option<AgentId>> {
-        Ok(None)
+        Ok(self.active_agent.clone())
     }
 
     async fn set_active_agent_id(&self, _agent_id: AgentId) -> anyhow::Result<()> {

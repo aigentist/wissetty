@@ -393,11 +393,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             }
 
             // Validate tool modality support before execution
-            // Only resolve the current model when modality validation is
-            // needed.
+            // Only look up the model when modality validation is needed.
             if matches!(&tool_input, ToolCatalog::Read(input) if Self::has_image_extension(&input.file_path))
             {
-                let model = self.get_current_model().await;
+                let model = self.model_of(agent).await;
                 Self::validate_tool_modality(&tool_input, model.as_ref())?;
             }
 
@@ -498,35 +497,45 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
     /// Returns the tools for a chat. Tools of MCP servers that are still
     /// connecting after a short wait are missing.
     ///
+    /// # Arguments
+    /// * `model` - Model of the agent that gets the tools, if it is known. The
+    ///   descriptions depend on it.
+    ///
     /// # Errors
     /// Returns an error if the tools, agents or settings can't be read.
-    pub async fn list(&self) -> anyhow::Result<Vec<ToolDefinition>> {
-        Ok(self.overview(McpWait::Briefly).await?.into())
+    pub async fn list(&self, model: Option<Model>) -> anyhow::Result<Vec<ToolDefinition>> {
+        Ok(self.overview(McpWait::Briefly, model).await?.into())
     }
 
-    /// Gets the model for the currently active agent by looking up the agent
-    /// and fetching its model from the provider's model list.
-    ///
-    /// Returns None if no active agent, agent not found, or model not in
-    /// provider list.
-    async fn get_current_model(&self) -> Option<Model> {
-        let agent_id = self.services.get_active_agent_id().await.ok()??;
-        let agent = self.services.get_agent(&agent_id).await.ok()??;
-        let provider = self.services.get_provider(agent.provider).await.ok()?;
+    /// Returns the model of an agent from the model list of its provider, or
+    /// `None` if the list cannot be read or does not have the model.
+    async fn model_of(&self, agent: &Agent) -> Option<Model> {
+        let provider = self
+            .services
+            .get_provider(agent.provider.clone())
+            .await
+            .ok()?;
         let models = self.services.models(provider).await.ok()?;
         models.iter().find(|m| m.id == agent.model).cloned()
     }
 
-    /// Returns all tools by their origin. Waits until every MCP server is
-    /// connected or has failed.
+    async fn active_model(&self) -> Option<Model> {
+        let agent_id = self.services.get_active_agent_id().await.ok()??;
+        let agent = self.services.get_agent(&agent_id).await.ok()??;
+        self.model_of(&agent).await
+    }
+
+    /// Returns all tools by their origin, described for the active agent. Waits
+    /// until every MCP server is connected or has failed.
     ///
     /// # Errors
     /// Returns an error if the tools, agents or settings can't be read.
     pub async fn tools_overview(&self) -> anyhow::Result<ToolsOverview> {
-        self.overview(McpWait::All).await
+        let model = self.active_model().await;
+        self.overview(McpWait::All, model).await
     }
 
-    async fn overview(&self, wait: McpWait) -> anyhow::Result<ToolsOverview> {
+    async fn overview(&self, wait: McpWait, model: Option<Model>) -> anyhow::Result<ToolsOverview> {
         let mcp_tools = self.services.get_mcp_servers(wait).await?;
         let agent_tools = self.agent_executor.agent_definitions().await?;
 
@@ -534,9 +543,6 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         let mut agents = self.services.get_agents().await?;
 
         let environment = self.services.get_environment();
-
-        // Get current model for dynamic tool descriptions
-        let model = self.get_current_model().await;
 
         // Build TemplateConfig from ForgeConfig for tool description templates
         let config = self.services.get_config()?;
@@ -642,8 +648,8 @@ impl<S> ToolRegistry<S> {
         IMAGE_EXTENSIONS.iter().any(|ext| path_lower.ends_with(ext))
     }
 
-    /// Refuses a tool call that returns an image when the current model is
-    /// known to accept only text. Only the `read` tool can require the image
+    /// Refuses a tool call that returns an image when the model of the caller
+    /// is known to accept only text. Only the `read` tool can require the image
     /// modality. A model that is missing or has no known modalities is allowed.
     ///
     /// # Errors
@@ -689,7 +695,7 @@ mod tests {
     use forge_config::ForgeConfig;
     use forge_domain::{
         Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, ConversationId,
-        Environment, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
+        Environment, InputModality, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
         TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog,
         ToolName,
     };
@@ -700,9 +706,9 @@ mod tests {
     use crate::error::Error;
     use crate::test_services::{Parts, TestServices};
     use crate::tool_registry::{
-        ToolRegistry, call_with_timeout, create_test_agents, denied_output, fork_source,
-        mcp_call_limit, mcp_operation, mcp_title, resumed_session, retain_enabled_tools,
-        tool_call_limit,
+        ToolRegistry, call_with_timeout, create_test_agents, create_test_model, denied_output,
+        fork_source, mcp_call_limit, mcp_operation, mcp_title, resumed_session,
+        retain_enabled_tools, tool_call_limit,
     };
     use crate::{EnvironmentInfra, PolicyDecision, PolicyService};
 
@@ -826,6 +832,11 @@ mod tests {
         assert!(actual);
     }
 
+    fn agent_with_model(id: &str, model: &str) -> Agent {
+        Agent::new(AgentId::new(id), ProviderId::ANTHROPIC, ModelId::new(model))
+            .tools(vec![ToolName::new("read")])
+    }
+
     /// Calls `shell` with a time limit of 5 seconds. Returns the error, if any.
     async fn shell_error(wait: u64, time: u64, context: ToolCallContext) -> Option<String> {
         let agent = Agent::new(
@@ -877,6 +888,37 @@ mod tests {
         .map(|error| error.map(|error| error.contains("Tool 'shell' timed out after 5 seconds")));
 
         let expected = [None, Some(true)];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_model_of_the_caller_decides_about_images() {
+        let text = agent_with_model("text", "text-model");
+        let vision = agent_with_model("vision", "vision-model");
+        let fixture = [(&text, &vision), (&vision, &text)];
+
+        let mut actual = Vec::new();
+        for (active, caller) in fixture {
+            let services = Parts::default()
+                .config(ForgeConfig::default().tool_timeout_secs(5u64))
+                .agents(vec![text.clone(), vision.clone()])
+                .active_agent(active.id.clone())
+                .models(vec![
+                    create_test_model("text-model", vec![InputModality::Text]),
+                    create_test_model(
+                        "vision-model",
+                        vec![InputModality::Text, InputModality::Image],
+                    ),
+                ]);
+            let call = ToolCallFull::new("read").arguments(json!({"file_path": "/project/a.png"}));
+            let context = ToolCallContext::new(Default::default());
+            let result = ToolRegistry::new(Arc::new(TestServices::new(services)))
+                .call(caller, &context, call)
+                .await;
+            actual.push(result.is_error());
+        }
+
+        let expected = vec![false, true];
         assert_eq!(actual, expected);
     }
 

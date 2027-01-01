@@ -476,8 +476,9 @@ mod tests {
 
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Category, ChatCompletionMessage, Compact, Content, FinishReason, OutputDisplay, ProviderId,
-        ThreadId, ToolCallFull, ToolCallId, ToolResult, ToolValue, Usage,
+        Category, ChatCompletionMessage, Compact, Content, FinishReason, InputModality, Model,
+        OutputDisplay, ProviderId, ThreadId, ToolCallFull, ToolCallId, ToolResult, ToolValue,
+        Usage,
     };
     use pretty_assertions::assert_eq;
     use serde_json::json;
@@ -1145,6 +1146,46 @@ mod tests {
             assert_eq!(texts(&actual), texts(&expected));
             assert_eq!(texts(&attached), texts(&expected));
         }
+    }
+
+    #[tokio::test]
+    async fn test_read_is_described_for_the_model_of_the_subagent() {
+        let text = Model::new("text-model").input_modalities(vec![InputModality::Text]);
+        let vision = Model::new("vision-model")
+            .input_modalities(vec![InputModality::Text, InputModality::Image]);
+        let fixture = [(&text, &vision), (&vision, &text)];
+
+        let mut actual = Vec::new();
+        for (main, helper) in fixture {
+            let with_model = |id: AgentId, model: &Model| {
+                agent(id)
+                    .model(model.id.clone())
+                    .tools(vec![ToolName::new("task"), ToolName::new("read")])
+            };
+            let services = TestServices::new(
+                services()
+                    .agents(vec![
+                        with_model(AgentId::WISSETTY, main),
+                        with_model(AgentId::new("helper"), helper),
+                    ])
+                    .active_agent(AgentId::WISSETTY)
+                    .models(vec![text.clone(), vision.clone()])
+                    .replies("main prompt", [task("helper", &["look"]), answer("done")])
+                    .replies("look", [answer("found")]),
+            );
+            run(&services, None).await;
+            let requests = services.requests();
+            let offers_images = requests.iter().map(|request| {
+                let mut tools = request.tools.iter();
+                let read = tools.find(|tool| tool.name == ToolName::new("read"));
+                read.unwrap().description.contains("read images")
+            });
+            actual.push(offers_images.collect::<Vec<_>>());
+        }
+
+        // The main agent, the subagent, and the main agent again
+        let expected = vec![vec![false, true, false], vec![true, false, true]];
+        assert_eq!(actual, expected);
     }
 
     fn layout_services() -> Parts {

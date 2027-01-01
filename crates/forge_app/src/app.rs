@@ -139,7 +139,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let agent = agent.compaction_threshold(selected_model);
 
         // Get system and mcp tool definitions and resolve them for the agent
-        let all_tool_definitions = self.tool_registry.list().await?;
+        let all_tool_definitions = self.tool_registry.list(selected_model.cloned()).await?;
         let tool_resolver = ToolResolver::new(all_tool_definitions);
         let mut tool_definitions: Vec<ToolDefinition> =
             tool_resolver.resolve(&agent).into_iter().cloned().collect();
