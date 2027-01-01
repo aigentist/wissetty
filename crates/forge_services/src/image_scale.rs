@@ -13,6 +13,8 @@ const MAX_SIDE: u32 = 20_000;
 const MAX_MEMORY: u64 = 256 * 1024 * 1024;
 const JPEG_QUALITY: u8 = 85;
 const MAX_ATTEMPTS: usize = 10;
+/// `thumbnail` overflows when one pixel replaces more than 16 million
+const MIN_FACTOR: f64 = 0.001;
 /// Shrinks a little more than estimated, because a smaller picture needs more
 /// bytes for each pixel
 const MARGIN: f64 = 0.95;
@@ -78,6 +80,9 @@ fn scale(content: &[u8], limit: u64) -> anyhow::Result<Vec<u8>> {
             return Ok(jpeg);
         }
         factor *= (limit as f64 / jpeg.len() as f64).sqrt() * MARGIN;
+        if factor < MIN_FACTOR {
+            break;
+        }
     }
     anyhow::bail!("The limit is too low for this image")
 }
@@ -336,6 +341,17 @@ pub mod tests {
 
         let expected = "The limit is too low for this image";
         assert!(actual.ends_with(expected), "{actual}");
+    }
+
+    #[test]
+    fn test_tiny_limit_fails_for_a_photo() {
+        let picture = DynamicImage::new_luma8(4200, 4200);
+        let fixture = file(&picture, ImageFormat::Png);
+
+        let actual = scale(&fixture, 1).unwrap_err().to_string();
+
+        let expected = "The limit is too low for this image";
+        assert_eq!(actual, expected);
     }
 
     fn crc32(content: &[u8]) -> u32 {
