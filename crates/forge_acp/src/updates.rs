@@ -361,7 +361,7 @@ fn collect_answer(subagent: Option<&mut OpenSubagent>, response: ChatResponse) {
     }
 }
 
-fn end_status(is_done: bool) -> ToolCallStatus {
+pub(crate) fn end_status(is_done: bool) -> ToolCallStatus {
     if is_done {
         ToolCallStatus::Completed
     } else {
@@ -374,7 +374,7 @@ fn status(id: ToolCallId, is_done: bool) -> SessionUpdate {
     SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(id, fields))
 }
 
-fn text_content(text: &str) -> Vec<ToolCallContent> {
+pub(crate) fn text_content(text: &str) -> Vec<ToolCallContent> {
     if text.trim().is_empty() {
         return Vec::new();
     }

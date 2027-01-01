@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -1468,7 +1468,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                             let max_conversations = self.config.max_conversations;
                             let conversations =
                                 self.api.get_conversations(Some(max_conversations)).await?;
-                            Self::user_initiated_conversations(conversations)
+                            Conversation::user_initiated(conversations)
                         };
 
                         if !conversations.is_empty()
@@ -3018,7 +3018,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         self.spinner.start(Some("Loading Conversations"))?;
         let max_conversations = self.config.max_conversations;
         let conversations = self.api.get_conversations(Some(max_conversations)).await?;
-        let conversations = Self::user_initiated_conversations(conversations);
+        let conversations = Conversation::user_initiated(conversations);
         self.spinner.stop(None)?;
 
         if conversations.is_empty() {
@@ -3056,7 +3056,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     async fn on_show_conversations(&mut self, porcelain: bool) -> anyhow::Result<()> {
         let max_conversations = self.config.max_conversations;
         let conversations = self.api.get_conversations(Some(max_conversations)).await?;
-        let conversations = Self::user_initiated_conversations(conversations);
+        let conversations = Conversation::user_initiated(conversations);
 
         if conversations.is_empty() {
             return Ok(());
@@ -3108,25 +3108,6 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
 
         Ok(())
-    }
-
-    fn user_initiated_conversations(conversations: Vec<Conversation>) -> Vec<Conversation> {
-        let related_ids: HashSet<ConversationId> = conversations
-            .iter()
-            .flat_map(Conversation::related_conversation_ids)
-            .collect();
-
-        conversations
-            .into_iter()
-            .filter(|conversation| {
-                conversation
-                    .context
-                    .as_ref()
-                    .and_then(|context| context.initiator.as_deref())
-                    .is_none_or(|initiator| initiator == "user")
-                    && !related_ids.contains(&conversation.id)
-            })
-            .collect()
     }
 
     async fn on_command(&mut self, command: AppCommand) -> anyhow::Result<bool> {
@@ -3419,7 +3400,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 .get_conversations(Some(self.config.max_conversations))
                 .await?;
 
-            let conversations = Self::user_initiated_conversations(conversations);
+            let conversations = Conversation::user_initiated(conversations);
 
             if conversations.is_empty() {
                 self.writeln_title(TitleFormat::error("No conversations found."))?;

@@ -9,6 +9,7 @@ license.workspace = true
 agent-client-protocol = { workspace = true, features = ["stdio"] }
 anyhow.workspace = true
 console.workspace = true
+dunce.workspace = true
 forge_api.workspace = true
 forge_domain.workspace = true
 futures.workspace = true

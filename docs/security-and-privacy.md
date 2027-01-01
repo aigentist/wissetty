@@ -13,7 +13,7 @@ Ways to limit the risk:
 - Keep your work in Git and review the changes before you commit.
 - Use `sage` for questions. It has no tools that change files or run commands.
 - Use `--sandbox <name>` to keep changes in a separate Git worktree. This separates files and branches; it does not limit access.
-- With the experimental [agent for editors](experimental/acp.md), your editor starts Wissetty, chooses its directory, can add MCP servers and answers the permission questions. Some editors accept these questions without asking you.
+- With the experimental [agent for editors](experimental/acp.md), your editor starts Wissetty, chooses its directory, can add MCP servers, can read your saved conversations of all directories and answers the permission questions. Some editors accept these questions without asking you.
 - With the experimental [worktree for the agent](experimental/agent-worktree.md), the file tools cannot change your working copy while the agent works in a worktree. Shell commands and MCP tools still can.
 - Turn on [restricted mode](#restricted-mode-and-permission-rules), so that Wissetty asks before it changes files or runs commands.
 - For real isolation, run Wissetty in a container, a virtual machine or a separate user account.
@@ -176,7 +176,7 @@ Everything is stored in the data directory, usually `~/.wissetty`. [Find your co
 | --- | --- |
 | `.credentials.json` | API keys and login tokens, not encrypted. On Linux and macOS readable only by you; on Windows the file gets the permissions of the directory |
 | `.mcp-credentials.json` | Tokens for MCP servers, protected in the same way |
-| `.wissetty.db` | Conversations, including file contents, command output and terminal text the agent saw, and the paths of the directories you worked in. Each [fork](experimental/forks.md) stores its own copy of the conversation |
+| `.wissetty.db` | Conversations, including file contents, command output and terminal text the agent saw, the messages that a compaction replaced by a summary, and the paths of the directories you worked in. Each [fork](experimental/forks.md) stores its own copy of the conversation |
 | `.wissetty_history` | Prompts you typed in the interactive mode |
 | `snapshots/` | Earlier versions of files the agent changed, and markers for files it created, used to undo changes |
 | `pasted-images/` | Images you attached with the experiment [Images from the clipboard](experimental/paste-image.md), protected in the same way as `.credentials.json`. An image older than 7 days is deleted at the next start; if you sent it, it stays in the conversation |
@@ -191,7 +191,7 @@ Protect the data directory and its backups like your SSH keys. Wissetty does not
 
 Do not commit exported conversations (`…-dump.json`, `…-dump.html`) before you have checked them.
 
-Delete a conversation with `wissetty conversation delete <id>`, or with `:conversation-delete` in the shell and `/conversation-delete` in the interactive mode, in the directory it belongs to. The path of that directory stays in the database. Sign out with `wissetty provider logout`. To delete everything, see [Uninstall](getting-started.md#uninstall-and-manage-local-data).
+Delete a conversation with `wissetty conversation delete <id>`, or with `:conversation-delete` in the shell and `/conversation-delete` in the interactive mode, in the directory it belongs to. This also deletes the messages that compactions replaced. The path of that directory stays in the database. Sign out with `wissetty provider logout`. To delete everything, see [Uninstall](getting-started.md#uninstall-and-manage-local-data).
 
 ## Report a vulnerability
 
