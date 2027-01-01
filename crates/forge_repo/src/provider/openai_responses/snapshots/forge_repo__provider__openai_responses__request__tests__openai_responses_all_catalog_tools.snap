@@ -216,7 +216,7 @@ expression: actual.tools
           ]
         },
         "head_limit": {
-          "description": "Limit output to first N entries. Works across all output modes: content\n(limits matches, each with its context lines), files_with_matches\n(limits file paths), count (limits count entries). A long result also\nends at a fixed size when this is unspecified; display_lines shows which\nof the total_lines entries were returned.",
+          "description": "Limit output to first N entries. Works across all output modes: content\n(limits matching lines, each with its context lines), files_with_matches\n(limits file paths), count (limits count entries). A long result also\nends at a fixed size when this is unspecified; display_lines shows which\nof the total_lines entries were returned.",
           "anyOf": [
             {
               "minimum": 0,

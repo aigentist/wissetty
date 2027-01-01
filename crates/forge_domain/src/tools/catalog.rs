@@ -395,7 +395,7 @@ pub struct FSSearch {
     pub file_type: Option<String>,
 
     /// Limit output to first N entries. Works across all output modes: content
-    /// (limits matches, each with its context lines), files_with_matches
+    /// (limits matching lines, each with its context lines), files_with_matches
     /// (limits file paths), count (limits count entries). A long result also
     /// ends at a fixed size when this is unspecified; display_lines shows which
     /// of the total_lines entries were returned.

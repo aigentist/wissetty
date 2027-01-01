@@ -92,12 +92,12 @@ Searches file contents with ripgrep. Parameters:
 - `type`, a file type such as `js`, `py` or `rust`. A file that matches `glob` is searched whatever its type
 - `-i` for a case-insensitive search, `-n` for line numbers, `-B`, `-A` and `-C` for context lines; the last four need `output_mode = "content"`
 - `output_mode`: `files_with_matches`, the default, shows file paths only; `content` shows matching lines; `count` shows match counts per file
-- `head_limit` and `offset` to page through the results. They count files, or matches with `output_mode = "content"`; a match and its context lines count as one
+- `head_limit` and `offset` to page through the results. They count files, or matching lines with `output_mode = "content"`; a matching line and its context lines count as one
 - `multiline` lets a pattern span lines, and `.` match a line break. Without it, `\n` in a pattern is an error
 
 The results are sorted by path. Files that cannot be read are skipped, and the result contains their number as `unreadable_files`.
 
-The result is capped at 1000 files or matches (`max_search_lines`) and 10 KiB (`max_search_result_bytes`). It contains the total number as `total_lines` and the returned range as `display_lines`, so the agent can read on with `offset` or narrow the search.
+The result is capped at 1000 files or matching lines (`max_search_lines`) and 10 KiB (`max_search_result_bytes`). It contains the total number as `total_lines` and the returned range as `display_lines`, so the agent can read on with `offset` or narrow the search.
 
 A line of more than 500 characters is cut around its first match, and the result says how many characters are missing on each side.
 

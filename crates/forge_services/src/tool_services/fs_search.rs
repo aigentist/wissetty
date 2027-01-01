@@ -337,7 +337,6 @@ impl Sink for ContextSink<'_> {
         let line = mat
             .bytes()
             .to_str_lossy()
-            .trim_end()
             .lines()
             .map(|line| shorten_line(line, self.matcher))
             .collect::<Vec<_>>()
@@ -383,18 +382,19 @@ impl Sink for ContextSink<'_> {
 /// Removes the space at the end of a line and cuts a long line around its first
 /// match, because one line of a minified file could fill the whole result
 fn shorten_line(line: &str, matcher: &RegexMatcher) -> String {
-    let line = line.trim_end();
-    let length = line.chars().count();
+    let trimmed = line.trim_end();
+    let length = trimmed.chars().count();
     if length <= MAX_LINE_CHARS {
-        return line.to_string();
+        return trimmed.to_string();
     }
 
+    // The pattern can need the removed space, so search the whole line
     let match_start = matcher
         .find(line.as_bytes())
         .ok()
         .flatten()
         .map_or(0, |found| found.start());
-    let before_match = line
+    let before_match = trimmed
         .char_indices()
         .take_while(|(index, _)| *index < match_start)
         .count();
@@ -407,7 +407,7 @@ fn shorten_line(line: &str, matcher: &RegexMatcher) -> String {
     if cut_before > 0 {
         shortened.push_str(&format!("[{cut_before} chars truncated]..."));
     }
-    shortened.extend(line.chars().skip(cut_before).take(MAX_LINE_CHARS));
+    shortened.extend(trimmed.chars().skip(cut_before).take(MAX_LINE_CHARS));
     if cut_after > 0 {
         shortened.push_str(&format!("...[{cut_after} chars truncated]"));
     }
@@ -1445,6 +1445,30 @@ mod test {
             .map(|(number, line)| found("min.js", number, line))
             .collect();
         let expected = Some(SearchResult { matches, ..Default::default() });
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_long_line_shows_a_match_that_needs_the_space_at_its_end() {
+        let content = format!("{}hit \n", "b".repeat(600));
+        let fixture = fixture_files(&[("a.txt", content.as_bytes())]).unwrap();
+
+        let actual = search(
+            &fixture,
+            FSSearch {
+                pattern: "hit +$".to_string(),
+                output_mode: Some(OutputMode::Content),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let line = format!("[103 chars truncated]...{}hit", "b".repeat(497));
+        let expected = Some(SearchResult {
+            matches: vec![found("a.txt", 1, &line)],
+            ..Default::default()
+        });
         assert_eq!(actual, expected);
     }
 
