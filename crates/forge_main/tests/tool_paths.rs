@@ -33,6 +33,13 @@ fn files(dir: &Path) -> anyhow::Result<BTreeMap<String, String>> {
     Ok(files)
 }
 
+/// Where a binary built for coverage writes its data. Without it the binary
+/// leaves files in its working directory, which the tests compare.
+fn coverage_file() -> Option<(&'static str, std::ffi::OsString)> {
+    let name = "LLVM_PROFILE_FILE";
+    std::env::var_os(name).map(|file| (name, file))
+}
+
 /// Runs the calls one after another in `work`, where `work/link` leads to
 /// `other/deep`. The rules allow everything in `work` and nothing in `other`.
 fn run(calls: Vec<(&'static str, Value)>) -> anyhow::Result<Run> {
@@ -114,6 +121,7 @@ policies:
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &root)
         .env("WISSETTY_CONFIG", &root)
+        .envs(coverage_file())
         .stdin(Stdio::null())
         .output()?;
     anyhow::ensure!(

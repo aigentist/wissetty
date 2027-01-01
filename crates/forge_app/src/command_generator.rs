@@ -127,6 +127,7 @@ where
         let schema = schemars::schema_for!(ShellCommandResponse);
 
         Context::default()
+            .conversation_id(ConversationId::generate())
             .add_message(ContextMessage::system(system_prompt))
             .add_message(ContextMessage::user(user_content, Some(model.clone())))
             .response_format(ResponseFormat::JsonSchema(Box::new(schema)))
@@ -360,7 +361,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(actual, "ls -la");
-        let captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        let mut captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        assert!(captured_context.conversation_id.take().is_some());
         insta::assert_yaml_snapshot!(captured_context);
     }
 
@@ -376,7 +378,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(actual, "Get-ChildItem");
-        let captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        let mut captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        assert!(captured_context.conversation_id.take().is_some());
         insta::assert_yaml_snapshot!(captured_context);
     }
 
@@ -391,7 +394,8 @@ mod tests {
             .unwrap();
 
         assert_eq!(actual, "pwd");
-        let captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        let mut captured_context = fixture.captured_context.lock().await.clone().unwrap();
+        assert!(captured_context.conversation_id.take().is_some());
         insta::assert_yaml_snapshot!(captured_context);
     }
 

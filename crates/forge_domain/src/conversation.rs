@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::str::FromStr;
 
 use chrono::{DateTime, Utc};
@@ -204,6 +205,31 @@ impl Conversation {
             })
             .unwrap_or_default()
     }
+
+    /// Returns the conversations that the user started, without those of
+    /// subagents. The order stays.
+    ///
+    /// # Arguments
+    /// * `conversations` - The conversations to filter. Those that one of them
+    ///   started are recognized too
+    pub fn user_initiated(conversations: Vec<Self>) -> Vec<Self> {
+        let related_ids: HashSet<ConversationId> = conversations
+            .iter()
+            .flat_map(Self::related_conversation_ids)
+            .collect();
+
+        conversations
+            .into_iter()
+            .filter(|conversation| {
+                conversation
+                    .context
+                    .as_ref()
+                    .and_then(|context| context.initiator.as_deref())
+                    .is_none_or(|initiator| initiator == "user")
+                    && !related_ids.contains(&conversation.id)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -212,6 +238,29 @@ mod tests {
 
     use super::*;
     use crate::{Context, ContextMessage, ToolOutput, ToolResult, ToolValue};
+
+    #[test]
+    fn test_user_initiated_leaves_out_conversations_of_subagents() {
+        let started_by = |initiator: &str| {
+            Conversation::generate().context(Context::default().initiator(initiator.to_string()))
+        };
+        let called = Conversation::generate();
+        let value = ToolValue::AI { value: "Done".to_string(), conversation_id: called.id };
+        let result = ToolResult::new("agent")
+            .output(Ok(ToolOutput { is_error: false, values: vec![value] }));
+        let parent = Conversation::generate()
+            .context(Context::default().add_message(ContextMessage::Tool(result)));
+        let user = started_by("user");
+        let fixture = vec![user.clone(), called, started_by("agent"), parent.clone()];
+
+        let actual: Vec<_> = Conversation::user_initiated(fixture)
+            .into_iter()
+            .map(|conversation| conversation.id)
+            .collect();
+
+        let expected = vec![user.id, parent.id];
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn test_related_conversation_ids_empty() {

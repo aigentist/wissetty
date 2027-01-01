@@ -6,9 +6,9 @@ use forge_domain::{
     ActiveWorktree, AgentId, AnyProvider, AskUser, Attachment, AuthContextRequest,
     AuthContextResponse, AuthMethod, ChatCompletionMessage, CommandHookFile, CommandHookInput,
     CommandHookOutcome, CommandOutput, Context, Conversation, ConversationId, CreatedWorktree,
-    File, FileInfo, Image, ListedWorktree, McpConfig, McpServers, Model, ModelId, NewWorktree,
-    Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template, ToolCallFull,
-    ToolOutput, WorktreeLosses, WorktreeRemoval,
+    File, FileInfo, Image, ListedWorktree, McpConfig, McpServers, MessageEntry, Model, ModelId,
+    NewWorktree, Provider, ProviderId, ResultStream, Scope, ServerName, SyntaxError, Template,
+    ToolCallFull, ToolOutput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::mpsc::Sender;
 use tokio::sync::oneshot;
@@ -119,6 +119,8 @@ pub struct FsWriteOutput {
     pub path: String,
     // Set when the file already exists
     pub before: Option<String>,
+    // What was written, with the line endings of the file
+    pub after: String,
     pub errors: Vec<SyntaxError>,
     pub content_hash: String,
 }
@@ -293,6 +295,30 @@ pub trait ConversationService: Send + Sync {
 
     async fn upsert_conversation(&self, conversation: Conversation) -> anyhow::Result<()>;
 
+    /// Saves a compacted conversation together with the messages that its
+    /// summary replaced. Either both are saved or none.
+    ///
+    /// # Arguments
+    /// * `conversation` - The compacted conversation
+    /// * `replaced` - The messages that are no longer part of its context
+    ///
+    /// # Errors
+    /// Fails when the conversation cannot be saved
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()>;
+
+    /// Reads the messages that compactions replaced, oldest first.
+    ///
+    /// # Arguments
+    /// * `id` - The conversation
+    ///
+    /// # Errors
+    /// Fails when the messages cannot be read
+    async fn replaced_messages(&self, id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>>;
+
     /// This is useful when you want to perform several operations on a
     /// conversation atomically.
     async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>
@@ -305,6 +331,19 @@ pub trait ConversationService: Send + Sync {
         &self,
         limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>>;
+
+    /// Finds the newest conversations of all workspaces whose directory is
+    /// known and still exists. Records that cannot be read are left out.
+    ///
+    /// # Arguments
+    /// * `limit` - Maximum number of conversations
+    ///
+    /// # Errors
+    /// Fails when the conversations cannot be read
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>>;
 
     /// Find the last active conversation
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>>;
@@ -625,6 +664,15 @@ pub trait AgentRegistry: Send + Sync {
 
     /// Reload agents by invalidating the cache
     async fn reload_agents(&self) -> anyhow::Result<()>;
+
+    /// Replaces the model and the reasoning level of the agents in this
+    /// application instance. It stays after a reload of the agents and is
+    /// never saved.
+    ///
+    /// # Arguments
+    ///
+    /// * `agent_override` - The new settings, which replace the earlier ones
+    async fn set_agent_override(&self, agent_override: forge_domain::AgentOverride);
 }
 
 #[async_trait::async_trait]
@@ -789,6 +837,20 @@ impl<I: Services> ConversationService for I {
             .await
     }
 
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.conversation_service()
+            .save_compacted_conversation(conversation, replaced)
+            .await
+    }
+
+    async fn replaced_messages(&self, id: &ConversationId) -> anyhow::Result<Vec<MessageEntry>> {
+        self.conversation_service().replaced_messages(id).await
+    }
+
     async fn modify_conversation<F, T>(&self, id: &ConversationId, f: F) -> anyhow::Result<T>
     where
         F: FnOnce(&mut Conversation) -> T + Send,
@@ -802,6 +864,15 @@ impl<I: Services> ConversationService for I {
         limit: Option<usize>,
     ) -> anyhow::Result<Option<Vec<Conversation>>> {
         self.conversation_service().get_conversations(limit).await
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.conversation_service()
+            .get_conversations_of_all_workspaces(limit)
+            .await
     }
 
     async fn last_conversation(&self) -> anyhow::Result<Option<Conversation>> {
@@ -1180,6 +1251,12 @@ impl<I: Services> AgentRegistry for I {
 
     async fn reload_agents(&self) -> anyhow::Result<()> {
         self.agent_registry().reload_agents().await
+    }
+
+    async fn set_agent_override(&self, agent_override: forge_domain::AgentOverride) {
+        self.agent_registry()
+            .set_agent_override(agent_override)
+            .await
     }
 }
 

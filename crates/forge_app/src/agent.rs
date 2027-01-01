@@ -3,8 +3,8 @@ use std::sync::Arc;
 use forge_config::ForgeConfig;
 use forge_domain::{
     Agent, ChatCompletionMessage, CommandHookInput, CommandHookOutcome, Compact, Context,
-    Conversation, Effort, MaxTokens, ModelId, ProviderId, ReasoningConfig, ResultStream,
-    Temperature, ToolCallContext, ToolCallFull, ToolResult, TopK, TopP,
+    Conversation, Effort, MaxTokens, MessageEntry, ModelId, ProviderId, ReasoningConfig,
+    ResultStream, Temperature, ToolCallContext, ToolCallFull, ToolResult, TopK, TopP,
 };
 use merge::Merge;
 
@@ -35,6 +35,23 @@ pub trait AgentService: Send + Sync + 'static {
 
     /// Synchronize the on-going conversation
     async fn update(&self, conversation: Conversation) -> anyhow::Result<()>;
+
+    /// Saves the on-going conversation after a compaction together with the
+    /// messages that the summary replaced
+    ///
+    /// # Arguments
+    ///
+    /// * `conversation` - The compacted conversation
+    /// * `replaced` - The messages that are no longer part of its context
+    ///
+    /// # Errors
+    ///
+    /// Fails when the conversation can't be saved
+    async fn save_compacted(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()>;
 
     /// Adds a message that the user wrote during the turn to the conversation,
     /// with the text of the prompt hooks and the attachments. Returns the
@@ -96,6 +113,15 @@ impl<T: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentSe
 
     async fn update(&self, conversation: Conversation) -> anyhow::Result<()> {
         self.upsert_conversation(conversation).await
+    }
+
+    async fn save_compacted(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.save_compacted_conversation(conversation, replaced)
+            .await
     }
 
     async fn add_message(

@@ -68,7 +68,7 @@ tiny_http.workspace = true
 image.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["hostname", "process", "term"] }
 
 [target.'cfg(windows)'.dependencies]
 enable-ansi-support.workspace = true
@@ -82,6 +82,7 @@ wl-clipboard-rs = "0.9"
 
 [dev-dependencies]
 agent-client-protocol = { workspace = true, features = ["process"] }
+dunce.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
 insta.workspace = true
 pretty_assertions.workspace = true
@@ -89,7 +90,7 @@ fake = { version = "5.1.0", features = ["derive"] }
 portable-pty = "0.9.0"
 
 [target.'cfg(unix)'.dev-dependencies]
-nix = { version = "0.31.2", default-features = false, features = ["process", "term"] }
+nix = { version = "0.32.0", default-features = false, features = ["hostname", "process", "term"] }
 
 [[test]]
 name = "powershell"

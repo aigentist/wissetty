@@ -6,14 +6,24 @@ use std::str::FromStr;
 
 use agent_client_protocol::Error;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, McpServer, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    ResourceLink, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
+    AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, ContentBlock, Diff,
+    ElicitationAction, ElicitationContentValue, ElicitationSchema, EnumOption, McpServer,
+    MultiSelectPropertySchema, PermissionOption, PermissionOptionId, PermissionOptionKind, Plan,
+    PlanEntry, PlanEntryPriority, PlanEntryStatus, ResourceLink, StringPropertySchema, ToolCall,
+    ToolCallContent, ToolCallStatus, ToolKind, UnstructuredCommandInput,
 };
+use forge_api::{ClientAnswer, QuestionKind};
 use forge_domain::{
-    Error as DomainError, FileTag, McpConfig, McpServerConfig, PermissionOperation,
-    PolicyPermission, ServerName, TitleFormat, ToolCallFull, ToolCatalog, escape_invisible,
+    Command, Error as DomainError, FileChange, FileTag, McpConfig, McpServerConfig,
+    PermissionOperation, PolicyPermission, ServerName, TitleFormat, Todo, TodoStatus, ToolCallFull,
+    ToolCatalog, escape_invisible,
 };
 use url::Url;
+
+use crate::session::COMPACT;
+
+/// Name of the only field in the form of a question.
+const ANSWER: &str = "answer";
 
 /// Converts the prompt of a client to the text of a user message. A link to a
 /// file becomes a file tag, so its content is attached.
@@ -162,6 +172,61 @@ pub fn code_block(text: &str) -> ToolCallContent {
     ToolCallContent::from(format!("{fence}\n{text}\n{fence}"))
 }
 
+/// Shows a changed file as a diff, with the syntax errors below it. A deleted
+/// file has an empty new text, because version 1 of the protocol has no other
+/// form for it.
+pub fn change_content(change: &FileChange) -> Vec<ToolCallContent> {
+    let diff = Diff::new(
+        change.path.clone(),
+        change.after.clone().unwrap_or_default(),
+    )
+    .old_text(change.before.clone());
+    let errors: Vec<_> = change
+        .errors
+        .iter()
+        .map(|error| format!("{}:{} {}", error.line, error.column, error.message))
+        .collect();
+    let errors =
+        (!errors.is_empty()).then(|| code_block(&format!("Syntax errors:\n{}", errors.join("\n"))));
+    std::iter::once(diff.into()).chain(errors).collect()
+}
+
+/// Converts the task list of the agent. It has no priorities, so all tasks
+/// have the same.
+pub fn plan(todos: &[Todo]) -> Plan {
+    let entries = todos.iter().filter_map(|todo| {
+        let status = match todo.status {
+            TodoStatus::Pending => PlanEntryStatus::Pending,
+            TodoStatus::InProgress => PlanEntryStatus::InProgress,
+            TodoStatus::Completed => PlanEntryStatus::Completed,
+            TodoStatus::Cancelled => return None,
+        };
+        Some(PlanEntry::new(
+            todo.content.clone(),
+            PlanEntryPriority::Medium,
+            status,
+        ))
+    });
+    Plan::new(entries.collect())
+}
+
+/// Lists the commands that the user can start with a prompt. A name with a
+/// space cannot be told apart from the text after it.
+///
+/// # Arguments
+/// * `custom` - The custom commands, in any order
+pub fn available_commands(mut custom: Vec<Command>) -> AvailableCommandsUpdate {
+    custom.retain(|command| command.name != COMPACT && !command.name.contains(char::is_whitespace));
+    custom.sort_by(|a, b| a.name.cmp(&b.name));
+    let compact = AvailableCommand::new(COMPACT, "Shorten the conversation to free up context");
+    let custom = custom.into_iter().map(|command| {
+        let input = UnstructuredCommandInput::new("additional text (optional)");
+        AvailableCommand::new(command.name, command.description)
+            .input(AvailableCommandInput::Unstructured(input))
+    });
+    AvailableCommandsUpdate::new(std::iter::once(compact).chain(custom).collect())
+}
+
 /// Returns the question about an operation on one line. Hidden characters are
 /// visible in it.
 pub fn question_title(message: &str) -> String {
@@ -184,7 +249,7 @@ pub fn operation_content(operation: &PermissionOperation) -> Vec<ToolCallContent
 }
 
 /// Shows a path on one line, different for every path.
-fn path_text(path: &Path) -> String {
+pub fn path_text(path: &Path) -> String {
     let path = path.display().to_string();
     // On Windows a backslash separates directories, and names have no control
     // characters
@@ -217,6 +282,52 @@ pub fn permission_answer(choice: Option<&PermissionOptionId>) -> PolicyPermissio
     choice
         .and_then(|id| PolicyPermission::from_str(&id.0).ok())
         .unwrap_or(PolicyPermission::Reject)
+}
+
+/// Creates the form for a question of the agent. The values of its choices are
+/// the positions of the rows, because two rows can have the same text.
+pub fn question_form(kind: &QuestionKind) -> ElicitationSchema {
+    let options = |rows: &[String]| {
+        let rows = rows.iter().enumerate();
+        rows.map(|(position, row)| EnumOption::new(position.to_string(), row))
+            .collect::<Vec<_>>()
+    };
+    let form = ElicitationSchema::new();
+    match kind {
+        QuestionKind::Text => {
+            form.property(ANSWER, StringPropertySchema::new().title("Answer"), true)
+        }
+        QuestionKind::One(rows) => {
+            let field = StringPropertySchema::new()
+                .title("Answer")
+                .one_of(options(rows));
+            form.property(ANSWER, field, true)
+        }
+        QuestionKind::Many(rows) => {
+            let field = MultiSelectPropertySchema::titled(options(rows)).title("Answer");
+            form.property(ANSWER, field, true)
+        }
+    }
+}
+
+/// Reads the answer from the form. Returns none if the user did not answer or
+/// if the answer does not fit the form.
+pub fn question_answer(kind: &QuestionKind, action: ElicitationAction) -> Option<ClientAnswer> {
+    let ElicitationAction::Accept(accepted) = action else {
+        return None;
+    };
+    let rows = |values: Vec<String>| {
+        let rows = values.iter().map(|value| value.parse().ok());
+        rows.collect::<Option<Vec<usize>>>().map(ClientAnswer::Rows)
+    };
+    match (kind, accepted.content?.remove(ANSWER)?) {
+        (QuestionKind::Text, ElicitationContentValue::String(text)) => {
+            Some(ClientAnswer::Text(text))
+        }
+        (QuestionKind::One(_), ElicitationContentValue::String(value)) => rows(vec![value]),
+        (QuestionKind::Many(_), ElicitationContentValue::StringArray(values)) => rows(values),
+        _ => None,
+    }
 }
 
 /// Creates the error for a request with wrong parameters.
@@ -259,12 +370,35 @@ mod tests {
     };
     use forge_domain::ToolCallArguments;
     use pretty_assertions::assert_eq;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 
     fn link(name: &str, uri: &str) -> ContentBlock {
         ContentBlock::ResourceLink(ResourceLink::new(name, uri))
+    }
+
+    #[test]
+    fn test_commands_are_sorted_and_can_be_typed() {
+        let fixture = ["test", COMPACT, "two words", "check"]
+            .map(|name| Command::default().name(name).description("Mine"))
+            .to_vec();
+        let actual = serde_json::to_value(available_commands(fixture)).unwrap();
+        let custom = |name: &str| {
+            json!({
+                "name": name,
+                "description": "Mine",
+                "input": { "hint": "additional text (optional)" },
+            })
+        };
+        let compact = json!({
+            "name": "compact",
+            "description": "Shorten the conversation to free up context",
+        });
+        let expected = json!({
+            "availableCommands": [compact, custom("check"), custom("test")],
+        });
+        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -452,6 +586,70 @@ mod tests {
             PolicyPermission::Reject,
             PolicyPermission::Reject,
             PolicyPermission::Reject,
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_question_form() {
+        let rows = || vec!["Same".to_string(), "Same".to_string()];
+        let fixture = [
+            QuestionKind::Text,
+            QuestionKind::One(rows()),
+            QuestionKind::Many(rows()),
+        ];
+        let actual = fixture.map(|kind| serde_json::to_value(question_form(&kind)).unwrap());
+
+        let options = json!([
+            { "const": "0", "title": "Same" },
+            { "const": "1", "title": "Same" },
+        ]);
+        let expected = [
+            json!({ "type": "string", "title": "Answer" }),
+            json!({ "type": "string", "title": "Answer", "oneOf": options }),
+            json!({ "type": "array", "title": "Answer", "items": { "anyOf": options } }),
+        ]
+        .map(|field| {
+            json!({
+                "type": "object",
+                "properties": { "answer": field },
+                "required": ["answer"],
+            })
+        });
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_question_answers() {
+        let text = || QuestionKind::Text;
+        let one = || QuestionKind::One(vec!["a".to_string(), "b".to_string()]);
+        let many = || QuestionKind::Many(vec!["a".to_string(), "b".to_string()]);
+        let accept = |answer: Value| json!({ "action": "accept", "content": { "answer": answer } });
+        let fixture = [
+            (text(), accept(json!("1"))),
+            (one(), accept(json!("1"))),
+            (many(), accept(json!(["0", "1"]))),
+            (one(), accept(json!("b"))),
+            (many(), accept(json!("1"))),
+            (text(), accept(json!(1))),
+            (text(), json!({ "action": "accept" })),
+            (text(), json!({ "action": "decline" })),
+            (text(), json!({ "action": "cancel" })),
+            (text(), json!({ "action": "later" })),
+        ];
+        let actual = fixture
+            .map(|(kind, action)| question_answer(&kind, serde_json::from_value(action).unwrap()));
+        let expected = [
+            Some(ClientAnswer::Text("1".to_string())),
+            Some(ClientAnswer::Rows(vec![1])),
+            Some(ClientAnswer::Rows(vec![0, 1])),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
         ];
         assert_eq!(actual, expected);
     }

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use forge_display::DiffFormat;
-use forge_domain::{CallHeader, CallKind, ChatResponseContent, Environment, TitleFormat};
+use forge_domain::{CallKind, ChatResponseContent, Environment, TitleFormat, absolute_path};
 
 use crate::UserAnswer;
 use crate::fmt::content::FormatContent;
@@ -41,8 +41,10 @@ impl FormatContent for ToolOperation {
             }
             ToolOperation::PlanCreate { input: _, output } => Some({
                 let path = format_display_path(&output.path, &env.cwd);
-                let title = TitleFormat::debug(format!("Create {path}"))
-                    .header(CallHeader::new(CallKind::Change, "Create").parameters(path));
+                let title = TitleFormat::debug("Create")
+                    .sub_title(path)
+                    .path(absolute_path(&output.path, &env.cwd))
+                    .kind(CallKind::Change);
                 title.into()
             }),
             ToolOperation::TodoWrite { before, after } => Some(ChatResponseContent::ToolOutput(
@@ -198,6 +200,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/new_file.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: crate::compute_hash(content),
             },
@@ -222,6 +225,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/existing_file.txt".to_string(),
                 before: Some("old content".to_string()),
+                after: content.to_string(),
                 errors: vec![],
                 content_hash: crate::compute_hash(content),
             },
@@ -250,6 +254,7 @@ mod tests {
             output: FsWriteOutput {
                 path: "/home/user/project/file.txt".to_string(),
                 before: None,
+                after: content.to_string(),
                 errors: vec![forge_domain::SyntaxError {
                     line: 5,
                     column: 10,
@@ -602,9 +607,12 @@ mod tests {
 
         let actual = fixture.to_content(&env);
         if let Some(ChatResponseContent::ToolInput(title)) = actual {
-            assert_eq!(title.title, "Create plans/2024-08-11-test-plan-v1.md");
+            assert_eq!(title.title, "Create");
             assert_eq!(title.category, forge_domain::Category::Debug);
-            assert_eq!(title.sub_title, None);
+            assert_eq!(
+                title.sub_title,
+                Some("plans/2024-08-11-test-plan-v1.md".to_string())
+            );
         } else {
             panic!("Expected Title content");
         }

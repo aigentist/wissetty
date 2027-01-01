@@ -715,6 +715,9 @@ impl AgentThreads {
             | ChatResponse::SubagentGenerationSpeed { .. }
             | ChatResponse::SubagentFinished { .. }
             | ChatResponse::CommandOutput(_)
+            // The output of the tool already shows these
+            | ChatResponse::FileChanged(_)
+            | ChatResponse::TodosChanged(_)
             | ChatResponse::TaskComplete => {}
         }
         None

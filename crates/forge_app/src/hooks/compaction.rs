@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use forge_domain::{Agent, Conversation, Environment, EventData, EventHandle, RequestPayload};
 use tracing::{debug, info};
 
+use crate::agent::AgentService;
 use crate::compact::Compactor;
 
 /// Hook handler that performs context compaction when needed
@@ -10,26 +13,27 @@ use crate::compact::Compactor;
 /// already part of the context. This handler checks if the conversation context
 /// has grown too large and compacts it according to the agent's compaction
 /// configuration. The handler mutates the conversation's context in-place if
-/// compaction is triggered.
-#[derive(Clone)]
-pub struct CompactionHandler {
+/// compaction is triggered, and saves it with the replaced messages.
+pub struct CompactionHandler<S> {
+    services: Arc<S>,
     agent: Agent,
     environment: Environment,
 }
 
-impl CompactionHandler {
+impl<S> CompactionHandler<S> {
     /// Creates a new compaction handler
     ///
     /// # Arguments
+    /// * `services` - Saves the compacted conversation
     /// * `agent` - The agent configuration containing compaction settings
     /// * `environment` - The environment configuration
-    pub fn new(agent: Agent, environment: Environment) -> Self {
-        Self { agent, environment }
+    pub fn new(services: Arc<S>, agent: Agent, environment: Environment) -> Self {
+        Self { services, agent, environment }
     }
 }
 
 #[async_trait]
-impl EventHandle<EventData<RequestPayload>> for CompactionHandler {
+impl<S: AgentService> EventHandle<EventData<RequestPayload>> for CompactionHandler<S> {
     async fn handle(
         &self,
         _event: &EventData<RequestPayload>,
@@ -39,15 +43,22 @@ impl EventHandle<EventData<RequestPayload>> for CompactionHandler {
             let token_count = context.token_count();
             if self.agent.compact.should_compact(context, *token_count) {
                 info!(agent_id = %self.agent.id, "Compaction triggered by hook");
-                let compacted =
+                let compaction =
                     Compactor::new(self.agent.compact.clone(), self.environment.clone())
                         .compact(context.clone(), false)?;
                 if self
                     .agent
                     .compact
-                    .is_effective(context, *token_count, &compacted)
+                    .is_effective(context, *token_count, &compaction.context)
                 {
-                    conversation.context = Some(compacted);
+                    // The run saves the conversation again after an error, so
+                    // it gets the new context only when the replaced messages
+                    // are stored
+                    let compacted = conversation.clone().context(compaction.context);
+                    self.services
+                        .save_compacted(compacted.clone(), compaction.replaced)
+                        .await?;
+                    *conversation = compacted;
                 } else {
                     debug!(agent_id = %self.agent.id, "Compaction postponed, it would free too little");
                 }
@@ -71,12 +82,13 @@ mod tests {
 
     use super::*;
     use crate::agent::AgentExt;
+    use crate::test_services::{Parts, TestServices};
 
     /// A run of an agent that reads files, with the order of the orchestrator:
     /// the hook runs before each request, then the response and its results are
     /// appended
     struct Run {
-        handler: CompactionHandler,
+        handler: CompactionHandler<TestServices>,
         event: EventData<RequestPayload>,
         conversation: Conversation,
         /// Number of parallel tool calls in each response
@@ -104,7 +116,11 @@ mod tests {
                     ModelId::new("test-model"),
                     RequestPayload::new(0),
                 ),
-                handler: CompactionHandler::new(agent, environment),
+                handler: CompactionHandler::new(
+                    Arc::new(TestServices::new(Parts::default())),
+                    agent,
+                    environment,
+                ),
                 conversation: Conversation::generate().context(context),
                 calls,
                 steps: 0,
@@ -229,6 +245,46 @@ mod tests {
         )
         .apply_config(&config)
         .compact
+    }
+
+    #[tokio::test]
+    async fn test_replaced_messages_are_saved() {
+        let mut fixture = Run::new(fixture_configured(6, 0.5), 1);
+        (0..99).for_each(|_| fixture.append());
+        let before = fixture.messages().to_vec();
+
+        fixture.hook().await;
+
+        // The system prompt and the first prompt stand before the summary,
+        // which takes the place of the replaced messages
+        let replaced = before.len() + 1 - fixture.messages().len();
+        let services = &fixture.handler.services;
+        let actual = (
+            services.replaced(),
+            services.saved(&fixture.conversation.id).context,
+        );
+        let expected = (
+            before[2..2 + replaced].to_vec(),
+            fixture.conversation.context.clone(),
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_failed_save_keeps_the_context() {
+        let mut fixture = Run::new(fixture_configured(6, 0.5), 1);
+        fixture.handler.services = Arc::new(TestServices::new(Parts::default().is_read_only(true)));
+        (0..99).for_each(|_| fixture.append());
+        let before = fixture.conversation.context.clone();
+
+        let result = fixture
+            .handler
+            .handle(&fixture.event, &mut fixture.conversation)
+            .await;
+
+        let actual = (result.is_err(), fixture.conversation.context);
+        let expected = (true, before);
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
@@ -466,7 +522,8 @@ mod tests {
 
         let compacted = compactor
             .compact(fixture.conversation.context.clone().unwrap(), true)
-            .unwrap();
+            .unwrap()
+            .context;
         let actual = kept(&before, &compacted.messages);
 
         let expected = 6;

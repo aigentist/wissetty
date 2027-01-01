@@ -1,6 +1,14 @@
 // @generated automatically by Diesel CLI.
 
 diesel::table! {
+    conversation_history (id) {
+        id -> BigInt,
+        conversation_id -> Text,
+        messages -> Text,
+    }
+}
+
+diesel::table! {
     conversations (conversation_id) {
         conversation_id -> Text,
         title -> Nullable<Text>,
@@ -21,4 +29,4 @@ diesel::table! {
     }
 }
 
-diesel::allow_tables_to_appear_in_same_query!(conversations, workspaces,);
+diesel::allow_tables_to_appear_in_same_query!(conversation_history, conversations, workspaces,);

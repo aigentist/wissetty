@@ -14,8 +14,9 @@ use forge_config::ForgeConfig;
 use forge_domain::{
     AnyProvider, AuthCredential, ChatCompletionMessage, ChatRepository, CommandOutput, Context,
     Conversation, ConversationId, ConversationRepository, Environment, FileInfo, McpServerConfig,
-    MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider, ProviderId,
-    ProviderRepository, ResultStream, Skill, SkillRepository, Snapshot, SnapshotRepository,
+    MessageEntry, MigrationResult, Model, ModelId, PermissionQuestion, PolicyPermission, Provider,
+    ProviderId, ProviderRepository, ReadLinesOutput, ResultStream, Skill, SkillRepository,
+    Snapshot, SnapshotRepository,
 };
 use forge_eventsource::EventSource;
 // Re-export CacacheStorage from forge_infra
@@ -119,6 +120,25 @@ impl<F: Send + Sync> ConversationRepository for ForgeRepo<F> {
             .await
     }
 
+    async fn save_compacted_conversation(
+        &self,
+        conversation: Conversation,
+        replaced: Vec<MessageEntry>,
+    ) -> anyhow::Result<()> {
+        self.conversation_repository
+            .save_compacted_conversation(conversation, replaced)
+            .await
+    }
+
+    async fn get_replaced_messages(
+        &self,
+        conversation_id: &ConversationId,
+    ) -> anyhow::Result<Vec<MessageEntry>> {
+        self.conversation_repository
+            .get_replaced_messages(conversation_id)
+            .await
+    }
+
     async fn get_conversation(
         &self,
         conversation_id: &ConversationId,
@@ -134,6 +154,15 @@ impl<F: Send + Sync> ConversationRepository for ForgeRepo<F> {
     ) -> anyhow::Result<Option<Vec<Conversation>>> {
         self.conversation_repository
             .get_all_conversations(limit)
+            .await
+    }
+
+    async fn get_conversations_of_all_workspaces(
+        &self,
+        limit: usize,
+    ) -> anyhow::Result<Vec<(PathBuf, Conversation)>> {
+        self.conversation_repository
+            .get_conversations_of_all_workspaces(limit)
             .await
     }
 
@@ -327,6 +356,22 @@ where
         end_line: u64,
     ) -> anyhow::Result<(String, FileInfo)> {
         self.infra.range_read_utf8(path, start_line, end_line).await
+    }
+
+    async fn read_lines_utf8(
+        &self,
+        path: &Path,
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> anyhow::Result<ReadLinesOutput> {
+        self.infra
+            .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+            .await
+    }
+
+    async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+        self.infra.read_prefix(path, len).await
     }
 }
 

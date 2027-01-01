@@ -342,7 +342,7 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_app::WalkedFile;
     use forge_config::ForgeConfig;
-    use forge_domain::{ConfigOperation, Environment, FileInfo};
+    use forge_domain::{ConfigOperation, Environment, FileInfo, ReadLinesOutput};
     use forge_infra::ForgeInfra;
     use pretty_assertions::assert_eq;
 
@@ -622,6 +622,22 @@ mod tests {
             end_line: u64,
         ) -> anyhow::Result<(String, FileInfo)> {
             self.files.range_read_utf8(path, start_line, end_line).await
+        }
+
+        async fn read_lines_utf8(
+            &self,
+            path: &Path,
+            start_line: u64,
+            end_line: u64,
+            max_line_bytes: usize,
+        ) -> anyhow::Result<ReadLinesOutput> {
+            self.files
+                .read_lines_utf8(path, start_line, end_line, max_line_bytes)
+                .await
+        }
+
+        async fn read_prefix(&self, path: &Path, len: u64) -> anyhow::Result<Vec<u8>> {
+            self.files.read_prefix(path, len).await
         }
     }
 

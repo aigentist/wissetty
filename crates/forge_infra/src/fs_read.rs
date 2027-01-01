@@ -59,6 +59,20 @@ impl FileReaderInfra for ForgeFileReadService {
     ) -> Result<(String, forge_domain::FileInfo)> {
         forge_fs::ForgeFS::read_range_utf8(path, start_line, end_line).await
     }
+
+    async fn read_lines_utf8(
+        &self,
+        path: &Path,
+        start_line: u64,
+        end_line: u64,
+        max_line_bytes: usize,
+    ) -> Result<forge_domain::ReadLinesOutput> {
+        forge_fs::ForgeFS::read_lines_utf8(path, start_line, end_line, max_line_bytes).await
+    }
+
+    async fn read_prefix(&self, path: &Path, len: u64) -> Result<Vec<u8>> {
+        forge_fs::ForgeFS::read_prefix(path, len).await
+    }
 }
 
 #[cfg(test)]

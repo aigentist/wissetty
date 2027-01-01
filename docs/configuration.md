@@ -104,7 +104,7 @@ max_attempts = 5
 | --- | --- | --- |
 | `max_read_lines` | `2000` | Lines read from a file at once |
 | `max_line_chars` | `2000` | Characters per line when reading |
-| `max_file_size_bytes` | `104857600` | Largest file that is read |
+| `max_file_size_bytes` | `104857600` | Largest file that is read fully; a `read` with a range is not limited by it |
 | `max_image_size_bytes` | `262144` | Largest image or PDF that is sent to the model. A larger PNG, JPEG or WebP is [made smaller](usage.md#attach-files-and-images), anything else is an error |
 | `max_file_read_batch_size` | `50` | Files read in one batch |
 | `max_parallel_file_reads` | `64` | Files read at the same time |
