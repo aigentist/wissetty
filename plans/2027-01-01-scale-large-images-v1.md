@@ -16,8 +16,8 @@ A PNG, JPEG or WebP above `max_image_size_bytes` reaches the model below this li
 
 ## Status
 
-- Done: tasks 1 to 9, all checks pass, trial with a PNG of 1.8 MiB successful
-- Next: review of the code; the pull request is opened after release 1.3.0 is published
+- Done: tasks 1 to 9, all checks, trial with a PNG of 1.8 MiB, review of the code
+- Next: open the pull request after release 1.3.0 is published
 - Open questions: none
 
 ## Implementation Plan
