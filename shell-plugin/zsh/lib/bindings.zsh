@@ -43,8 +43,8 @@ function forge-bracketed-paste() {
         if [[ -n "$left" && "$formatted" != "$pasted" && "$formatted" == "$_WISSETTY_PASTE_START$number,"* ]]; then
             _WISSETTY_PASTES+=("$formatted")
             _WISSETTY_PASTE_TEXTS+=("$pasted")
-            # Without a space, ":" or ":command" would become another word
-            [[ "$left" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*)?$" ]] && left+=" "
+            # Without a space, ":", ":." or ":command" would become another word
+            [[ "$left" =~ "^:([a-zA-Z][a-zA-Z0-9_-]*|\\.)?$" ]] && left+=" "
             LBUFFER="$left$formatted"
         # A paste directly after other text, such as "@[", is a part of that word
         elif [[ -n "$formatted" && ( -z "$left" || "$left" == *[[:space:]\]] ) ]]; then
@@ -88,16 +88,16 @@ function forge-colon-prefix() {
     CURSOR=${#BUFFER}
 }
 
-# Opens the typed text in the editor. A ":command" before the text is kept out
+# Opens the typed text in the editor. A ":command" or ":." before it is kept out
 # of the editor and put back afterwards. The line is restored if the editor fails.
 function forge-edit-line() {
     local original_buffer="$BUFFER" original_cursor=$CURSOR
     local input_text="$BUFFER" prefix=":" REPLY
     local match mbegin mend
 
-    if [[ "$BUFFER" =~ "^(:[a-zA-Z][a-zA-Z0-9_-]*)( (.*))?$" ]]; then
+    if [[ "$BUFFER" =~ "^(:([a-zA-Z][a-zA-Z0-9_-]*|\\.))( (.*))?$" ]]; then
         prefix="${match[1]}"
-        input_text="${match[3]}"
+        input_text="${match[4]}"
         # With ":edit" in front, Enter would open the editor again
         [[ "$prefix" == (:edit|:ed) ]] && prefix=":"
     elif [[ "$BUFFER" == :* ]]; then

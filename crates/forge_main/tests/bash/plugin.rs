@@ -71,6 +71,29 @@ fn test_prompt_arrives_unchanged_with_every_submit_key() {
 }
 
 #[test]
+fn test_only_a_dot_and_a_space_ask_for_follow_up_prompts() {
+    if !is_supported() {
+        return;
+    }
+    let mut fixture = session().start().unwrap();
+    for line in [":. a  b", ": c", ": . d", ":.e", ":.. f"] {
+        fixture.run(line);
+    }
+    let actual: Vec<_> = fixture
+        .calls()
+        .into_iter()
+        .map(|call| call.args.join(" "))
+        .filter(|args| args.contains(" -p "))
+        .collect();
+    let expected = vec![
+        "--agent wissetty -p a  b --cid c1 --follow-up",
+        "--agent wissetty -p c --cid c1",
+        "--agent wissetty -p . d --cid c1",
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_vi_mode() {
     if !is_supported() {
         return;
@@ -918,7 +941,7 @@ fn test_alt_e_opens_the_editor_on_any_line() {
         )])
         .start()
         .unwrap();
-    for line in ["plain text", ":sage question"] {
+    for line in ["plain text", ":. task", ":sage question"] {
         fixture.send(&format!("{line}\x1be"));
         fixture.wait_for_prompt();
         fixture.wait_for(" edited");
@@ -932,6 +955,7 @@ fn test_alt_e_opens_the_editor_on_any_line() {
         .collect();
     let expected = vec![
         "--agent wissetty -p plain text\n edited --cid c1",
+        "--agent wissetty -p task\n edited --cid c1 --follow-up",
         "--agent sage -p question\n edited --cid c1",
     ];
     assert_eq!(actual, expected);
@@ -1144,6 +1168,7 @@ fn test_long_pastes() {
     // Without a space before the paste
     fixture.run(&format!(":sage{}", paste(&first)));
     fixture.run(&format!(":{}", paste(&first)));
+    fixture.run(&format!(":.{}", paste(&first)));
     // Ten lines and other command lines stay as they are
     let short = "short\n".repeat(9) + "short";
     fixture.run(&format!(": {}", paste(&short)));
@@ -1152,6 +1177,7 @@ fn test_long_pastes() {
     let expected = (
         vec![
             format!("see {first}\n and {second} end"),
+            first.clone(),
             first.clone(),
             first,
             short,

@@ -109,8 +109,10 @@ fn test_every_load_order() {
         let mut fixture = start(fixture.theme(true).file("rprompt", "STATUS"));
         run(&mut fixture, "(exit 3)");
         run(&mut fixture, ": it's $HOME !! ąę");
+        run(&mut fixture, ":. more");
         let actual = (
             fixture.prompts(),
+            arguments(&fixture, "--agent wissetty -p more"),
             value(&mut fixture, "$?"),
             value(&mut fixture, "$_WISSETTY_BLESH_STATE"),
             value(&mut fixture, "${#_WISSETTY_REPLACED_KEYS[@]}"),
@@ -118,7 +120,8 @@ fn test_every_load_order() {
             value(&mut fixture, "$PS1"),
         );
         let expected = (
-            vec!["it's $HOME !! ąę".to_string()],
+            vec!["it's $HOME !! ąę".to_string(), "more".to_string()],
+            vec!["--agent wissetty -p more --cid c1 --follow-up".to_string()],
             "3".to_string(),
             "active".to_string(),
             "0".to_string(),

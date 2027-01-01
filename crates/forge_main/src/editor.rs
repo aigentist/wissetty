@@ -8,10 +8,10 @@ use console::{measure_text_width, strip_ansi_codes};
 use forge_api::Environment;
 use nu_ansi_term::Style;
 use rustyline::completion::{Completer, Pair};
-use rustyline::config::{ColorMode, CompletionType, Config};
+use rustyline::config::{ColorMode, CompletionType, Config, Configurer};
 use rustyline::error::ReadlineError as RustyReadlineError;
 use rustyline::highlight::Highlighter;
-use rustyline::hint::{Hinter, HistoryHinter};
+use rustyline::hint::{Hint, Hinter, HistoryHinter};
 use rustyline::history::DefaultHistory;
 use rustyline::validate::Validator;
 use rustyline::{
@@ -30,6 +30,11 @@ use crate::pasted_image::paste_image;
 use crate::prompt::ForgePrompt;
 
 const HISTORY_CAPACITY: usize = 1024 * 1024;
+const FOLLOW_UP_PROMPT: &str = ": ";
+const FOLLOW_UP_HINT: &str = "next prompt | ESC - end";
+/// How long the editor waits for the rest of a key sequence before it reads ESC
+/// alone.
+const ESCAPE_TIMEOUT_MS: u16 = 100;
 
 /// Interactive terminal editor used by the Forge prompt.
 pub struct ForgeEditor {
@@ -221,6 +226,48 @@ impl ConditionalEventHandler for PasteHandler {
     }
 }
 
+/// Handles the keys of the line for a follow-up prompt, which only ESC ends.
+struct FollowUpHandler(Arc<Mutex<LongPastes>>);
+
+impl FollowUpHandler {
+    /// Returns what the editor does for a key outside a paste, or nothing for
+    /// its usual action.
+    fn command(key: KeyEvent, line: &str) -> Option<Cmd> {
+        match key {
+            KeyEvent(KeyCode::Esc, _) if line.is_empty() => Some(Cmd::EndOfFile),
+            KeyEvent(KeyCode::Esc, _) | KeyEvent(KeyCode::Char('C'), Modifiers::CTRL) => {
+                Some(Cmd::Kill(Movement::WholeBuffer))
+            }
+            KeyEvent(KeyCode::Char('D'), Modifiers::CTRL) => Some(Cmd::Noop),
+            KeyEvent(KeyCode::Enter, Modifiers::NONE)
+            | KeyEvent(KeyCode::Char('J' | 'M'), Modifiers::CTRL)
+                if line.trim().is_empty() =>
+            {
+                Some(Cmd::Noop)
+            }
+            _ => None,
+        }
+    }
+}
+
+impl ConditionalEventHandler for FollowUpHandler {
+    fn handle(
+        &self,
+        event: &Event,
+        repeat: RepeatCount,
+        _: bool,
+        context: &EventContext,
+    ) -> Option<Cmd> {
+        let key = *event.get(0)?;
+        let mut pastes = self.0.lock().expect("paste mutex poisoned");
+        let command = match pastes.pasted {
+            Some(_) => None,
+            None => Self::command(key, context.line()),
+        };
+        command.or_else(|| pastes.handle_key(key, repeat))
+    }
+}
+
 /// Result of reading one prompt interaction from the terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadResult {
@@ -336,15 +383,42 @@ impl ForgeEditor {
     ) -> anyhow::Result<ReadResult> {
         self.set_image_key(is_image_key);
         let prompt_text = render_prompt(prompt);
+        let result = self.read_line(&prompt_text);
+        prompt.refresh();
+        result
+    }
+
+    /// Reads the next prompt of a program that otherwise ends. The result is
+    /// [`ReadResult::Exit`] if the user ends it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the terminal cannot be read
+    pub fn follow_up(&mut self) -> anyhow::Result<ReadResult> {
+        self.editor.set_keyseq_timeout(Some(ESCAPE_TIMEOUT_MS));
+        // Ctrl+C must arrive as a key
+        self.editor.set_enable_signals(false);
+        self.editor.bind_sequence(
+            Event::Any,
+            EventHandler::Conditional(Box::new(FollowUpHandler(self.pastes.clone()))),
+        );
+        if let Some(helper) = self.editor.helper_mut() {
+            helper.is_follow_up = true;
+        }
+        self.read_line(&ResponsivePrompt {
+            raw: FOLLOW_UP_PROMPT.to_string(),
+            styled: FOLLOW_UP_PROMPT.to_string(),
+        })
+    }
+
+    fn read_line(&mut self, prompt: &ResponsivePrompt) -> anyhow::Result<ReadResult> {
         self.pastes().start_prompt();
         let initial = self.pending_buffer.take().unwrap_or_default();
         let readline = if initial.is_empty() {
-            self.editor.readline(&prompt_text)
+            self.editor.readline(prompt)
         } else {
-            self.editor
-                .readline_with_initial(&prompt_text, (&initial, ""))
+            self.editor.readline_with_initial(prompt, (&initial, ""))
         };
-        prompt.refresh();
 
         match readline {
             Ok(buffer) => Ok(self.normalize_result(buffer)),
@@ -424,6 +498,32 @@ struct ForgeHelper {
     completer: Mutex<InputCompleter>,
     highlighter: ForgeHighlighter,
     hinter: HistoryHinter,
+    is_follow_up: bool,
+}
+
+/// Dimmed text behind the cursor.
+#[derive(Debug, PartialEq)]
+enum PromptHint {
+    /// The rest of an earlier line, which the right arrow inserts
+    History(String),
+    /// An explanation, which cannot be inserted
+    Help(&'static str),
+}
+
+impl Hint for PromptHint {
+    fn display(&self) -> &str {
+        match self {
+            Self::History(text) => text,
+            Self::Help(text) => text,
+        }
+    }
+
+    fn completion(&self) -> Option<&str> {
+        match self {
+            Self::History(text) => Some(text),
+            Self::Help(_) => None,
+        }
+    }
 }
 
 impl ForgeHelper {
@@ -432,6 +532,7 @@ impl ForgeHelper {
             completer: Mutex::new(InputCompleter::new(cwd, command_manager)),
             highlighter: ForgeHighlighter,
             hinter: HistoryHinter {},
+            is_follow_up: false,
         }
     }
 }
@@ -473,10 +574,13 @@ impl Completer for ForgeHelper {
 }
 
 impl Hinter for ForgeHelper {
-    type Hint = String;
+    type Hint = PromptHint;
 
     fn hint(&self, line: &str, pos: usize, ctx: &RustylineContext<'_>) -> Option<Self::Hint> {
-        self.hinter.hint(line, pos, ctx)
+        if self.is_follow_up && line.is_empty() {
+            return Some(PromptHint::Help(FOLLOW_UP_HINT));
+        }
+        self.hinter.hint(line, pos, ctx).map(PromptHint::History)
     }
 }
 
@@ -525,6 +629,45 @@ mod tests {
 
     fn log(first: &str) -> String {
         format!("{first}\n{}", "  in /usr/bin/env\n".repeat(11))
+    }
+
+    #[test]
+    fn test_keys_of_the_follow_up_line() {
+        let key = |code| KeyEvent(code, Modifiers::NONE);
+        let fixture = [
+            key(KeyCode::Esc),
+            KeyEvent::ctrl('C'),
+            KeyEvent::ctrl('D'),
+            key(KeyCode::Enter),
+            KeyEvent::ctrl('J'),
+            key(KeyCode::Char('a')),
+        ];
+
+        let actual =
+            ["", " ", "text"].map(|line| fixture.map(|key| FollowUpHandler::command(key, line)));
+
+        let clear = Some(Cmd::Kill(Movement::WholeBuffer));
+        let ignore = Some(Cmd::Noop);
+        let expected = [
+            [
+                Some(Cmd::EndOfFile),
+                clear.clone(),
+                ignore.clone(),
+                ignore.clone(),
+                ignore.clone(),
+                None,
+            ],
+            [
+                clear.clone(),
+                clear.clone(),
+                ignore.clone(),
+                ignore.clone(),
+                ignore.clone(),
+                None,
+            ],
+            [clear.clone(), clear, ignore, None, None, None],
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

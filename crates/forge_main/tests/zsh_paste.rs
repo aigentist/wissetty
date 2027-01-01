@@ -194,6 +194,7 @@ fn test_long_pastes() {
     // Without a space before the paste
     fixture.run(&format!(":sage{}", paste(&first)));
     fixture.run(&format!(":{}", paste(&first)));
+    fixture.run(&format!(":.{}", paste(&first)));
     // Ten lines and other command lines stay as they are
     let short = "short\n".repeat(9) + "short";
     fixture.run(&format!(": {}", paste(&short)));
@@ -203,11 +204,32 @@ fn test_long_pastes() {
         vec![
             format!("see {first}\n and {second} end"),
             first.clone(),
+            first.clone(),
             first,
             short,
         ],
         format!("{second}\n"),
     );
+    assert_eq!(actual, expected);
+    let actual = fixture.read("calls").matches("\0--follow-up").count();
+    assert_eq!(actual, 1);
+}
+
+#[test]
+fn test_only_a_dot_and_a_space_ask_for_follow_up_prompts() {
+    let Some(mut fixture) = Terminal::new("echo edited >>\"$1\"") else {
+        return;
+    };
+    for line in [": a", ": . b", ":.c", ":.. d"] {
+        fixture.run(line);
+    }
+    assert!(!fixture.read("calls").contains("--follow-up"));
+    fixture.send(":. e\x1be");
+    fixture.wait_for("edited");
+    fixture.run("");
+    let calls = fixture.read("calls");
+    let actual = (fixture.prompts(), calls.contains("\0--follow-up"));
+    let expected = (["a", ". b", "e\nedited"].map(String::from).to_vec(), true);
     assert_eq!(actual, expected);
 }
 

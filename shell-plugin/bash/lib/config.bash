@@ -11,11 +11,12 @@ if [[ -z "${WISSETTY_BIN-}" && -n "${FORGE_BIN-}" && "${FORGE_BIN##*/}" == wisse
 fi
 _WISSETTY_MAX_COMMIT_DIFF="${WISSETTY_MAX_COMMIT_DIFF:-${FORGE_MAX_COMMIT_DIFF:-100000}}"
 
-# Lines that belong to wissetty: `:command`, `:command text` and `: text`.
-# Kept in variables because Bash takes a quoted pattern after =~ literally.
-_WISSETTY_LINE_PATTERN='^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?| .*)$'
+# Lines that belong to wissetty: `:command`, `:command text`, `: text` and
+# `:. text`. Kept in variables because Bash takes a quoted pattern after =~
+# literally.
+_WISSETTY_LINE_PATTERN='^:([a-zA-Z][a-zA-Z0-9_-]*( .*)?|\.? .*)$'
 _WISSETTY_COMMAND_PATTERN='^:([a-zA-Z][a-zA-Z0-9_-]*)( (.*))?$'
-_WISSETTY_PROMPT_PATTERN='^: (.*)$'
+_WISSETTY_PROMPT_PATTERN='^:(\.?) (.*)$'
 _WISSETTY_COMMAND_PREFIX_PATTERN='^:([a-zA-Z][a-zA-Z0-9_-]*)?$'
 
 # Cached output of `list commands`

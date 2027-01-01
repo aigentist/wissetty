@@ -30,6 +30,8 @@ pub enum Experiment {
     ToolLayout,
     /// A key that attaches the image of the clipboard.
     PasteImage,
+    /// A line for the next prompt below the answer of a `:.` prompt.
+    FollowUp,
 }
 
 impl Experiment {
@@ -47,6 +49,7 @@ impl Experiment {
             Experiment::Acp => "Agent for editors",
             Experiment::ToolLayout => "Tool layout",
             Experiment::PasteImage => "Images from the clipboard",
+            Experiment::FollowUp => "Follow-up prompts",
         }
     }
 
@@ -68,6 +71,9 @@ impl Experiment {
             Experiment::Acp => "You use Wissetty in the chat of an editor that supports ACP",
             Experiment::ToolLayout => "Clear headers for tools and agents, with their output below",
             Experiment::PasteImage => "Alt+V attaches the image of the clipboard to your message",
+            Experiment::FollowUp => {
+                "After a prompt with \":.\" you write the next one until you press ESC"
+            }
         }
     }
 
@@ -85,6 +91,7 @@ impl Experiment {
             Experiment::Acp => "acp",
             Experiment::ToolLayout => "tool_layout",
             Experiment::PasteImage => "paste_image",
+            Experiment::FollowUp => "follow_up",
         }
     }
 }

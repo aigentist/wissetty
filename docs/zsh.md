@@ -109,6 +109,7 @@ Conversation:
 | Command | Action |
 | --- | --- |
 | `: <text>` | Send a prompt |
+| `:. <text>` | [Experimental](experimental/follow-up.md): send a prompt and write the next one below the answer |
 | `:conversation-new [prompt]`, `:new`, `:n` | Start a new conversation and return to the `wissetty` agent |
 | `:conversation [id]`, `:c` | Choose a conversation, or open the given one |
 | `:c -` | Return to the previous conversation |

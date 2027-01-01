@@ -406,6 +406,11 @@
       "type": "boolean",
       "default": false
     },
+    "follow_up": {
+      "description": "Experimental: whether a prompt with `:.` in the shell opens a line for\nthe next prompt below the answer, until ESC ends it. Defaults to\n`false`.",
+      "type": "boolean",
+      "default": false
+    },
     "subagents": {
       "description": "Whether the wissetty agent has the `task` tool to delegate work to\nother agents. It never has the `sage` tool, with either value.",
       "type": "boolean",

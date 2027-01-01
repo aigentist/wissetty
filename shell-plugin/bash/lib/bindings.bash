@@ -186,8 +186,8 @@ _wissetty_format_paste() {
         _WISSETTY_PASTES+=("$formatted")
         _WISSETTY_PASTE_TEXTS+=("$2")
         _WISSETTY_FORMATTED="$formatted"
-        # Without a space, `:` or `:command` would become another word
-        [[ ! "$1" =~ $_WISSETTY_COMMAND_PREFIX_PATTERN ]] || _WISSETTY_FORMATTED=" $formatted"
+        # Without a space, `:`, `:.` or `:command` would become another word
+        [[ "$1" != ":." && ! "$1" =~ $_WISSETTY_COMMAND_PREFIX_PATTERN ]] || _WISSETTY_FORMATTED=" $formatted"
     # A paste directly after other text, such as "@[", is a part of that word
     elif [[ -z "$1" || "$1" == *[[:space:]\]] ]]; then
         # The substitution drops line breaks at the end

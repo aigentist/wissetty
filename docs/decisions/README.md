@@ -51,6 +51,7 @@ Decisions that explain why the project is the way it is, in the order in which t
 | 0045 | 2027-01-01 | [The search reads files in parallel and stops within a file](0045-2027-01-01-search-while-reading.md) | in force | [#432](https://github.com/aigentist/wissetty/issues/432), [#431](https://github.com/aigentist/wissetty/issues/431) |
 | 0046 | 2027-01-01 | [With an experiment, commands give up the terminal for messages](0046-2027-01-01-messages-during-commands.md) | in force | [#442](https://github.com/aigentist/wissetty/issues/442) |
 | 0047 | 2027-01-01 | [The delivery of messages stops while the user changes one](0047-2027-01-01-waiting-messages.md) | in force | [#441](https://github.com/aigentist/wissetty/issues/441) |
+| 0048 | 2027-01-01 | [Follow-up prompts run in the same process until ESC](0048-2027-01-01-follow-up-prompts.md) | in force | [#445](https://github.com/aigentist/wissetty/issues/445) |
 
 ## Add a record
 
