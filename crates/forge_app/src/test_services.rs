@@ -105,6 +105,17 @@ impl TestServices {
         self.0.displays.lock().unwrap().clone()
     }
 
+    /// Sets the answers to further requests, as [`Parts::replies`] does.
+    pub(crate) fn add_replies(&self, text: &'static str, replies: impl IntoIterator<Item = Reply>) {
+        let replies = replies.into_iter().collect();
+        self.0.replies.lock().unwrap().insert(text, replies);
+    }
+
+    /// Returns the number of saved conversations.
+    pub(crate) fn saved_count(&self) -> usize {
+        self.0.conversations.lock().unwrap().len()
+    }
+
     /// Returns the saved conversation.
     pub(crate) fn saved(&self, id: &ConversationId) -> Conversation {
         self.0.conversations.lock().unwrap()[id].clone()

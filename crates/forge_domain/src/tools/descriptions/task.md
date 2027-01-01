@@ -29,12 +29,14 @@ Usage notes:
 - Launch multiple agents concurrently whenever possible, to maximize performance; to do that, use a single message with multiple tool uses
 - When the agent is done, it will return a single message back to you. The result returned by the agent is not visible to the user. To show the user the result, you should send a text message back to the user with a concise summary of the result.
 {{#if config.forkSubagent}}
-- An agent that was started with `context` "fresh" can be resumed using the \`session_id\` parameter by passing the agent ID from a previous invocation. When resumed, the agent continues with its full previous context preserved. When NOT resuming, it needs a detailed task description with all necessary context.
-- When the agent is done, it will return a single message back to you along with its agent ID. You can use the ID of a "fresh" agent to resume it later if needed for follow-up work.
+- An agent that was started with `context` "fresh" can be resumed using the \`session_id\` parameter by passing the ID from a previous result. When resumed, the agent continues with its full previous context preserved. When NOT resuming, it needs a detailed task description with all necessary context.
+- When the agent is done, it will return a single message back to you. For a "fresh" agent it ends with its `session_id`.
 {{else}}
-- Agents can be resumed using the \`session_id\` parameter by passing the agent ID from a previous invocation. When resumed, the agent continues with its full previous context preserved. When NOT resuming, each invocation starts fresh and you should provide a detailed task description with all necessary context.
-- When the agent is done, it will return a single message back to you along with its agent ID. You can use this ID to resume the agent later if needed for follow-up work.
+- Agents can be resumed using the \`session_id\` parameter by passing the ID from a previous result. When resumed, the agent continues with its full previous context preserved. When NOT resuming, each invocation starts fresh and you should provide a detailed task description with all necessary context.
+- When the agent is done, it will return a single message back to you. It ends with its `session_id`.
 {{/if}}
+- Send a follow-up question or a correction to the agent that did the work, with its `session_id`, instead of starting a new one. It still knows the topic, so it is faster and cheaper. It can resume the agents that it started itself in the same way, so address those through it.
+- Give a session only one task at a time, and wait for its result before you send the next one.
 - When some of several `tasks` fail, you get the results of the others and a `task_failed` with the cause for each failed one. Repeat only the failed tasks, if at all.
 - Provide clear, detailed prompts so the agent can work autonomously and return exactly the information you need.
 - The agent's outputs should generally be trusted

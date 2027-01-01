@@ -14,19 +14,19 @@ An agent can send a follow-up question to a subagent that already knows the topi
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: all tasks, the decisions are in `docs/decisions/0041`
+- Next: remove this plan and open the pull request
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Add the ID to the text of the result in `crates/forge_app/src/agent_executor.rs` (`execute`), with functions in `crates/forge_domain/src/tools/result.rs` that write and read it. Forks do not get it. Tests: the result of a task and of a fork, and one test for each request format (Anthropic, Bedrock, OpenAI Chat, OpenAI Responses, Google).
-- [ ] 2. Report a `session_id` in a wrong format and a session that is still working as errors, in `crates/forge_app/src/tool_registry.rs`, `agent_executor.rs` and `error.rs`. Tests: a wrong ID, and two tasks with one session.
-- [ ] 3. Give `AgentInput` in `crates/forge_domain/src/tools/catalog.rs` an optional `session_id` with the same rules, for agents that are called directly as a tool. Test: a direct call continues a session.
-- [ ] 4. Recommend in `crates/forge_domain/src/tools/descriptions/task.md` to send follow-up questions to the subagent that knows the topic. Check: snapshots of the tool descriptions.
-- [ ] 5. Keep the pairs of agent and `session_id` in the summary of a compaction: `crates/forge_domain/src/compact/summary.rs`, the transformers `trim_context_summary.rs` and `limit_summary.rs`, and the template of the summary. Depends on task 1. Tests: a unit test for each of them and the snapshot of the summary.
-- [ ] 6. Test the whole way in `agent_executor.rs`: a second prompt resumes the child, which resumes the grandchild, also after a compaction.
-- [ ] 7. Describe the behaviour in `docs/tools.md`.
+- [x] 1. Add the ID to the text of the result in `crates/forge_app/src/agent_executor.rs` (`execute`), with functions in `crates/forge_domain/src/tools/result.rs` that write and read it. Forks do not get it. Tests: the result of a task and of a fork, and one test for each request format (Anthropic, Bedrock, OpenAI Chat, OpenAI Responses, Google).
+- [x] 2. Report a `session_id` in a wrong format and a session that is still working as errors, in `crates/forge_app/src/tool_registry.rs`, `agent_executor.rs` and `error.rs`. Tests: a wrong ID, and two tasks with one session.
+- [x] 3. Give `AgentInput` in `crates/forge_domain/src/tools/catalog.rs` an optional `session_id` with the same rules, for agents that are called directly as a tool. Test: a direct call continues a session.
+- [x] 4. Recommend in `crates/forge_domain/src/tools/descriptions/task.md` to send follow-up questions to the subagent that knows the topic. Check: snapshots of the tool descriptions.
+- [x] 5. Keep the pairs of agent and `session_id` in the summary of a compaction: `crates/forge_domain/src/compact/summary.rs`, the transformers `trim_context_summary.rs` and `limit_summary.rs`, and the template of the summary. Depends on task 1. Tests: a unit test for each of them and the snapshot of the summary.
+- [x] 6. Test the whole way in `agent_executor.rs`: a second prompt resumes the child, which resumes the grandchild, also after a compaction.
+- [x] 7. Describe the behaviour in `docs/tools.md`.
 
 ## Verification Criteria
 
