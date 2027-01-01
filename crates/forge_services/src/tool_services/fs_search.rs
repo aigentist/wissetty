@@ -225,9 +225,10 @@ fn search_file(
 ) -> anyhow::Result<Vec<Match>> {
     let path = path.to_string_lossy().to_string();
     let show_line_numbers = params.show_line_numbers.unwrap_or(true);
-    let has_context = params.context.is_some()
-        || params.before_context.is_some()
-        || params.after_context.is_some();
+    let has_context = [params.context, params.before_context, params.after_context]
+        .into_iter()
+        .flatten()
+        .any(|lines| lines > 0);
     let mut matches = Vec::new();
 
     match params
@@ -249,27 +250,23 @@ fn search_file(
         }
         OutputMode::Count => {
             let mut count = 0;
-            // Without a line break in its matches, a pattern is counted by line
-            let multiline = searcher.multi_line_with_matcher(matcher);
-            searcher.search_slice(
-                matcher,
-                content,
-                Bytes(|_, block| {
-                    if multiline {
-                        // Adjacent matches arrive as one block. Its end is not
-                        // the end of a line: ignore an empty match there.
-                        let mut in_block = 0;
-                        matcher.find_iter(block, |found| {
-                            in_block += usize::from(found.start() < block.len());
-                            true
-                        })?;
-                        count += in_block.max(1);
-                    } else {
+            if searcher.multi_line_with_matcher(matcher) {
+                // The searcher joins adjacent matches, so count them here. An
+                // empty match after the last line is not a match in a line.
+                matcher.find_iter(content, |found| {
+                    count += usize::from(found.start() < content.len());
+                    true
+                })?;
+            } else {
+                searcher.search_slice(
+                    matcher,
+                    content,
+                    Bytes(|_, _| {
                         count += 1;
-                    }
-                    Ok(true)
-                }),
-            )?;
+                        Ok(true)
+                    }),
+                )?;
+            }
             if count > 0 {
                 matches.push(Match { path, result: Some(MatchResult::Count { count }) });
             }
@@ -1160,6 +1157,8 @@ mod test {
                     pattern: "one.two".to_string(),
                     output_mode: Some(output_mode),
                     multiline: Some(true),
+                    // Models send zero for no context
+                    context: Some(0),
                     ..Default::default()
                 },
             )
@@ -1176,13 +1175,15 @@ mod test {
         let fixture = fixture_files(&[
             ("blank.txt", b"header\n\nfooter\n"),
             ("no_newline.txt", b"end end"),
+            ("words.txt", b"foo foo\nbar\n"),
         ])
         .unwrap();
         let cases = [
             ("^$", vec![count("blank.txt", 1)]),
             (r"^\s*$", vec![count("blank.txt", 1)]),
-            (r"r\s*$", vec![count("blank.txt", 2)]),
+            (r"er\s*$", vec![count("blank.txt", 2)]),
             ("end", vec![count("no_newline.txt", 1)]),
+            (r"\bfoo\s+\b", vec![count("words.txt", 2)]),
         ];
 
         for (pattern, matches) in cases {
