@@ -295,6 +295,8 @@ fn test_alt_v_shows_a_message_and_keeps_the_line() {
     };
     fixture.send(": text\x1bv");
     fixture.wait_for("There is no image.");
+    // The prompt is drawn again below the message
+    fixture.wait_for_prompt();
     fixture.run("");
     let actual = fixture.prompts();
     let expected = ["text"];
