@@ -50,6 +50,12 @@ pub(crate) struct Parts {
     searched: Mutex<Vec<PathBuf>>,
     #[setters(skip)]
     displays: Mutex<Vec<OutputDisplay>>,
+    /// Files of the working directory, all tracked by Git
+    #[setters(skip)]
+    files: Mutex<Vec<File>>,
+    /// Every request that the model got
+    #[setters(skip)]
+    requests: Mutex<Vec<Context>>,
 }
 
 impl Parts {
@@ -103,6 +109,17 @@ impl TestServices {
 
     pub(crate) fn displays(&self) -> Vec<OutputDisplay> {
         self.0.displays.lock().unwrap().clone()
+    }
+
+    /// Adds a file to the working directory and to Git.
+    pub(crate) fn add_file(&self, path: &str) {
+        let file = File { path: path.to_string(), is_dir: false };
+        self.0.files.lock().unwrap().push(file);
+    }
+
+    /// Returns every request that the model got.
+    pub(crate) fn requests(&self) -> Vec<Context> {
+        self.0.requests.lock().unwrap().clone()
     }
 
     /// Sets the answers to further requests, as [`Parts::replies`] does.
@@ -298,6 +315,7 @@ impl ProviderService for Parts {
         context: Context,
         _provider: Provider<Url>,
     ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
+        self.requests.lock().unwrap().push(context.clone());
         let text = context
             .messages
             .iter()
@@ -507,7 +525,7 @@ impl FileDiscoveryService for Parts {
     }
 
     async fn list_current_directory(&self) -> anyhow::Result<Vec<File>> {
-        Ok(Vec::new())
+        Ok(self.files.lock().unwrap().clone())
     }
 }
 
@@ -636,8 +654,18 @@ impl ShellService for Parts {
         started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
         let mut exit_code = Some(1);
+        let mut stdout = self.pieces.concat();
         // The system prompt also runs commands, but silently
-        if display != OutputDisplay::Silent {
+        if display == OutputDisplay::Silent {
+            let files = self.files.lock().unwrap();
+            if !files.is_empty() {
+                exit_code = Some(0);
+                stdout = files
+                    .iter()
+                    .map(|file| format!("{}\n", file.path))
+                    .collect();
+            }
+        } else {
             exit_code = self.exit_code;
             self.displays.lock().unwrap().push(display);
             self.has_sender.lock().unwrap().push(sender.is_some());
@@ -652,12 +680,7 @@ impl ShellService for Parts {
                 }
             }
         }
-        let output = CommandOutput {
-            command,
-            stdout: self.pieces.concat(),
-            stderr: String::new(),
-            exit_code,
-        };
+        let output = CommandOutput { command, stdout, stderr: String::new(), exit_code };
         Ok(ShellOutput { output, shell: "bash".to_string(), description })
     }
 }

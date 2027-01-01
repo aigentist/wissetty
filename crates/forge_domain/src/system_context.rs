@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use derive_setters::Setters;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -53,6 +55,30 @@ impl Extension {
             total_extensions,
             remaining_percentage: remaining_percentage.into(),
         }
+    }
+}
+
+/// The files of the working directory as the system prompt describes them. A
+/// conversation keeps them from its start, so that a new file does not
+/// invalidate the prompt cache of the provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Setters)]
+#[setters(strip_option, into)]
+pub struct WorkspaceFiles {
+    /// Working directory to which the files belong
+    pub cwd: PathBuf,
+    /// Files and directories directly in the working directory
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
+    /// Statistics of the tracked files, if the directory belongs to a Git
+    /// repository
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extensions: Option<Extension>,
+}
+
+impl WorkspaceFiles {
+    /// Creates the description of a working directory without files.
+    pub fn new(cwd: impl Into<PathBuf>) -> Self {
+        Self { cwd: cwd.into(), files: Vec::new(), extensions: None }
     }
 }
 
