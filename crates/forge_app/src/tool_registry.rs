@@ -1,4 +1,6 @@
+use std::future::ready;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,6 +16,7 @@ use forge_template::Element;
 use futures::future::join_all;
 use serde_json::{Map, Value, json};
 use strum::IntoEnumIterator;
+use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use crate::agent_executor::{AgentExecutor, agent_title};
@@ -139,14 +142,23 @@ fn retain_enabled_tools(tools: &mut Vec<ToolDefinition>, config: &forge_config::
 }
 
 /// Runs a tool call and stops it when its time limit is over, if it has one.
+/// The limit counts from the end of `started`.
 async fn call_with_timeout(
     tool_name: &ToolName,
     limit: Option<Duration>,
+    started: impl Future<Output = ()>,
     call: impl Future<Output = anyhow::Result<ToolOutput>>,
 ) -> anyhow::Result<ToolOutput> {
     let Some(limit) = limit else {
         return call.await;
     };
+    let mut call = pin!(call);
+    tokio::select! {
+        biased;
+        () = started => {}
+        output = &mut call => return output,
+    }
+    // Unlike `sleep` in a `select!`, this also stops a call that never rests
     timeout(limit, call)
         .await
         .context(Error::CallTimeout { timeout: limit.as_secs(), tool_name: tool_name.clone() })?
@@ -370,8 +382,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             }
 
             let limit = tool_call_limit(&tool_input, self.tool_timeout()?);
-            let call = self.tool_executor.execute(tool_input, context);
-            let output = call_with_timeout(&tool_name, limit, call).await?;
+            let (started, has_started) = oneshot::channel();
+            // Only a command in the terminal waits for others. For every other
+            // call the sender is dropped here, so the limit counts at once.
+            let is_queued =
+                matches!(tool_input, ToolCatalog::Shell(_)) && context.detached_thread().is_none();
+            let started = is_queued.then_some(started);
+            let has_started = async { has_started.await.unwrap_or_default() };
+            let call = self.tool_executor.execute(tool_input, context, started);
+            let output = call_with_timeout(&tool_name, limit, has_started, call).await?;
             Ok(ToolRun::Executed(output))
         } else if self.agent_executor.contains_tool(&input.name).await? {
             // Handle agent delegation tool calls
@@ -404,7 +423,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             let config = self.services.read_trusted_mcp_config().await?;
             let limit = mcp_call_limit(&config, &server, self.tool_timeout()?);
             let call = self.mcp_executor.execute(&server, input);
-            let output = call_with_timeout(&tool_name, Some(limit), call).await?;
+            let output = call_with_timeout(&tool_name, Some(limit), ready(()), call).await?;
             let text = output
                 .values
                 .iter()
@@ -659,6 +678,7 @@ impl<S> ToolRegistry<S> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::future::ready;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -666,14 +686,16 @@ mod tests {
     use fake::{Fake, Faker};
     use forge_config::ForgeConfig;
     use forge_domain::{
-        Agent, AgentId, CallHeader, CallKind, ConfigOperation, Environment, McpConfig, ModelId,
-        PermissionOperation, ProviderId, TaskInput, TemplateConfig, ToolCallArguments,
-        ToolCallContext, ToolCallFull, ToolCatalog, ToolName,
+        Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, Environment, McpConfig,
+        ModelId, PermissionOperation, ProviderId, TaskInput, TemplateConfig, ThreadId,
+        ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog, ToolName,
     };
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
     use crate::app::build_template_config;
     use crate::error::Error;
+    use crate::test_services::{Parts, TestServices};
     use crate::tool_registry::{
         ToolRegistry, call_with_timeout, create_test_agents, denied_output, fork_source,
         mcp_call_limit, mcp_operation, mcp_title, retain_enabled_tools, tool_call_limit,
@@ -750,6 +772,7 @@ mod tests {
         let actual = call_with_timeout(
             &ToolName::new("slow"),
             Some(Duration::from_secs(5)),
+            ready(()),
             fixture,
         )
         .await
@@ -757,6 +780,80 @@ mod tests {
         .to_string();
 
         let expected = "Tool 'slow' timed out after 5 seconds";
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_time_limit_stops_a_call_that_never_rests() {
+        let fixture = async {
+            loop {
+                tokio::task::consume_budget().await;
+            }
+        };
+
+        let actual = call_with_timeout(
+            &ToolName::new("shell"),
+            Some(Duration::from_millis(20)),
+            ready(()),
+            fixture,
+        )
+        .await
+        .is_err();
+
+        assert!(actual);
+    }
+
+    /// Calls `shell` with a time limit of 5 seconds. Returns the error, if any.
+    async fn shell_error(wait: u64, time: u64, context: ToolCallContext) -> Option<String> {
+        let agent = Agent::new(
+            AgentId::new("wissetty"),
+            ProviderId::ANTHROPIC,
+            ModelId::new("test-model"),
+        )
+        .tools(vec![ToolName::new("shell")]);
+        let services = Parts::default()
+            .config(ForgeConfig::default().tool_timeout_secs(5u64))
+            .command_wait(Duration::from_secs(wait))
+            .command_time(Duration::from_secs(time));
+        let call = ToolCallFull::new("shell").arguments(json!({"command": "ls"}));
+
+        let result = ToolRegistry::new(Arc::new(TestServices::new(services)))
+            .call(&agent, &context, call)
+            .await;
+
+        result
+            .is_error()
+            .then(|| result.output.as_str().unwrap_or_default().to_string())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_time_limit_of_a_command_does_not_count_the_wait() {
+        let fixture = ToolCallContext::new(Default::default());
+
+        let actual = [
+            shell_error(60, 4, fixture.clone()).await,
+            shell_error(60, 6, fixture.clone()).await,
+            shell_error(0, 6, fixture).await,
+        ]
+        .map(|error| error.map(|error| error.contains("Tool 'shell' timed out after 5 seconds")));
+
+        let expected = [None, Some(true), Some(true)];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_time_limit_of_a_detached_command_counts_at_once() {
+        let fixture = ToolCallContext::new(Default::default())
+            .for_thread(Some(AgentThread::new(ThreadId::generate())))
+            .is_subagent(true);
+
+        let actual = [
+            shell_error(0, 4, fixture.clone()).await,
+            shell_error(0, 6, fixture).await,
+        ]
+        .map(|error| error.map(|error| error.contains("Tool 'shell' timed out after 5 seconds")));
+
+        let expected = [None, Some(true)];
         assert_eq!(actual, expected);
     }
 

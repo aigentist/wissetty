@@ -11,6 +11,7 @@ use forge_domain::{
     ToolOutput, WorktreeLosses, WorktreeRemoval,
 };
 use tokio::sync::mpsc::Sender;
+use tokio::sync::oneshot;
 use url::Url;
 
 use crate::{EnvironmentInfra, Walker};
@@ -558,7 +559,9 @@ pub trait NetFetchService: Send + Sync {
 #[async_trait::async_trait]
 pub trait ShellService: Send + Sync {
     /// Executes a shell command and returns the output. With `sender` it runs
-    /// without a terminal and the sender gets the output in pieces.
+    /// without a terminal and the sender gets the output in pieces. Without
+    /// `sender` it can wait for other commands first, and `started` is told
+    /// when that wait is over.
     #[allow(clippy::too_many_arguments)]
     async fn execute(
         &self,
@@ -569,6 +572,7 @@ pub trait ShellService: Send + Sync {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput>;
 }
 
@@ -1096,6 +1100,7 @@ impl<I: Services> ShellService for I {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
         self.shell_service()
             .execute(
@@ -1106,6 +1111,7 @@ impl<I: Services> ShellService for I {
                 env_vars,
                 description,
                 sender,
+                started,
             )
             .await
     }

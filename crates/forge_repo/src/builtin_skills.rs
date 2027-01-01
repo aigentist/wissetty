@@ -735,6 +735,7 @@ mod validator_tests {
                 fixture.project.clone(),
                 forge_domain::OutputDisplay::Silent,
                 None,
+                None,
             )
             .await
             .unwrap();

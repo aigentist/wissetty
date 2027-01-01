@@ -7,6 +7,7 @@ use forge_app::domain::Environment;
 use forge_app::{CommandInfra, EnvironmentInfra, ShellOutput, ShellService};
 use strip_ansi_escapes::strip;
 use tokio::sync::mpsc::Sender;
+use tokio::sync::oneshot;
 
 // Strips out the ansi codes from content.
 fn strip_ansi(content: String) -> String {
@@ -50,6 +51,7 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
         Self::validate_command(&command)?;
 
@@ -61,7 +63,7 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
             }
             None => {
                 self.infra
-                    .execute_command(command, cwd, display, env_vars)
+                    .execute_command(command, cwd, display, env_vars, started)
                     .await?
             }
         };
@@ -99,6 +101,7 @@ mod tests {
             _working_dir: PathBuf,
             _display: forge_domain::OutputDisplay,
             env_vars: Option<Vec<String>>,
+            _started: Option<oneshot::Sender<()>>,
         ) -> anyhow::Result<CommandOutput> {
             // Verify that environment variables are passed through correctly
             assert_eq!(env_vars, self.expected_env_vars);
@@ -189,6 +192,7 @@ mod tests {
                 Some(vec!["PATH".to_string(), "HOME".to_string()]),
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -207,6 +211,7 @@ mod tests {
                 PathBuf::from("."),
                 false,
                 forge_domain::OutputDisplay::Plain,
+                None,
                 None,
                 None,
                 None,
@@ -233,6 +238,7 @@ mod tests {
                 Some(vec![]),
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
@@ -253,6 +259,7 @@ mod tests {
                 forge_domain::OutputDisplay::Plain,
                 None,
                 Some("Prints hello to stdout".to_string()),
+                None,
                 None,
             )
             .await
@@ -276,6 +283,7 @@ mod tests {
                 PathBuf::from("."),
                 false,
                 forge_domain::OutputDisplay::Plain,
+                None,
                 None,
                 None,
                 None,
@@ -304,6 +312,7 @@ mod tests {
                 Some(vec!["PATH".to_string()]),
                 None,
                 Some(sender),
+                None,
             )
             .await
             .unwrap();
@@ -333,6 +342,7 @@ mod tests {
                 None,
                 None,
                 Some(sender),
+                None,
             )
             .await
             .unwrap_err()

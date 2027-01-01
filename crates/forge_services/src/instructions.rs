@@ -39,6 +39,7 @@ impl<F: EnvironmentInfra + FileReaderInfra + CommandInfra> ForgeCustomInstructio
                 self.infra.get_environment().cwd,
                 forge_domain::OutputDisplay::Silent,
                 None, // no environment variables needed for git command
+                None,
             )
             .await
             .ok()?;

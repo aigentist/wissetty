@@ -19,10 +19,10 @@ use crate::{AgentRegistry, ConversationService, EnvironmentInfra, Services};
 /// Tells the model that it is a fork. The history alone looks as if it were
 /// still the caller.
 const FORK_NOTICE: &str = "You are a fork: a copy of the agent above, started for one task. \
-The conversation so far is background that you share with the original agent, which goes on \
-with the rest of the work itself. Do only the task below, do not continue the earlier work and \
-do not start another fork. Your last message is the only thing that the original agent gets \
-from you, so put the complete result into it.";
+The conversation so far is background that you share with the original agent, which waits \
+for your result and then goes on with the rest of the work itself. Do only the task below, do not \
+continue the earlier work and do not start another fork. Your last message is the only thing that \
+the original agent gets from you, so put the complete result into it.";
 
 /// Returns the conversation of a fork: the context of the caller and the task.
 ///

@@ -499,9 +499,10 @@ where
         working_dir: PathBuf,
         display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
+        started: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
-            .execute_command(command, working_dir, display, env_vars)
+            .execute_command(command, working_dir, display, env_vars, started)
             .await
     }
 

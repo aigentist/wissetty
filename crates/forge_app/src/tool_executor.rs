@@ -7,8 +7,8 @@ use forge_domain::{
     OutputDisplay, SubagentEvent, ThreadId, ToolCallContext, ToolCatalog, ToolOutput,
     WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval,
 };
-use tokio::sync::Notify;
 use tokio::sync::mpsc::{Receiver, channel};
+use tokio::sync::{Notify, oneshot};
 
 use crate::call_display::{failure_title, has_layout, show};
 use crate::fmt::content::FormatContent;
@@ -311,6 +311,7 @@ impl<
         &self,
         input: ToolCatalog,
         context: &ToolCallContext,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ToolOperation> {
         Ok(match input {
             ToolCatalog::Read(input) => {
@@ -395,7 +396,7 @@ impl<
                 } else {
                     OutputDisplay::Plain
                 };
-                let run = |sender| {
+                let run = |sender, started| {
                     self.services.execute(
                         input.command,
                         PathBuf::from(normalized_cwd),
@@ -404,14 +405,15 @@ impl<
                         input.env,
                         input.description,
                         sender,
+                        started,
                     )
                 };
                 let output = match context.detached_thread() {
                     Some(thread) => {
                         let (sender, pieces) = channel(MAX_WAITING_PIECES);
-                        forward_output(run(Some(sender)), pieces, thread, context).await?
+                        forward_output(run(Some(sender), None), pieces, thread, context).await?
                     }
-                    None => run(None).await?,
+                    None => run(None, started).await?,
                 };
                 let exit_code = output.output.exit_code;
                 if has_layout && exit_code != Some(0) {
@@ -494,10 +496,23 @@ impl<
         })
     }
 
+    /// Runs a tool and sends its output to the UI.
+    ///
+    /// # Arguments
+    ///
+    /// * `tool_input` - The tool and its arguments
+    /// * `context` - Context of the call
+    /// * `started` - Is told when a command in the terminal starts, after it
+    ///   waited for others
+    ///
+    /// # Errors
+    ///
+    /// Fails when the tool fails, or when the UI no longer receives messages.
     pub async fn execute(
         &self,
         tool_input: ToolCatalog,
         context: &ToolCallContext,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ToolOutput> {
         let tool_kind = tool_input.kind();
         let env = context.working_environment(self.services.get_environment())?;
@@ -521,7 +536,9 @@ impl<
             self.require_prior_read(context, &input.file_path, "overwrite it")?;
         }
 
-        let execution_result = self.call_internal(tool_input.clone(), context).await;
+        let execution_result = self
+            .call_internal(tool_input.clone(), context, started)
+            .await;
 
         if let Err(ref error) = execution_result {
             tracing::error!(error = ?error, "Tool execution failed");
@@ -588,7 +605,7 @@ mod tests {
             let (ui, mut messages) = channel(1);
             let search = ToolCatalog::FsSearch(FSSearch::default());
 
-            results.push(fixture.execute(search, &context(ui)).await.unwrap());
+            results.push(fixture.execute(search, &context(ui), None).await.unwrap());
             shown.push(messages.recv().await.map(|message| match message.unwrap() {
                 ChatResponse::TaskMessage { content } => content.as_str().to_string(),
                 other => panic!("Unexpected event: {other:?}"),

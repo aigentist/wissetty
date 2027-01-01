@@ -11,6 +11,8 @@ use derive_setters::Setters;
 use forge_config::ForgeConfig;
 use forge_domain::*;
 use tokio::sync::mpsc::Sender;
+use tokio::sync::oneshot;
+use tokio::time::sleep;
 use url::Url;
 
 use crate::services::*;
@@ -30,6 +32,10 @@ pub(crate) struct Parts {
     /// Output of each command
     pieces: Vec<&'static str>,
     exit_code: Option<i32>,
+    /// How long each command waits for others before it starts
+    command_wait: Duration,
+    /// How long each command runs
+    command_time: Duration,
     #[setters(skip)]
     replies: Mutex<HashMap<&'static str, VecDeque<Reply>>>,
     #[setters(skip)]
@@ -599,6 +605,7 @@ impl ShellService for Parts {
         _env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
+        started: Option<oneshot::Sender<()>>,
     ) -> anyhow::Result<ShellOutput> {
         let mut exit_code = Some(1);
         // The system prompt also runs commands, but silently
@@ -606,6 +613,11 @@ impl ShellService for Parts {
             exit_code = self.exit_code;
             self.displays.lock().unwrap().push(display);
             self.has_sender.lock().unwrap().push(sender.is_some());
+            sleep(self.command_wait).await;
+            if let Some(started) = started {
+                let _ = started.send(());
+            }
+            sleep(self.command_time).await;
             if let Some(sender) = sender {
                 for piece in &self.pieces {
                     sender.send(piece.to_string()).await?;
