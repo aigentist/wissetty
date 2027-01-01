@@ -219,6 +219,9 @@ fn forwarded(
         | ChatResponse::TaskComplete
         // Only the main agent sends it
         | ChatResponse::CommandOutput(_)
+        // The output of the tool already shows these to the user
+        | ChatResponse::FileChanged(_)
+        | ChatResponse::TodosChanged(_)
         | ChatResponse::Interrupt { .. } => None,
     };
     message.map(|message| in_thread(message, thread))
@@ -661,6 +664,8 @@ mod tests {
                 }
                 ChatResponse::CommandOutput(piece) => format!("output {}", piece.trim()),
                 ChatResponse::ToolCallEnd(result) => format!("end {}", result.name),
+                ChatResponse::FileChanged(change) => format!("changed {}", change.path.display()),
+                ChatResponse::TodosChanged(todos) => format!("todos {}", todos.len()),
                 ChatResponse::RetryAttempt { .. } => "retry".to_string(),
                 ChatResponse::Interrupt { .. } => "interrupt".to_string(),
                 ChatResponse::Subagent { thread, event } => {

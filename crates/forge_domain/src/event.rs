@@ -26,6 +26,48 @@ impl UserCommand {
     ) -> Self {
         Self { name: name.to_string(), template: value.into(), parameters }
     }
+
+    /// Creates a custom command from its saved prompt and the text that the
+    /// user wrote after its name. The text goes where the prompt uses
+    /// `parameters`, or to the end of a prompt that does not use it.
+    ///
+    /// # Arguments
+    /// * `name` - Name of the command
+    /// * `prompt` - Saved prompt of the command
+    /// * `text` - Text after the name, can be empty
+    pub fn from_prompt(name: impl ToString, prompt: impl Into<String>, text: &str) -> Self {
+        let prompt = prompt.into();
+        let text = text.trim();
+
+        if text.is_empty() {
+            return Self::new(name, Template::new(prompt), Vec::new());
+        }
+
+        let template = if uses_parameters(&prompt) {
+            prompt
+        } else {
+            format!("{}\n\n{{{{parameters}}}}", prompt.trim_end())
+                .trim_start()
+                .to_string()
+        };
+
+        Self::new(name, Template::new(template), vec![text.to_string()])
+    }
+}
+
+/// Tells whether a tag of the prompt mentions `parameters`. A tag escaped with
+/// one backslash is printed as it is and does not count.
+fn uses_parameters(prompt: &str) -> bool {
+    let parts = prompt.split("{{").collect::<Vec<_>>();
+
+    parts.windows(2).any(|pair| match pair {
+        [before, rest] => {
+            let escaped = before.ends_with('\\') && !before.ends_with("\\\\");
+            let tag = rest.split("}}").next().unwrap_or_default();
+            !escaped && tag.contains("parameters")
+        }
+        _ => false,
+    })
 }
 
 impl From<UserCommand> for Event {
@@ -179,7 +221,33 @@ impl Event {
 
 #[cfg(test)]
 mod tests {
+    use pretty_assertions::assert_eq;
+
     use super::*;
+
+    #[test]
+    fn test_custom_command_puts_the_text_into_its_prompt() {
+        let fixture = [
+            ("Review", ""),
+            ("Review", " src main "),
+            ("Review {{parameters}} now", "src"),
+            (r"Print \{{parameters}}", "src"),
+            ("", "src"),
+        ];
+        let actual = fixture.map(|(prompt, text)| UserCommand::from_prompt("do", prompt, text));
+        let command = |template: &str, parameters: &[&str]| {
+            let parameters = parameters.iter().map(ToString::to_string).collect();
+            UserCommand::new("do", Template::new(template), parameters)
+        };
+        let expected = [
+            command("Review", &[]),
+            command("Review\n\n{{parameters}}", &["src main"]),
+            command("Review {{parameters}} now", &["src"]),
+            command("Print \\{{parameters}}\n\n{{parameters}}", &["src"]),
+            command("{{parameters}}", &["src"]),
+        ];
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn test_into_feedback() {

@@ -95,21 +95,6 @@ impl ForgeCommand {
     }
 }
 
-/// Tells whether a tag of the prompt mentions `parameters`. A tag escaped with
-/// one backslash is printed as it is and does not count.
-fn uses_parameters(prompt: &str) -> bool {
-    let parts = prompt.split("{{").collect::<Vec<_>>();
-
-    parts.windows(2).any(|pair| match pair {
-        [before, rest] => {
-            let escaped = before.ends_with('\\') && !before.ends_with("\\\\");
-            let tag = rest.split("}}").next().unwrap_or_default();
-            !escaped && tag.contains("parameters")
-        }
-        _ => false,
-    })
-}
-
 #[derive(Debug)]
 pub struct ForgeCommandManager {
     commands: Arc<Mutex<Vec<ForgeCommand>>>,
@@ -379,32 +364,6 @@ impl ForgeCommandManager {
         }
     }
 
-    /// Builds the event of a custom command from its saved prompt and the text
-    /// after its name. The text goes where the prompt uses `parameters`, or to
-    /// the end of a prompt that does not use it.
-    fn custom_command(command: ForgeCommand, text: &str) -> UserCommand {
-        let prompt = command.value.unwrap_or_default();
-        let text = text.trim();
-
-        if text.is_empty() {
-            return UserCommand::new(command.name, Template::new(prompt), Vec::new());
-        }
-
-        let template = if uses_parameters(&prompt) {
-            prompt
-        } else {
-            format!("{}\n\n{{{{parameters}}}}", prompt.trim_end())
-                .trim_start()
-                .to_string()
-        };
-
-        UserCommand::new(
-            command.name,
-            Template::new(template),
-            vec![text.to_string()],
-        )
-    }
-
     pub fn parse(&self, input: &str) -> anyhow::Result<AppCommand> {
         // Shell commands (start with !) bypass Clap entirely.
         if input.trim().starts_with('!') {
@@ -489,7 +448,12 @@ impl ForgeCommandManager {
                 if let Some(command) = self.find(command_name) {
                     if command.is_custom() {
                         let text = trimmed.strip_prefix(first).unwrap_or_default();
-                        return Ok(AppCommand::Custom(Self::custom_command(command, text)));
+                        let prompt = command.value.unwrap_or_default();
+                        return Ok(AppCommand::Custom(UserCommand::from_prompt(
+                            command.name,
+                            prompt,
+                            text,
+                        )));
                     }
 
                     let rest_parts: Vec<&str> = rest.to_vec();
