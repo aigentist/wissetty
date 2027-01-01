@@ -14,8 +14,8 @@ Issue #354: someone who uses Wissetty in the chat of an editor sees file edits a
 
 ## Status
 
-- Done: analysis, task 1
-- Next: task 2
+- Done: analysis, tasks 1 to 3
+- Next: task 4
 - Open questions: none
 
 ## Implementation Plan
@@ -24,8 +24,8 @@ Issue #354: someone who uses Wissetty in the chat of an editor sees file edits a
   - `FsWriteOutput` (`crates/forge_app/src/services.rs:118`) gets the written content, because `crates/forge_services/src/tool_services/fs_write.rs:100` changes line endings.
   - The terminal ignores both events (`crates/forge_main/src/ui.rs`, `crates/forge_main/src/agent_threads.rs`), and `forwarded` in `crates/forge_app/src/agent_executor.rs:185` drops them for subagents that are not detached.
   - Tests: events of each tool in `tool_executor.rs`, no event after a failure, written content with CRLF in `fs_write.rs`.
-- [ ] 2. Show edits as diffs (depends on 1). In `crates/forge_acp/src/updates.rs` an open call and an open subagent keep their diffs. The final update of a call has the diffs and the syntax errors instead of the text output. A diff of a subagent is sent at once, so that a cancel does not lose it, and stays above its answer in the final update. A deleted file is a diff with an empty new text, because version 1 of the protocol has no other form; the title of the call, or a line above the diff of a subagent, says that it was removed. Tests: edit, new file with a syntax error, deletion and a cancelled subagent in `updates.rs`.
-- [ ] 3. Show the task list as plan (depends on 1). `updates.rs` converts the list of the main agent to a `Plan` update with medium priority; the list never holds cancelled tasks. Test in `updates.rs`.
+- [x] 2. Show edits as diffs (depends on 1). In `crates/forge_acp/src/updates.rs` an open call and an open subagent keep their diffs. The final update of a call has the diffs and the syntax errors instead of the text output. A diff of a subagent is sent at once, so that a cancel does not lose it, and stays above its answer in the final update. A deleted file is a diff with an empty new text, because version 1 of the protocol has no other form; the title of the call, or a line above the diff of a subagent, says that it was removed. Tests: edit, new file with a syntax error, deletion and a cancelled subagent in `updates.rs`.
+- [x] 3. Show the task list as plan (depends on 1). `updates.rs` converts the list of the main agent to a `Plan` update with medium priority; the list never holds cancelled tasks. Test in `updates.rs`.
 - [ ] 4. Share the handling of custom commands. Move `custom_command` and `uses_parameters` from `crates/forge_main/src/model.rs:100` and `:385` to a constructor of `UserCommand` in `crates/forge_domain/src/event.rs`, with their tests. The terminal behaves as before.
 - [ ] 5. Offer commands (depends on 4). After the response to a new session, `crates/forge_acp/src/server.rs` sends `available_commands_update` with `compact` and the custom commands. `Session::chat` (`crates/forge_acp/src/session.rs`) runs a prompt that starts with `/` and a known name; `compact` calls `compact_conversation` and answers with one line. An unknown name stays normal text, because a prompt can start with a path. `compact` wins over a custom command with this name. If the commands cannot be loaded, the session works without them and the error is logged. Tests: parsing in `session.rs`, list and run of a custom command, and `compact` as the first prompt and later, in `crates/forge_main/tests/acp.rs`.
 - [ ] 6. Send questions through the channel of the session. In `crates/forge_infra/src/interaction.rs` the channel carries an enum of permission question and question with text, rows and whether several are allowed; the answer is a text or the positions of the rows. `Interaction::Client` also knows whether the client can answer. Only then `can_prompt` is true and `prompt_question`, `select_one` and `select_many` in `crates/forge_infra/src/forge_infra.rs:318` ask it. `select_one_with_details` stays without an answer, because only the trust questions use it. `crates/forge_services/src/tool_services/followup.rs` does not change. Tests in `forge_infra.rs`: answers, dropped question, client without support, trust question.

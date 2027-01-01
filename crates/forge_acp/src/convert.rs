@@ -6,12 +6,14 @@ use std::str::FromStr;
 
 use agent_client_protocol::Error;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, McpServer, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    ResourceLink, ToolCall, ToolCallContent, ToolCallStatus, ToolKind,
+    ContentBlock, Diff, McpServer, PermissionOption, PermissionOptionId, PermissionOptionKind,
+    Plan, PlanEntry, PlanEntryPriority, PlanEntryStatus, ResourceLink, ToolCall, ToolCallContent,
+    ToolCallStatus, ToolKind,
 };
 use forge_domain::{
-    Error as DomainError, FileTag, McpConfig, McpServerConfig, PermissionOperation,
-    PolicyPermission, ServerName, TitleFormat, ToolCallFull, ToolCatalog, escape_invisible,
+    Error as DomainError, FileChange, FileTag, McpConfig, McpServerConfig, PermissionOperation,
+    PolicyPermission, ServerName, TitleFormat, Todo, TodoStatus, ToolCallFull, ToolCatalog,
+    escape_invisible,
 };
 use url::Url;
 
@@ -162,6 +164,44 @@ pub fn code_block(text: &str) -> ToolCallContent {
     ToolCallContent::from(format!("{fence}\n{text}\n{fence}"))
 }
 
+/// Shows a changed file as a diff, with the syntax errors below it. A deleted
+/// file has an empty new text, because version 1 of the protocol has no other
+/// form for it.
+pub fn change_content(change: &FileChange) -> Vec<ToolCallContent> {
+    let diff = Diff::new(
+        change.path.clone(),
+        change.after.clone().unwrap_or_default(),
+    )
+    .old_text(change.before.clone());
+    let errors: Vec<_> = change
+        .errors
+        .iter()
+        .map(|error| format!("{}:{} {}", error.line, error.column, error.message))
+        .collect();
+    let errors =
+        (!errors.is_empty()).then(|| code_block(&format!("Syntax errors:\n{}", errors.join("\n"))));
+    std::iter::once(diff.into()).chain(errors).collect()
+}
+
+/// Converts the task list of the agent. It has no priorities, so all tasks
+/// have the same.
+pub fn plan(todos: &[Todo]) -> Plan {
+    let entries = todos.iter().filter_map(|todo| {
+        let status = match todo.status {
+            TodoStatus::Pending => PlanEntryStatus::Pending,
+            TodoStatus::InProgress => PlanEntryStatus::InProgress,
+            TodoStatus::Completed => PlanEntryStatus::Completed,
+            TodoStatus::Cancelled => return None,
+        };
+        Some(PlanEntry::new(
+            todo.content.clone(),
+            PlanEntryPriority::Medium,
+            status,
+        ))
+    });
+    Plan::new(entries.collect())
+}
+
 /// Returns the question about an operation on one line. Hidden characters are
 /// visible in it.
 pub fn question_title(message: &str) -> String {
@@ -184,7 +224,7 @@ pub fn operation_content(operation: &PermissionOperation) -> Vec<ToolCallContent
 }
 
 /// Shows a path on one line, different for every path.
-fn path_text(path: &Path) -> String {
+pub fn path_text(path: &Path) -> String {
     let path = path.display().to_string();
     // On Windows a backslash separates directories, and names have no control
     // characters
