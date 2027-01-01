@@ -15,6 +15,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Forks](forks.md) | Subagents that know the conversation so far | `fork_subagent` |
 | [Questions during the work](questions.md) | The agent asks you a question and continues with your answer | `ask_user` |
 | [Messages while the agent works](messages.md) | You write to the agent without stopping it | `message_while_working` |
+| [Messages during commands](messages-during-commands.md) | You also write while a command runs, which then has no terminal | `message_during_command` |
 | [MCP commands](mcp-commands.md) | Commands such as `:mcp` and `:mcp-login` for your MCP servers | `mcp_commands` |
 | [Worktree for the agent](agent-worktree.md) | The agent works in its own git worktree when you ask for it | `agent_worktree` |
 | [Images in the terminal](images.md) | Images of the conversation are shown in Kitty and Ghostty | `inline_images` |
@@ -32,6 +33,7 @@ Experiments ❯
 ▌ [on]   Forks                           Subagents that know the conversation so far
 ▌ [off]  Questions during the work       The agent asks you a question and continues with your answer
 ▌ [off]  Messages while the agent works  You write to the agent without stopping it
+▌ [off]  Messages during commands        You also write while a command runs, which then has no terminal
 ▌ [off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers
 ▌ [off]  Worktree for the agent          The agent works in its own git worktree when you ask for it
 ▌ [off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty

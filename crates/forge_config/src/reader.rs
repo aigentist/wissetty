@@ -560,6 +560,28 @@ mod tests {
     }
 
     #[test]
+    fn test_message_during_command_is_off_until_the_variable_turns_it_on() {
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .build()
+                .unwrap()
+                .message_during_command
+        };
+        let without = {
+            let _guard = EnvGuard::set_and_remove(&[], &["WISSETTY_MESSAGE_DURING_COMMAND"]);
+            read()
+        };
+        let _guard = EnvGuard::set(&[("WISSETTY_MESSAGE_DURING_COMMAND", "true")]);
+
+        let actual = [without, read()];
+
+        let expected = [false, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_agent_view_is_off_until_the_variable_turns_it_on() {
         let read = || {
             ConfigReader::default()

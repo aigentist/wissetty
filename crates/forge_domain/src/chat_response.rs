@@ -178,7 +178,13 @@ pub enum ChatResponse {
         /// Whether the title of the call has already been sent, and this only
         /// waits until the UI has shown it.
         has_title: bool,
+        /// Whether the call itself uses the terminal, so that the UI must not
+        /// draw there until it ends.
+        needs_terminal: bool,
     },
+    /// Output of a running command of the main agent, sent only when the
+    /// request detaches commands. A piece can end anywhere in a line.
+    CommandOutput(String),
     ToolCallEnd(ToolResult),
     RetryAttempt {
         cause: Cause,

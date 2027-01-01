@@ -85,7 +85,7 @@ Known limits:
 - A `:` line that you paste as a whole into an empty command line stays visible.
 - A text that is too long for one argument of a program, 128 KiB on Linux, stays visible and cannot be sent. Save it in a file and attach the file.
 
-To write to the agent while it works, turn on the experiment [messages while the agent works](experimental/messages.md).
+To write to the agent while it works, turn on the experiment [messages while the agent works](experimental/messages.md), and [messages during commands](experimental/messages-during-commands.md) to write also while a command runs.
 
 ## Commands and keybindings
 

@@ -217,6 +217,8 @@ fn forwarded(
         ChatResponse::TaskMessage { .. }
         | ChatResponse::TaskReasoning { .. }
         | ChatResponse::TaskComplete
+        // Only the main agent sends it
+        | ChatResponse::CommandOutput(_)
         | ChatResponse::Interrupt { .. } => None,
     };
     message.map(|message| in_thread(message, thread))
@@ -652,11 +654,12 @@ mod tests {
                 ChatResponse::GenerationSpeed { .. } => "speed".to_string(),
                 ChatResponse::SubagentGenerationSpeed { .. } => "subagent speed".to_string(),
                 ChatResponse::SubagentFinished { .. } => "subagent finished".to_string(),
-                ChatResponse::ToolCallStart { tool_call, notifier, has_title } => {
+                ChatResponse::ToolCallStart { tool_call, notifier, has_title, .. } => {
                     notifier.notify_one();
                     let kind = if has_title { "wait" } else { "start" };
                     format!("{kind} {}", tool_call.name)
                 }
+                ChatResponse::CommandOutput(piece) => format!("output {}", piece.trim()),
                 ChatResponse::ToolCallEnd(result) => format!("end {}", result.name),
                 ChatResponse::RetryAttempt { .. } => "retry".to_string(),
                 ChatResponse::Interrupt { .. } => "interrupt".to_string(),

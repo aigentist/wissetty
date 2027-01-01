@@ -90,7 +90,8 @@ fn command_outcome(exit_code: Option<i32>, time: Duration) -> Option<TitleFormat
 ///
 /// * `command` - The running command
 /// * `pieces` - The output of the command
-/// * `thread` - Thread of the subagent that runs the command
+/// * `thread` - Thread of the subagent that runs the command, or nothing for
+///   the main agent
 /// * `context` - Context of the call
 ///
 /// # Errors
@@ -100,12 +101,17 @@ fn command_outcome(exit_code: Option<i32>, time: Duration) -> Option<TitleFormat
 async fn forward_output<T>(
     command: impl Future<Output = anyhow::Result<T>>,
     mut pieces: Receiver<String>,
-    thread: ThreadId,
+    thread: Option<ThreadId>,
     context: &ToolCallContext,
 ) -> anyhow::Result<T> {
     let send = |piece| {
-        let event = SubagentEvent::CommandOutput(piece);
-        context.send(ChatResponse::Subagent { thread, event })
+        context.send(match thread {
+            Some(thread) => {
+                let event = SubagentEvent::CommandOutput(piece);
+                ChatResponse::Subagent { thread, event }
+            }
+            None => ChatResponse::CommandOutput(piece),
+        })
     };
     let ended = Notify::new();
     let run = async {
@@ -446,7 +452,7 @@ impl<
                     .unwrap_or_else(|| self.services.get_environment().cwd.display().to_string());
                 let normalized_cwd = self.normalize_path(cwd);
                 let has_layout = has_layout(&*self.services);
-                let display = if has_layout && context.detached_thread().is_none() {
+                let display = if has_layout && !context.runs_commands_detached() {
                     let depth = context.thread().map_or(0, |thread| thread.depth);
                     OutputDisplay::Indented { depth }
                 } else {
@@ -464,13 +470,12 @@ impl<
                         started,
                     )
                 };
-                let (output, time) = match context.detached_thread() {
-                    Some(thread) => {
-                        let (sender, pieces) = channel(MAX_WAITING_PIECES);
-                        let run = measure(|started| run(Some(sender), started), started);
-                        forward_output(run, pieces, thread, context).await?
-                    }
-                    None => measure(|started| run(None, started), started).await?,
+                let (output, time) = if context.runs_commands_detached() {
+                    let (sender, pieces) = channel(MAX_WAITING_PIECES);
+                    let run = measure(|started| run(Some(sender), started), started);
+                    forward_output(run, pieces, context.detached_thread(), context).await?
+                } else {
+                    measure(|started| run(None, started), started).await?
                 };
                 if has_layout && let Some(title) = command_outcome(output.output.exit_code, time) {
                     show(context, [title.into()]).await;
@@ -766,7 +771,7 @@ mod tests {
             [first, second, piece(shown.recv().await.unwrap())]
         };
 
-        let run = forward_output(fixture, pieces, thread, &context);
+        let run = forward_output(fixture, pieces, Some(thread), &context);
         let (result, events) = timeout(LIMIT, async { tokio::join!(run, ui) })
             .await
             .unwrap();
@@ -780,6 +785,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_output_of_the_main_agent_has_no_thread() {
+        let (ui, mut shown) = channel(1);
+        let context = context(ui);
+        let (sender, pieces) = channel(MAX_WAITING_PIECES);
+        let fixture = async { Ok(sender.send("one".to_string()).await?) };
+
+        let run = forward_output(fixture, pieces, None, &context);
+        let (result, event) = timeout(LIMIT, async { tokio::join!(run, shown.recv()) })
+            .await
+            .unwrap();
+
+        result.unwrap();
+        let actual = event.unwrap().unwrap();
+        assert!(
+            matches!(&actual, ChatResponse::CommandOutput(piece) if piece == "one"),
+            "{actual:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn test_command_ends_when_the_ui_is_closed() {
         let (ui, shown) = channel(1);
         drop(shown);
@@ -790,7 +815,7 @@ mod tests {
             std::future::pending::<anyhow::Result<()>>().await
         };
 
-        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let run = forward_output(fixture, pieces, Some(ThreadId::generate()), &context);
         let actual = timeout(LIMIT, run).await.unwrap();
 
         assert!(actual.is_err());
@@ -815,7 +840,7 @@ mod tests {
             [shown.recv().await, shown.recv().await, shown.recv().await]
         };
 
-        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let run = forward_output(fixture, pieces, Some(ThreadId::generate()), &context);
         let (result, events) = timeout(LIMIT, async { tokio::join!(run, ui) })
             .await
             .unwrap();
@@ -836,7 +861,7 @@ mod tests {
             Ok("done")
         };
 
-        let run = forward_output(fixture, pieces, ThreadId::generate(), &context);
+        let run = forward_output(fixture, pieces, Some(ThreadId::generate()), &context);
         let actual = timeout(LIMIT, run).await.unwrap().unwrap();
 
         let expected = "done";

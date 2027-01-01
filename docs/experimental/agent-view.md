@@ -49,13 +49,13 @@ At most five rows are shown: those around the selected subagent, or around the n
 
 The view shows the prompt of the subagent, its reasoning, its answers, its tool calls and the output of its commands. It follows the newest output until you scroll up. The subagent and the main agent continue while you watch.
 
-The view closes by itself when Wissetty needs the screen: when the main agent runs a shell command, when a question waits for you, after an error and at the end of the work. Everything else that the main agent does meanwhile appears when you go back.
+The view closes by itself when Wissetty needs the screen: when the main agent runs a shell command that has the terminal, when a question waits for you, after an error and at the end of the work. Everything else that the main agent does meanwhile appears when you go back.
 
 `Ctrl+C` stops the work, as always, including the commands of the subagents.
 
 ## Commands of subagents have no terminal
 
-While the agent view is on, a shell command of a subagent cannot ask you anything. `sudo` or `ssh` with a password prompt fails in a subagent instead of waiting. Commands of the main agent keep the terminal as before, so let the main agent run a command that needs your password.
+While the agent view is on, a shell command of a subagent cannot ask you anything. `sudo` or `ssh` with a password prompt fails in a subagent instead of waiting. Commands of the main agent keep the terminal as before, unless [messages during commands](messages-during-commands.md) are on, so let the main agent run a command that needs your password.
 
 Commands of different subagents run at the same time instead of one after another.
 

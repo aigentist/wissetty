@@ -23,9 +23,9 @@ use forge_display::MarkdownFormat;
 use forge_domain::{
     ActiveWorktree, AgentThread, Attachment, AuthMethod, CallKind, ChatResponseContent,
     CommandHookFile, CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS,
-    EventValue, Experiment, InvalidDefinition, ListedWorktree, MessageQueue, ProviderModels, Role,
-    SubagentEvent, ThreadId, TitleFormat, ToolKind, ToolValue, UserCommand, WorktreeLosses,
-    WorktreeRemoval, env_var, format_duration,
+    EventValue, Experiment, InvalidDefinition, ListedWorktree, MessageEdit, MessageQueue,
+    ProviderModels, Role, SubagentEvent, ThreadId, TitleFormat, ToolKind, ToolValue, UserCommand,
+    WorktreeLosses, WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, SelectRow};
@@ -44,6 +44,7 @@ use crate::cli::{
     SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
 };
 use crate::clipboard::CopyOutcome;
+use crate::command_lines::CommandLines;
 use crate::conversation_selector::ConversationSelector;
 use crate::display_constants::{CommandType, headers, markers, status};
 use crate::editor::ReadLineError;
@@ -52,8 +53,9 @@ use crate::experiments::experiment_rows;
 use crate::info::{Info, format_path_for_display};
 use crate::inline_image::{Canvas, ImageSupport};
 use crate::input::Console;
+use crate::key::Key;
 use crate::key_listener::KeyListener;
-use crate::live_input::ask_for_message;
+use crate::live_input::{ask_for_edit, ask_for_message, waiting_rows};
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
 use crate::pasted_image::{delete_old_images, paste_image};
 use crate::porcelain::Porcelain;
@@ -63,7 +65,7 @@ use crate::state::UIState;
 use crate::status_line::StatusLine;
 use crate::stream_renderer::{AnswerImages, SharedSpinner, StreamingWriter, term_width};
 use crate::title_display::TitleDisplayExt;
-use crate::tool_layout::ToolLayout;
+use crate::tool_layout::{ToolLayout, output_rows};
 use crate::tools_display::format_tools;
 use crate::utils::format_date_time;
 use crate::{banner, clean_up_terminal, clipboard, terminal_output};
@@ -483,6 +485,8 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Messages for the running turn. They are kept here so that they can be
     /// shown when the turn is interrupted.
     messages: Option<MessageQueue>,
+    /// Output of the running command, if the command has no terminal
+    command_lines: CommandLines,
     image_support: ImageSupport,
     /// Draws the pictures of the running turn, if the terminal can show them
     canvas: Option<Canvas>,
@@ -799,6 +803,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             markdown: MarkdownFormat::new(),
             config,
             messages: None,
+            command_lines: CommandLines::default(),
             image_support: ImageSupport::default(),
             canvas: None,
             deferred: VecDeque::new(),
@@ -4999,12 +5004,17 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     hint = Some(text.to_string());
                     self.spinner.set_hint(hint.clone());
                 }
-                if self.config.agent_view {
-                    has_agent_view = true;
+                let detaches_commands =
+                    self.config.message_while_working && self.config.message_during_command;
+                chat = chat.detaches_commands(detaches_commands);
+                if detaches_commands || self.config.agent_view {
                     // The other modes react to Ctrl+C themselves
                     let is_interrupt_included =
                         self.cli.subcommands.is_some() || self.cli.event.is_some();
                     end_on_signals(is_interrupt_included, clean_up_terminal);
+                }
+                if self.config.agent_view {
+                    has_agent_view = true;
                     let thread = AgentThread::new(ThreadId::generate()).is_detached(true);
                     chat = chat.thread(thread);
                 }
@@ -5050,6 +5060,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     /// Shows the output that arrived before Ctrl+C, while the main screen was
     /// covered.
     async fn show_deferred(&mut self) -> Result<()> {
+        self.finish_command_output()?;
         let mut writer = self.streaming_writer();
         let mut status = StatusLine::default();
         for message in std::mem::take(&mut self.deferred).into_iter().flatten() {
@@ -5133,32 +5144,12 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
         panel: &mut AgentPanel<A>,
     ) -> Result<bool> {
-        let was_paused = self.spinner.is_paused();
-        self.spinner.pause();
-
         // In a `:` prompt the colon only opens the input
         let key = (!self.cli.is_one_shot()).then_some(key);
-        let mut input = tokio::task::spawn_blocking(move || ask_for_message(key));
-        let mut is_ended = false;
-        let text = loop {
-            tokio::select! {
-                text = &mut input => break text,
-                message = stream.next(), if !is_ended => match message {
-                    Some(Ok(ChatResponse::Subagent { thread, event })) => {
-                        let message = self.route(panel, thread, event);
-                        self.deferred.extend(message.map(Ok));
-                    }
-                    Some(message) => self.deferred.push_back(message),
-                    None => is_ended = true,
-                }
-            }
-        };
-        let text = text.map_err(anyhow::Error::from).flatten();
+        let (text, is_ended) = self
+            .read_input(stream, panel, move || ask_for_message(key))
+            .await;
         listener.close_input(text.as_ref().ok().cloned().flatten());
-
-        if !was_paused {
-            self.spinner.resume();
-        }
         match text {
             Ok(Some(text)) => {
                 writer.finish()?;
@@ -5172,6 +5163,111 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
         }
         Ok(is_ended)
+    }
+
+    /// Lets the user change or withdraw a message that the agent does not have
+    /// yet. Returns whether the stream has ended.
+    async fn edit_message(
+        &mut self,
+        writer: &mut StreamingWriter<A>,
+        stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
+        panel: &mut AgentPanel<A>,
+    ) -> Result<bool> {
+        let Some(messages) = self.messages.clone() else {
+            return Ok(false);
+        };
+        let Some(waiting) = messages.open_edit() else {
+            if let Some(text) = messages.snapshot().in_delivery {
+                writer.finish()?;
+                let title = TitleFormat::info("Already being sent").sub_title(text);
+                self.show_user_message(title)?;
+            }
+            return Ok(false);
+        };
+        let (edit, is_ended) = self
+            .read_input(stream, panel, move || ask_for_edit(waiting))
+            .await;
+        messages.close_edit(edit.as_ref().ok().cloned().flatten());
+
+        let title = match edit {
+            Ok(Some(MessageEdit::Replace { text, .. })) => {
+                TitleFormat::info("Changed").sub_title(text)
+            }
+            Ok(Some(MessageEdit::Withdraw { .. })) => TitleFormat::info("Withdrawn"),
+            Ok(None) => return Ok(is_ended),
+            Err(error) => TitleFormat::error(format!("{error:#}")),
+        };
+        writer.finish()?;
+        self.show_user_message(title)?;
+        Ok(is_ended)
+    }
+
+    /// Runs an input that blocks its thread, without the spinner. Meanwhile the
+    /// events of the turn are deferred. Returns the answer and whether the
+    /// stream has ended.
+    async fn read_input<T: Send + 'static>(
+        &mut self,
+        stream: &mut (impl Stream<Item = Result<ChatResponse>> + Unpin),
+        panel: &mut AgentPanel<A>,
+        ask: impl FnOnce() -> Result<T> + Send + 'static,
+    ) -> (Result<T>, bool) {
+        let was_paused = self.spinner.is_paused();
+        self.spinner.pause();
+
+        let mut input = tokio::task::spawn_blocking(ask);
+        let mut is_ended = false;
+        let answer = loop {
+            tokio::select! {
+                answer = &mut input => break answer,
+                message = stream.next(), if !is_ended => match message {
+                    Some(Ok(ChatResponse::Subagent { thread, event })) => {
+                        let message = self.route(panel, thread, event);
+                        self.deferred.extend(message.map(Ok));
+                    }
+                    Some(message) => self.deferred.push_back(message),
+                    None => is_ended = true,
+                }
+            }
+        };
+
+        if !was_paused {
+            self.spinner.resume();
+        }
+        (answer.map_err(anyhow::Error::from).flatten(), is_ended)
+    }
+
+    /// Shows the messages that the agent does not have yet in the footer, and
+    /// the unfinished line of a command. Returns whether there are any
+    /// messages.
+    fn show_waiting(&self) -> bool {
+        let waiting = self.messages.as_ref().map(MessageQueue::snapshot);
+        let mut rows = waiting_rows(&waiting.unwrap_or_default());
+        let has_messages = !rows.is_empty();
+        rows.extend(self.command_lines.unfinished());
+        self.spinner.set_first_rows(rows);
+        has_messages
+    }
+
+    /// Prints finished lines of a command above the footer.
+    fn show_command_lines(&mut self, lines: &[String]) -> Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let text = if self.layout.is_some() {
+            let rows = lines
+                .iter()
+                .flat_map(|line| output_rows(line, term_width()));
+            rows.collect::<Vec<_>>().join("\n")
+        } else {
+            lines.join("\n")
+        };
+        self.writeln(text)
+    }
+
+    /// Prints what a command wrote after its last line end.
+    fn finish_command_output(&mut self) -> Result<()> {
+        let rest = self.command_lines.finish();
+        self.show_command_lines(rest.as_slice())
     }
 
     async fn stream_chat(
@@ -5194,6 +5290,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let mut frames = interval(FRAME_INTERVAL);
         frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.deferred.clear();
+        self.command_lines = CommandLines::default();
         let mut is_ended = false;
         loop {
             if is_ended {
@@ -5201,6 +5298,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             } else if let Some(listener) = &mut listener {
                 panel.follow(listener);
             }
+            let is_waiting = self.show_waiting();
 
             let next = if panel.is_covered() {
                 None
@@ -5234,20 +5332,29 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         if let Some(listener) = &mut listener
                             && let Some(key) = panel.press(key, listener)?
                         {
-                            is_ended = self
-                                .write_message(
-                                    key,
-                                    listener,
-                                    &mut writer,
-                                    &mut stream,
-                                    &mut panel,
-                                )
-                                .await?;
+                            is_ended = match key {
+                                Key::Message(key) => {
+                                    self.write_message(
+                                        key,
+                                        listener,
+                                        &mut writer,
+                                        &mut stream,
+                                        &mut panel,
+                                    )
+                                    .await?
+                                }
+                                _ => {
+                                    self.edit_message(&mut writer, &mut stream, &mut panel)
+                                        .await?
+                                }
+                            };
                         }
                         continue;
                     }
-                    _ = frames.tick(), if panel.is_active() => {
-                        panel.refresh(Utc::now())?;
+                    _ = frames.tick(), if panel.is_active() || is_waiting => {
+                        if panel.is_active() {
+                            panel.refresh(Utc::now())?;
+                        }
                         continue;
                     }
                 }
@@ -5387,6 +5494,12 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         if message.is_empty() {
             return Ok(());
         }
+        if matches!(
+            message,
+            ChatResponse::TaskMessage { .. } | ChatResponse::ToolCallEnd(_)
+        ) {
+            self.finish_command_output()?;
+        }
         let has_layout = self.layout.is_some();
         let message = match &mut self.layout {
             Some(layout) => {
@@ -5420,7 +5533,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     writer.write(&text)?;
                 }
             },
-            ChatResponse::ToolCallStart { tool_call, notifier, .. } => {
+            ChatResponse::ToolCallStart { tool_call, notifier, has_title, needs_terminal } => {
                 // Scope guard to ensure notification happens even on error.
                 // If writer.finish() or spinner.stop() fails, the guard's drop
                 // will still notify orch, preventing the deadlock.
@@ -5434,9 +5547,13 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
 
                 writer.finish()?;
 
-                // Stop spinner only for tools that require stdout/stderr access
-                if tool_call.requires_stdout() {
+                // Stop spinner only for tools that require stdout/stderr
+                // access, or whose question about the permission comes next
+                let is_command = tool_call.requires_stdout();
+                if needs_terminal || (is_command && !has_title && self.config.restricted) {
                     self.spinner.stop(None)?;
+                } else if is_command {
+                    self.spinner.start(None)?;
                 } else if has_layout && tool_call.name == ToolKind::FsSearch.name() {
                     self.spinner.start(Some("Searching"))?;
                 }
@@ -5445,6 +5562,11 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 // Orch awaits this before executing the tool, preventing tool
                 // stdout from appearing before the tool name is printed.
                 drop(_guard);
+            }
+            ChatResponse::CommandOutput(piece) => {
+                let lines = self.command_lines.push(&piece);
+                writer.finish()?;
+                self.show_command_lines(&lines)?;
             }
             ChatResponse::ToolCallEnd(result) => {
                 for value in result.output.values {

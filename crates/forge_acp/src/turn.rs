@@ -248,6 +248,7 @@ mod tests {
                 tool_call,
                 notifier: notifier.clone(),
                 has_title: false,
+                needs_terminal: true,
             };
             events.send(Ok(start)).await.unwrap();
             notifier.notified().await;
@@ -419,6 +420,7 @@ mod tests {
                     tool_call: ToolCallFull::new("shell"),
                     notifier: Arc::new(Notify::new()),
                     has_title: false,
+                    needs_terminal: true,
                 };
                 events.send(Ok(start)).await.unwrap();
                 events.send(Err(anyhow::anyhow!("no key"))).await.unwrap();
