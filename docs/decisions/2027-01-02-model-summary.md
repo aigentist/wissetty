@@ -2,7 +2,7 @@
 
 - **Date:** 2027-01-02
 - **Status:** in force
-- **Source:** [#162](https://github.com/aigentist/wissetty/issues/162)
+- **Source:** [#162](https://github.com/aigentist/wissetty/issues/162), [#509](https://github.com/aigentist/wissetty/pull/509)
 
 ## Decision
 
