@@ -512,6 +512,9 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Whether a line for the next prompt opens below the answer.
     is_follow_up: bool,
     spinner: SharedSpinner<A>,
+    /// Whether the caller reads a choice from stdout, so that messages must go
+    /// to stderr
+    is_stdout_for_choice: bool,
     config: ForgeConfig,
     /// Messages for the running turn. They are kept here so that they can be
     /// shown when the turn is interrupted.
@@ -570,12 +573,21 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     /// Writes a line to the console output
     /// Takes anything that implements ToString trait
     fn writeln<T: ToString>(&mut self, content: T) -> anyhow::Result<()> {
+        if self.is_stdout_for_choice {
+            return self.spinner.ewrite_ln(content);
+        }
         self.spinner.write_ln(content)
+    }
+
+    /// Writes the result of a picker, which is all that `select` may print to
+    /// stdout
+    fn write_choice<T: ToString>(&mut self, choice: T) -> anyhow::Result<()> {
+        self.spinner.write_ln(choice)
     }
 
     /// Writes a TitleFormat to the console output with proper formatting
     fn writeln_title(&mut self, title: TitleFormat) -> anyhow::Result<()> {
-        self.spinner.write_ln(title.display())
+        self.writeln(title.display())
     }
 
     fn writeln_to_stderr(&mut self, title: String) -> anyhow::Result<()> {
@@ -720,7 +732,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         rows: Vec<SelectRow>,
     ) -> Result<()> {
         if let Some(row) = self.select_raw_row(prompt, query, rows, 1, None)? {
-            self.writeln(row.raw)?;
+            self.write_choice(row.raw)?;
         }
 
         Ok(())
@@ -844,6 +856,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             cli,
             command,
             spinner,
+            is_stdout_for_choice: false,
             markdown: MarkdownFormat::new(),
             config,
             messages: None,
@@ -1457,6 +1470,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 return Ok(());
             }
             TopLevelCommand::Select(cmd) => {
+                self.is_stdout_for_choice = true;
                 if !matches!(
                     &cmd.command,
                     SelectCommand::File { .. } | SelectCommand::Mcp { .. }
@@ -1478,33 +1492,33 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         } else if let Some(file) =
                             crate::completer::select_workspace_file(files, query.clone())?
                         {
-                            self.writeln(file)?;
+                            self.write_choice(file)?;
                         }
                     }
                     SelectCommand::Mcp { query, remote } => {
                         self.ensure_experiment_on(Experiment::McpCommands)?;
                         if let Some(name) = self.select_mcp_server(*remote, query.clone()).await? {
-                            self.writeln(name)?;
+                            self.write_choice(name)?;
                         }
                     }
                     SelectCommand::Model { query } => {
                         if let Some((model_id, provider_id)) =
                             self.select_model(None, query.clone()).await?
                         {
-                            self.writeln(model_id.as_str())?;
-                            self.writeln(provider_id.as_ref())?;
+                            self.write_choice(model_id.as_str())?;
+                            self.write_choice(provider_id.as_ref())?;
                         }
                     }
                     SelectCommand::Agent { query } => {
                         if let Some(agent_id) = self.select_agent(query.clone()).await? {
-                            self.writeln(agent_id.as_str())?;
+                            self.write_choice(agent_id.as_str())?;
                         }
                     }
                     SelectCommand::Provider { query, configured } => {
                         if let Some(provider) =
                             self.select_provider(query.clone(), *configured).await?
                         {
-                            self.writeln(provider.id().as_ref())?;
+                            self.write_choice(provider.id().as_ref())?;
                         }
                     }
                     SelectCommand::ReasoningEffort { query } => {
@@ -1512,7 +1526,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                             .select_reasoning_effort("Reasoning Effort", query.clone())
                             .await?
                         {
-                            self.writeln(effort)?;
+                            self.write_choice(effort)?;
                         }
                     }
                     SelectCommand::Command { query } => {
@@ -1550,7 +1564,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                             )
                             .await?
                         {
-                            self.writeln(conversation.id)?;
+                            self.write_choice(conversation.id)?;
                         }
                     }
                 }

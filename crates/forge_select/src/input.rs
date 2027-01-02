@@ -1,10 +1,10 @@
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 
 use anyhow::Result;
 use colored::Colorize;
 use crossterm::execute;
 use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-use rustyline::DefaultEditor;
+use rustyline::{Behavior, Config, DefaultEditor};
 
 /// Strips bracketed-paste escape sequences from a string.
 ///
@@ -69,8 +69,10 @@ impl InputBuilder {
     /// Uses `rustyline::DefaultEditor` to provide full line editing (backspace,
     /// arrow keys, Ctrl+A/E, etc.). Requires stdin to be a real tty — the
     /// caller is responsible for ensuring this (e.g. via `</dev/tty` when
-    /// launched from a ZLE widget). When `allow_empty` is false and no default
-    /// is set, re-prompts until non-empty input is provided.
+    /// launched from a ZLE widget). If stdout is captured, the prompt is shown
+    /// in the terminal instead and nothing is written to stdout. When
+    /// `allow_empty` is false and no default is set, re-prompts until non-empty
+    /// input is provided.
     ///
     /// # Returns
     ///
@@ -92,9 +94,15 @@ impl InputBuilder {
         // terminals like VS Code (xterm.js) where rustyline's per-keystroke
         // redraw causes the viewport to jump back to the cursor position,
         // scrolling the prompt out of view.
-        let _guard = AlternateScreenGuard::enter();
+        let is_captured = !io::stdout().is_terminal();
+        let _guard = AlternateScreenGuard::enter(is_captured);
 
-        let mut rl = DefaultEditor::new()?;
+        let behavior = if is_captured {
+            Behavior::PreferTerm
+        } else {
+            Behavior::Stdio
+        };
+        let mut rl = DefaultEditor::with_config(Config::builder().behavior(behavior).build())?;
 
         // On Windows, rustyline miscounts ANSI escape bytes as visible
         // characters, causing incorrect cursor placement and extra
@@ -111,7 +119,7 @@ impl InputBuilder {
             .or(self.default.as_deref())
             .unwrap_or("");
         if let Some(description) = &self.description {
-            println!("{}\n", description.dimmed());
+            writeln!(screen(is_captured), "{}\n", description.dimmed())?;
         }
 
         loop {
@@ -144,18 +152,30 @@ impl InputBuilder {
 /// Guard that enters the terminal alternate screen on creation and exits it on
 /// drop. Failures are silently ignored — the alternate screen is a cosmetic
 /// best-effort fix for terminal viewport issues.
-struct AlternateScreenGuard;
+struct AlternateScreenGuard {
+    is_captured: bool,
+}
 
 impl AlternateScreenGuard {
-    fn enter() -> Option<Self> {
-        execute!(io::stdout(), EnterAlternateScreen).ok()?;
-        Some(Self)
+    fn enter(is_captured: bool) -> Option<Self> {
+        execute!(screen(is_captured), EnterAlternateScreen).ok()?;
+        Some(Self { is_captured })
     }
 }
 
 impl Drop for AlternateScreenGuard {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), LeaveAlternateScreen);
+        let _ = execute!(screen(self.is_captured), LeaveAlternateScreen);
+    }
+}
+
+/// Returns the output that the user sees: stderr if stdout is captured, such as
+/// by a shell plugin that reads the choice of the user from it.
+fn screen(is_captured: bool) -> Box<dyn Write> {
+    if is_captured {
+        Box::new(io::stderr())
+    } else {
+        Box::new(io::stdout())
     }
 }
 

@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tiny_http::{Header, Request, Response, Server};
+use tiny_http::{Header, Method, Request, Response, Server};
 
 /// Answer of the scripted provider to one request
 #[derive(Clone)]
@@ -55,6 +55,11 @@ impl Provider {
         let bodies = provider.bodies.clone();
         std::thread::spawn(move || {
             for mut request in server.incoming_requests() {
+                if *request.method() == Method::Get {
+                    let models = json!({ "data": [{ "id": "local-model" }] });
+                    let _ = request.respond(Response::from_string(models.to_string()));
+                    continue;
+                }
                 let body: Value = serde_json::from_reader(request.as_reader()).unwrap();
                 // Only the requests for a title and a shell command have no
                 // tools
