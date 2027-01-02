@@ -177,7 +177,8 @@ impl<
             let Some(name) = agent_dir.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
-            if !self.infra.exists(&path).await? {
+            // A broken link is a definition that cannot be read
+            if !self.infra.exists(&path).await? && !path.is_symlink() {
                 continue;
             }
 
@@ -866,6 +867,35 @@ Body keeps {{tool_names.read}} untouched.
                 ".wissetty/agents/c1-b/AGENT.md".to_string(),
             ],
         );
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_broken_link_to_agent_file_does_not_bring_back_another_definition() {
+        let fixture = tempfile::tempdir().unwrap();
+        let agents = fixture.path().join(".wissetty/agents");
+        std::fs::create_dir_all(agents.join("sage")).unwrap();
+        std::os::unix::fs::symlink("missing.md", agents.join("sage/AGENT.md")).unwrap();
+        let infra = Arc::new(forge_infra::ForgeInfra::new(
+            fixture.path().to_path_buf(),
+            config(),
+        ));
+
+        let (loaded, invalid) = ForgeAgentRepository::new(infra)
+            .load_all_agents()
+            .await
+            .unwrap();
+        let actual = (
+            loaded.iter().any(|agent| agent.id.as_str() == "sage"),
+            invalid
+                .into_iter()
+                .map(|file| file.path)
+                .filter(|path| path.starts_with(fixture.path()))
+                .collect::<Vec<_>>(),
+        );
+
+        let expected = (false, vec![agents.join("sage/AGENT.md")]);
         assert_eq!(actual, expected);
     }
 

@@ -112,6 +112,7 @@ agents:
 
 - Wissetty checks the lists also when a skill is loaded or an agent is called, and when a [previous session](tools.md#task) continues. A name that does not exist has no effect.
 - The lists apply only to this agent. An agent that it calls has its own.
+- The field `agents` does not limit experimental [forks](experimental/forks.md), which are copies of the same agent.
 - With `skill` in `tools` the agent can load skills, but your own system prompt does not list them by itself. Add these lines to the text of the agent:
 
   ```markdown
@@ -132,7 +133,7 @@ An agent can also be a directory with the name of its `id`. The definition is th
         └── SKILL.md
 ```
 
-- Only this agent sees the skills in its directory. They are always available to it, also with `skills: []`, and replace shared skills with the same name.
+- Only this agent sees the skills in its directory. If `tools` contains `skill`, they are always available to it, also with `skills: []`, and replace shared skills with the same name.
 - The `id` in `AGENT.md` must be the name of the directory. Otherwise the file is invalid.
 - Agents are not put into each other: a directory `agents/` inside it is not read. Create every agent in `.wissetty/agents/` and name it in the field `agents` of those that should call it.
 
@@ -195,7 +196,7 @@ description: Write release notes from the commits since the last tag
 
 Other files in the directory, such as scripts or templates, are listed for the agent, and the text can refer to them.
 
-Then ask for the task, or name the skill: `Use the release-notes skill`. `wissetty list skill` shows all skills, and `wissetty list skill --custom` only those that are not built in.
+Then ask for the task, or name the skill: `Use the release-notes skill`. `wissetty list skill` shows all shared skills, and `wissetty list skill --custom` only those that are not built in. Skills in the directory of an agent are not listed.
 
 Skills that other tools install into `.agents/skills` in the project or `~/.agents/skills` work too, as long as they are real files: Wissetty does not follow linked directories and skips directories that Git ignores.
 
@@ -256,7 +257,7 @@ If any `{{…}}` in the prompt mentions `parameters`, nothing is added to the en
 
 An agent or command file that is invalid, for example because of an error in the front matter, is left out, and a warning on stderr names the file and the reason. All other files still load. An agent or command of the same name with lower precedence is left out too, even a built-in one, so that you never get a different agent than you expect, for example one with more tools. Two limits:
 
-- Wissetty cannot read the `id` or `name` in an invalid file and goes by the file name. Give the file the same name as its `id` or `name`.
+- Wissetty cannot read the `id` or `name` in an invalid file and goes by the file name, or for an `AGENT.md` by the name of its directory. Give the file the same name as its `id` or `name`.
 - With the shell plugin you do not see the warning; it only says that the command was not found. Run `wissetty cmd list --custom` or `wissetty agent list` to see it.
 
 ## Run your own commands with hooks

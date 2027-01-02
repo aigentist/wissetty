@@ -743,6 +743,10 @@ mod tests {
         let dir = env.cwd.join("agents/review/skills");
         write_skill(&dir, "security", "{{local_skills_path}}");
         std::fs::write(dir.join("security/check.sh"), "exit 0").unwrap();
+        // The skill can still leave out files itself
+        std::fs::write(dir.join("security/.gitignore"), "node_modules").unwrap();
+        std::fs::create_dir(dir.join("security/node_modules")).unwrap();
+        std::fs::write(dir.join("security/node_modules/index.js"), "").unwrap();
         std::fs::create_dir(dir.join("no-skill")).unwrap();
 
         let repo = fixture_repo(&env);

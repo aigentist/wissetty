@@ -48,8 +48,9 @@ pub struct Walker {
     /// Set to `false` to include them, matching `fd --hidden`.
     hidden: bool,
 
-    /// Whether to include files that ignore rules, such as those of Git, leave
-    /// out
+    /// Whether to include files that ignore rules from outside `cwd`, such as
+    /// those of the Git repository around it, leave out. Ignore files inside
+    /// `cwd` always apply.
     include_ignored: bool,
 }
 
@@ -152,7 +153,8 @@ impl Walker {
 
         // TODO: Convert to async and return a stream
         let walk_parallel = walk_builder(&self.cwd)
-            .standard_filters(!self.include_ignored)
+            .parents(!self.include_ignored)
+            .git_global(!self.include_ignored)
             .hidden(self.hidden)
             .max_depth(Some(self.max_depth))
             // Skip files that exceed size limit

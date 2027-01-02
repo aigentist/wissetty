@@ -20,7 +20,8 @@ pub struct Walker {
     pub max_total_size: Option<u64>,
     /// Whether to skip binary files
     pub skip_binary: bool,
-    /// Whether to include files that Git ignores
+    /// Whether to include files that only ignore rules from outside the walked
+    /// directory leave out
     pub include_ignored: bool,
 }
 

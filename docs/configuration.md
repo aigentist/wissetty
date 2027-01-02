@@ -80,7 +80,7 @@ max_attempts = 5
 | `max_tool_failure_per_turn` | `3` | Failed tool calls per prompt before Wissetty asks whether to continue |
 | `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands, except `task`, `ask_user` and `worktree`. A shell command that waits for another one [does not use up its limit](tools.md#shell) |
 | `subagents` | `true` | Let the agent delegate work to other agents |
-| `research_subagent` | `false` | Suggest `sage` to the model for delegated work |
+| `research_subagent` | `false` | Suggest `sage` to the model for delegated work. An agent that names `sage` in its field [`agents`](customization.md#limit-the-skills-and-agents) gets the suggestion also with `false` |
 | `fork_subagent` | `false` | [Experimental](experimental/README.md): let the agent start [forks](experimental/forks.md), subagents that know the conversation so far |
 | `ask_user` | `false` | [Experimental](experimental/README.md): let the agent [ask you a question](experimental/questions.md) during its work and continue with the answer |
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
