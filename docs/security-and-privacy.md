@@ -78,7 +78,7 @@ For a web page, the address that the agent asks for is checked. `fetch` follows 
 
 How a decision is made:
 
-1. If a matching policy says `deny` or `confirm`, that applies, even if another one allows it. If several match, the first one in the file counts, so put `deny` rules above `confirm` rules.
+1. If a matching policy says `deny` or `confirm`, that applies, even if another one allows it. If several match, `deny` wins over `confirm`. The order in the file makes no difference.
 2. Otherwise a matching `allow` applies.
 3. If nothing matches, Wissetty asks.
 

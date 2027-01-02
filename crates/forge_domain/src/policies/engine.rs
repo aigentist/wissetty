@@ -32,32 +32,17 @@ impl<'a> PolicyEngine<'a> {
         self.evaluate_policy_set(self.policies.policies.iter(), operation)
     }
 
-    /// Helper function to evaluate a set of policies
-    /// Returns the first non-Allow result, or the last Allow result if all are
-    /// Allow
+    /// Returns the strictest permission of the policies that match, whatever
+    /// their order is
     fn evaluate_policy_set<'p, I: IntoIterator<Item = &'p Policy>>(
         &self,
         policies: I,
         operation: &PermissionOperation,
     ) -> Option<Permission> {
-        let mut last_allow: Option<Permission> = None;
-
-        for policy in policies {
-            if let Some(permission) = policy.eval(operation) {
-                match permission {
-                    Permission::Deny | Permission::Confirm => {
-                        // Return immediately for denials or confirmations
-                        return Some(permission);
-                    }
-                    Permission::Allow => {
-                        // Keep track of the last allow
-                        last_allow = Some(permission);
-                    }
-                }
-            }
-        }
-
-        last_allow
+        policies
+            .into_iter()
+            .filter_map(|policy| policy.eval(operation))
+            .max_by_key(Permission::restrictiveness)
     }
 }
 
@@ -175,5 +160,34 @@ mod tests {
         let actual = fixture.can_perform(&operation);
 
         assert_eq!(actual, Permission::Allow);
+    }
+
+    #[test]
+    fn test_policy_engine_strictest_policy_wins() {
+        let simple = |permission: Permission| Policy::Simple {
+            permission,
+            rule: Rule::Write(WriteRule { write: "src/**".to_string(), dir: None }),
+        };
+        let group = |permission: Permission| Policy::All { all: vec![simple(permission)] };
+        let fixture = [
+            [simple(Permission::Confirm), group(Permission::Deny)],
+            [simple(Permission::Deny), group(Permission::Confirm)],
+            [simple(Permission::Allow), group(Permission::Confirm)],
+        ]
+        .map(|policies| {
+            policies
+                .into_iter()
+                .fold(PolicyConfig::new(), PolicyConfig::add_policy)
+        });
+        let operation = PermissionOperation::Write {
+            path: std::path::PathBuf::from("src/main.rs"),
+            cwd: std::path::PathBuf::from("/test/cwd"),
+            message: "Create/overwrite file: src/main.rs".to_string(),
+        };
+
+        let actual = fixture.map(|policies| PolicyEngine::new(&policies).can_perform(&operation));
+
+        let expected = [Permission::Deny, Permission::Deny, Permission::Confirm];
+        assert_eq!(actual, expected);
     }
 }
