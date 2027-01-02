@@ -8,7 +8,7 @@ Cause: the first Markdown output asks the terminal for its colors. `terminal-col
 
 ## Out of Scope
 
-- Light colors when text was typed before the program starts. The answer of the terminal comes after that text in the same input, and a program cannot reliably put text back (Linux 6.2 and later can refuse `TIOCSTI`). The text stays, the colors are dark as today.
+- Light colors when text was typed before the program starts. The answer of the terminal comes after that text in the same input, and a program cannot reliably put text back (Linux 6.2 and later can refuse `TIOCSTI`). The text stays, the colors of the first turn are dark.
 - Text typed in the short time between the query and its answer is still lost.
 - The query for inline images (experimental), which has its own code in `crates/forge_main/src/inline_image.rs`.
 - Windows: the check for typed text needs a Unix terminal. Windows only gets the earlier query.
@@ -21,16 +21,17 @@ Cause: the first Markdown output asks the terminal for its colors. `terminal-col
 
 ## Implementation Plan
 
-- [ ] 1. Add a test with a pseudo terminal in `crates/forge_main/tests/terminal_colors.rs`, with the scripted provider. The terminal answers OSC 10 and 11 as a light one. Cases, each checking the color of the code and the text left in the terminal:
+- [ ] 1. Add a test with a pseudo terminal in `crates/forge_main/tests/terminal_colors.rs`, with the scripted provider. The terminal answers OSC 10 and 11 as a light one, and the device attributes that the library asks for after them. The test holds back the scripted answer while it types. Cases, each checking the color of the code and the text left in the terminal:
   - nothing typed: light, nothing left
   - `next` typed during the turn, without and with Enter: light, text left
   - `next` typed before the start: dark, text left
-- [ ] 2. In `detect_theme_mode` (`crates/forge_markdown_stream/src/utils.rs:28`), return the cached mode if there is one. Otherwise, on Unix, check for typed text first. If some waits, return dark without caching it, so that a later call asks again. If none waits, ask and cache as today.
-  - The check turns off the line mode with `terminal-trx`, because the system does not count a line without Enter before that, reads the count with `FIONREAD`, and restores the mode. `terminal-trx` is the crate that `terminal-colorsaurus` uses, so both take the same terminal. It is already in `Cargo.lock`.
-  - If the check fails, continue with the query, as today.
+  - a line typed before the start with `--follow-up`, which is then the next prompt: the first answer is dark, the second light
+- [ ] 2. In `detect_theme_mode` (`crates/forge_markdown_stream/src/utils.rs:28`), return the cached mode if there is one. Otherwise, on Unix, ask and cache only if the terminal is connected to a standard stream, this program is its foreground job, and no typed text waits. In all other cases, also when one of these checks fails, return dark without caching it, so that a later call checks again.
+  - The first two conditions come before any change of the terminal. Otherwise the system would stop a background job, also one with all streams redirected, because `terminal-trx` then opens `/dev/tty`.
+  - The check for typed text turns off the line mode with `terminal-trx`, because the system does not count a line without Enter before that, reads the count with `FIONREAD`, and restores the mode. `terminal-trx` is the crate that `terminal-colorsaurus` uses, so both take the same terminal. It is already in `Cargo.lock`.
 - [ ] 3. Export `ThemeMode` and `detect_theme_mode` from `forge_markdown_stream`, use them in `crates/forge_display/src/code.rs:40` and remove the second query, its cache and the dependency on `terminal-colorsaurus` there. `forge_markdown_stream` has no dependency on another crate of the workspace, so there is no cycle.
 - [ ] 4. In `on_chat` (`crates/forge_main/src/ui.rs:5080`), call `detect_theme_mode` after the query for the program status and before the turn. The cache is then filled before the user types during the turn, and before the key listener reads the terminal.
-- [ ] 5. Correct the comment of `FAILING` in `crates/forge_main/tests/program_status.rs`, which describes the bug. Add a point to `docs/releases/v1.4.0.md`; its link follows after the pull request is open.
+- [ ] 5. Remove the part of the comment of `FAILING` in `crates/forge_main/tests/program_status.rs` that describes the bug. Add a point to `docs/releases/v1.4.0.md`; its link follows after the pull request is open.
 - [ ] 6. Run all checks with the script of `run-quality-check`. Remove this plan before the merge.
 
 ## Verification Criteria
@@ -47,7 +48,7 @@ Cause: the first Markdown output asks the terminal for its colors. `terminal-col
 ## Potential Risks and Mitigations
 
 1. **The query moves from the first output to the start of the turn and can delay it**
-   Mitigation: the limit stays 100 ms, and the same query is then not sent later.
+   Mitigation: the time limit for the answer stays 100 ms, and the same query is then not sent later.
 
 ## Alternative Approaches
 
