@@ -128,7 +128,11 @@ cd path/to/your/project
 wissetty
 ```
 
-If no model is selected yet, choose one from the list. Type a question at the prompt:
+If no model is selected yet, choose one from the list.
+
+After your first choice of a model, Wissetty asks whether the agent should ask before it changes files, runs commands, opens web pages or calls MCP tools. Press Enter for No, the default, or answer `y` to turn on [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules). The question comes only once; you can change the answer later in the [configuration file](configuration.md#agent-behaviour).
+
+Type a question at the prompt:
 
 ```text
 Explain how this project is organised and where the entry points are.
@@ -142,7 +146,7 @@ To ask one question without opening the interactive mode, use `-p`:
 wissetty -p "Which tests cover the login code?"
 ```
 
-The agent can change files and run commands with your user's rights, and by default it does not ask first. Read [Security and privacy](security-and-privacy.md) before you use it on something important.
+The agent can change files and run commands with your user's rights, and it does not ask first unless you turned on restricted mode. Read [Security and privacy](security-and-privacy.md) before you use it on something important.
 
 Next steps:
 

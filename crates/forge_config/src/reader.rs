@@ -29,9 +29,9 @@ const ENV_ONLY_SETTINGS: [&str; 4] = ["CONFIG", "EDITOR", "BANNER", "LOG"];
 
 /// Loads all `.env` files found while walking up from the current working
 /// directory to the root, with priority given to closer (lower) directories.
-/// Executed at most once per process. Holds the names of the variables that
-/// were left out because a file is not allowed to set them.
-static LOAD_DOT_ENV: LazyLock<Vec<String>> = LazyLock::new(|| {
+/// Executed at most once per process.
+static LOAD_DOT_ENV: LazyLock<DotEnv> = LazyLock::new(|| {
+    let is_restricted_set = ConfigReader::setting_env_var("restricted").is_some();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut paths = vec![];
     let mut current = PathBuf::new();
@@ -50,8 +50,16 @@ static LOAD_DOT_ENV: LazyLock<Vec<String>> = LazyLock::new(|| {
             ignored.extend(dotenv::load(&env_file));
         }
     }
-    ignored.into_iter().collect()
+    DotEnv { ignored: ignored.into_iter().collect(), is_restricted_set }
 });
+
+/// What is known after the `.env` files were loaded.
+struct DotEnv {
+    /// Variables that were left out because a file is not allowed to set them
+    ignored: Vec<String>,
+    /// Whether `restricted` was set in the environment before
+    is_restricted_set: bool,
+}
 
 /// Caches base-path resolution for the process lifetime.
 static BASE_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -157,7 +165,7 @@ impl ConfigReader {
     /// Returns the names of the variables found in `.env` files that were not
     /// set, because they could run code or weaken the user's own protection.
     pub fn ignored_dotenv_vars() -> &'static [String] {
-        &LOAD_DOT_ENV
+        &LOAD_DOT_ENV.ignored
     }
 
     /// Returns the name of the environment variable that sets an experiment, as
@@ -168,9 +176,29 @@ impl ConfigReader {
     /// * `experiment` - The experiment to look up
     pub fn experiment_env_var(experiment: Experiment) -> Option<String> {
         LazyLock::force(&LOAD_DOT_ENV);
+        Self::setting_env_var(experiment.setting())
+    }
+
+    /// Returns whether the user has set `restricted`, in the global config
+    /// file or in the environment. The embedded defaults and `.env` files,
+    /// which belong to a project, do not count.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the config file cannot be read.
+    pub fn is_restricted_set() -> crate::Result<bool> {
+        Ok(LOAD_DOT_ENV.is_restricted_set || Self::default().read_global().has_restricted()?)
+    }
+
+    fn has_restricted(self) -> crate::Result<bool> {
+        let config = self.builder.build()?;
+        Ok(config.get::<config::Value>("restricted").is_ok())
+    }
+
+    fn setting_env_var(setting: &str) -> Option<String> {
         // The order and the comparison are those of `read_env`
         ["WISSETTY", "FORGE"].iter().find_map(|prefix| {
-            let expected = format!("{prefix}_{}", experiment.setting());
+            let expected = format!("{prefix}_{setting}");
             std::env::vars_os()
                 .filter_map(|(name, _)| name.into_string().ok())
                 .find(|name| name.eq_ignore_ascii_case(&expected))
@@ -406,6 +434,37 @@ mod tests {
             "FORGE_EDITOR".to_string(),
             "FORGE_SESSION__MODEL_ID".to_string(),
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_restricted_is_found_in_a_file_with_any_value() {
+        let fixture = ["", "restricted = false", "restricted = true"];
+        let actual = fixture.map(|toml| {
+            ConfigReader::default()
+                .read_toml(toml)
+                .has_restricted()
+                .unwrap()
+        });
+        let expected = [false, true, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_restricted_is_found_in_the_environment_with_both_prefixes() {
+        let names = ["WISSETTY_RESTRICTED", "FORGE_RESTRICTED"];
+        let find = |pairs: &[(&'static str, &str)]| {
+            let _guard = EnvGuard::set_and_remove(pairs, &names);
+            ConfigReader::setting_env_var("restricted")
+        };
+
+        let actual = [
+            find(&[]),
+            find(&[("WISSETTY_RESTRICTED", "false")]),
+            find(&[("FORGE_RESTRICTED", "true")]),
+        ];
+
+        let expected = [None, Some(names[0].to_string()), Some(names[1].to_string())];
         assert_eq!(actual, expected);
     }
 
