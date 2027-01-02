@@ -516,6 +516,28 @@ mod tests {
     }
 
     #[test]
+    fn test_notifications_are_on_until_the_variable_turns_them_off() {
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .build()
+                .unwrap()
+                .notifications
+        };
+        let default = {
+            let _guard = EnvGuard::set_and_remove(&[], &["WISSETTY_NOTIFICATIONS"]);
+            read()
+        };
+        let _guard = EnvGuard::set(&[("WISSETTY_NOTIFICATIONS", "false")]);
+
+        let actual = (default, read());
+
+        let expected = (true, false);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_ask_user_is_off_until_the_variable_turns_it_on() {
         let read = || {
             ConfigReader::default()

@@ -98,7 +98,7 @@ impl ForgeInfra {
                 env.clone(),
                 output_printer.clone(),
             )),
-            inquire_service: Arc::new(ForgeInquire::new()),
+            inquire_service: Arc::new(ForgeInquire::new(config.notifications)),
             mcp_server: ForgeMcpServer,
             walker_service: Arc::new(ForgeWalkerService::new()),
             strategy_factory: Arc::new(ForgeAuthStrategyFactory::new(config.http)),
@@ -346,6 +346,14 @@ impl UserInfra for ForgeInfra {
                 Ok(ask_text(requests, question).await)
             }
             Interaction::Client { .. } => Ok(None),
+        }
+    }
+
+    async fn prompt_own_answer(&self, question: &str) -> anyhow::Result<Option<String>> {
+        match self.interaction {
+            Interaction::Terminal => self.inquire_service.prompt_own_answer(question).await,
+            // The client decides how it tells the user about a question
+            Interaction::Client { .. } => self.prompt_question(question).await,
         }
     }
 

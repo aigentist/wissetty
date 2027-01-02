@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use forge_app::UserInfra;
 use forge_domain::{PermissionQuestion, PolicyPermission};
-use forge_select::{ForgeWidget, ProgramStatus, QuestionKind, Screen, TerminalUser};
+use forge_select::{ForgeWidget, Notification, ProgramStatus, QuestionKind, Screen, TerminalUser};
 use strum::IntoEnumIterator;
 use tokio::sync::Mutex;
 
@@ -12,17 +12,17 @@ pub struct ForgeInquire {
     /// Held while a prompt is on the screen, so that agents working in parallel
     /// ask one after another.
     active: Arc<Mutex<()>>,
-}
-
-impl Default for ForgeInquire {
-    fn default() -> Self {
-        Self::new()
-    }
+    has_notifications: bool,
 }
 
 impl ForgeInquire {
-    pub fn new() -> Self {
-        Self { active: Default::default() }
+    /// Creates the prompts of the terminal.
+    ///
+    /// # Arguments
+    ///
+    /// * `has_notifications` - Whether the user is notified about each question
+    pub fn new(has_notifications: bool) -> Self {
+        Self { active: Default::default(), has_notifications }
     }
 
     async fn prompt<T, F>(&self, kind: QuestionKind, f: F) -> Result<Option<T>>
@@ -30,8 +30,19 @@ impl ForgeInquire {
         F: FnOnce() -> Result<Option<T>> + Send + 'static,
         T: Send + 'static,
     {
+        self.show(kind, self.has_notifications, f).await
+    }
+
+    async fn show<T, F>(&self, kind: QuestionKind, is_notified: bool, f: F) -> Result<Option<T>>
+    where
+        F: FnOnce() -> Result<Option<T>> + Send + 'static,
+        T: Send + 'static,
+    {
         let active = self.active.clone().lock_owned().await;
         let terminal_user = TerminalUser::enter().await;
+        if is_notified {
+            Notification::Waiting.send().await;
+        }
         tokio::task::spawn_blocking(move || {
             // The guards belong to the blocking task: if the caller is
             // cancelled, the prompt stays on the screen until it is answered.
@@ -75,6 +86,14 @@ impl UserInfra for ForgeInquire {
     async fn prompt_question(&self, question: &str) -> Result<Option<String>> {
         let question = question.to_string();
         self.prompt(QuestionKind::Question, move || {
+            ForgeWidget::input(&question).allow_empty(true).prompt()
+        })
+        .await
+    }
+
+    async fn prompt_own_answer(&self, question: &str) -> Result<Option<String>> {
+        let question = question.to_string();
+        self.show(QuestionKind::Question, false, move || {
             ForgeWidget::input(&question).allow_empty(true).prompt()
         })
         .await
@@ -160,7 +179,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_concurrent_prompts_are_shown_one_after_another() {
-        let fixture = ForgeInquire::new();
+        let fixture = ForgeInquire::new(false);
         let events = Arc::new(StdMutex::new(Vec::new()));
 
         let (first, second) = tokio::join!(
@@ -182,7 +201,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_spinner_cannot_draw_during_a_prompt() {
-        let fixture = ForgeInquire::new();
+        let fixture = ForgeInquire::new(false);
 
         let actual = fixture
             .prompt(QuestionKind::Question, || {
@@ -203,7 +222,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_cancelled_prompt_blocks_the_next_one_until_it_closes() {
-        let fixture = ForgeInquire::new();
+        let fixture = ForgeInquire::new(false);
         let events = Arc::new(StdMutex::new(Vec::new()));
 
         let first = tokio::time::timeout(

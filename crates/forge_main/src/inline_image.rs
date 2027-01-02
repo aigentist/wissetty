@@ -308,9 +308,6 @@ fn name(answer: &str) -> Option<&str> {
 
 #[cfg(unix)]
 mod query {
-    use std::time::Duration;
-
-    use bstr::ByteSlice;
     use nix::libc;
 
     use super::{Terminal, is_passed_through, is_supported, name};
@@ -361,26 +358,13 @@ mod query {
     /// Checks whether tmux passes pictures on and all terminals that show its
     /// session support them. Both can change while the program runs.
     pub async fn is_tmux_ready() -> bool {
-        match ask_tmux().await {
+        match forge_select::ask_tmux("#{allow-passthrough}").await {
             Ok(output) => is_passed_through(&output),
             Err(error) => {
                 tracing::debug!(error = %error, "tmux could not be asked for images");
                 false
             }
         }
-    }
-
-    async fn ask_tmux() -> anyhow::Result<String> {
-        let pane = std::env::var("TMUX_PANE")?;
-        let output = tokio::process::Command::new("tmux")
-            .args(["display-message", "-p", "-t", &pane, "#{allow-passthrough}"])
-            .args([";", "list-clients", "-t", &pane, "-F", "#{client_termtype}"])
-            .stdin(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(Duration::from_millis(500), output).await??;
-        anyhow::ensure!(output.status.success(), "tmux ended with {}", output.status);
-        Ok(output.stdout.to_str_lossy().into_owned())
     }
 
     /// Returns the columns, rows, width and height of the terminal

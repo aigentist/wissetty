@@ -179,6 +179,8 @@ Wissetty also connects to:
 
 With the experiment [Images in the terminal](experimental/images.md), Wissetty sends the images of the conversation to your terminal, also over SSH. An image on the internet is not downloaded. The tmux setting for this lets every program in a visible pane send any control sequence to the terminal.
 
+[Notifications](configuration.md#notifications) go to your terminal, also over SSH. Their text only names the event and has no part of the conversation.
+
 Over SSH, `/copy` and `:copy` send the last answer to your terminal. The tmux setting for this also gives other programs access to the clipboard, see [Copy over SSH](zsh.md#copy-over-ssh).
 
 With a [local model server](providers.md#sign-in-and-out) your prompts stay on your machine or network.

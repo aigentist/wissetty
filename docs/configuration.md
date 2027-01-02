@@ -123,9 +123,35 @@ max_attempts = 5
 | `auto_dump` | none | Save the conversation after each answer as `"json"` or `"html"` |
 | `auto_open_dump` | `false` | Open an exported conversation |
 | `custom_history_path` | data directory | File for the prompt history |
+| `notifications` | `true` | [Notify you](#notifications) when a longer turn ends or a question waits |
 | `currency_symbol`, `currency_conversion_rate` | `"$"`, `1.0` | Cost display in the shell prompt |
 | `model_cache_ttl_secs` | `604800` | How long a remembered model list may be used |
 | `debug_requests` | none | Append every model request to this file. It contains your prompts and code. |
+
+#### Notifications
+
+Wissetty gives one signal for each of these events:
+
+- A turn that took at least 10 seconds has finished or failed.
+- A permission question, a question of the agent or the question whether to continue waits for your answer.
+
+There is no signal for a turn that you stop with Ctrl+C, and none when the output does not go to a terminal. The text only names the event, for example `Wissetty: finished`.
+
+| Terminal | Signal |
+| --- | --- |
+| Kitty (`TERM=xterm-kitty`) | Desktop notification, if the window does not have the focus |
+| Ghostty (`TERM=xterm-ghostty`) | Desktop notification |
+| Others | Bell. The settings of the terminal decide whether you hear or see it |
+
+In tmux, notifications need this line in `~/.tmux.conf`:
+
+```
+set -g allow-passthrough on
+```
+
+It lets every program in a visible pane send any control sequence to the terminal. Without it, in a pane that is not visible, or when the session is open in another terminal than Kitty or Ghostty or in both of them, Wissetty rings the bell, and the bell settings of tmux apply.
+
+`notifications = false` turns all signals off.
 
 ### `[compact]`: shorten long conversations
 
