@@ -147,7 +147,7 @@ wissetty conversation delete <id>          # cannot be undone
 
 With an ID, `resume`, `show` and `dump` also work from another directory. Run `delete` in the directory the conversation belongs to.
 
-Long conversations are compacted automatically: older messages are replaced by one summary of limited size when the limits in the [`[compact]` settings](configuration.md#compact-shorten-long-conversations) are reached.
+Long conversations are compacted automatically: older messages are replaced by one summary of limited size when the limits in the [`[compact]` settings](configuration.md#compact-shorten-long-conversations) are reached. To also keep the reasons of decisions when you run `/compact`, try the experiment [Summary by the model](experimental/model-summary.md).
 
 At its start, a conversation tells the agent which files the directory contains. This list stays the same in later prompts, also when you add or remove files, so that the provider can reuse its prompt cache and answers faster and cheaper. The agent still sees the current files with its tools. The list is read again only when the conversation continues in another directory.
 

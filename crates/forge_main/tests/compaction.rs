@@ -26,6 +26,11 @@ struct Session {
 
 impl Session {
     fn new() -> anyhow::Result<Self> {
+        Self::with_setting("")
+    }
+
+    /// Starts a conversation with one more line in the configuration
+    fn with_setting(setting: &str) -> anyhow::Result<Self> {
         let provider = Provider::start()?;
         let dir = tempfile::tempdir()?;
         let root = dir.path().canonicalize()?;
@@ -37,6 +42,7 @@ impl Session {
             root.join(".wissetty.toml"),
             format!(
                 r#"
+{setting}
 [session]
 provider_id = "scripted"
 model_id = "scripted"
@@ -49,11 +55,11 @@ max_attempts = 1
 
 [[providers]]
 id = "scripted"
-url = "{}"
+url = "{url}"
 models = [{{ id = "scripted", context_length = 200000, tools_supported = true }}]
 response_type = "OpenAI"
 "#,
-                provider.url
+                url = provider.url
             ),
         )?;
         std::fs::write(
@@ -94,6 +100,30 @@ response_type = "OpenAI"
     fn prompt(&self, text: &str, replies: Vec<Reply>) -> anyhow::Result<String> {
         *self.provider.script.lock().unwrap() = replies;
         self.run(&["--conversation-id", &self.id, "-p", text])
+    }
+
+    /// Compacts after a prompt with six steps. The provider answers a request
+    /// for the summary with the reply.
+    fn compact_after_work(&self, reply: Reply) -> anyhow::Result<String> {
+        let mut replies: Vec<_> = (0..6).map(|index| read(&self.work(), index, 1)).collect();
+        replies.push(Reply::Text("Done"));
+        self.prompt("Do the task", replies)?;
+        *self.provider.script.lock().unwrap() = vec![reply];
+        self.run(&["conversation", "compact", &self.id])
+    }
+
+    /// Text of the summary in the request for one more prompt
+    fn next_summary(&self) -> anyhow::Result<String> {
+        self.provider.take_requests();
+        self.prompt("Go on", vec![Reply::Text("Finished")])?;
+        let requests = self.provider.take_requests();
+        requests
+            .iter()
+            .flatten()
+            .map(text)
+            .find(|text| text.starts_with(SUMMARY))
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("There is no summary"))
     }
 
     /// Messages of the stored conversation
@@ -270,4 +300,67 @@ fn test_manual_compaction_summarizes_all_but_the_recent_messages() {
         "**Read:** `04.txt`",
     ];
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_model_writes_notes_for_a_manual_compaction() {
+    let fixture = Session::with_setting("model_summary = true").unwrap();
+
+    let report = fixture
+        .compact_after_work(Reply::Text("Chose SQLite"))
+        .unwrap();
+
+    // The request repeats the last one, so that the prompt cache is used
+    let mut bodies = std::mem::take(&mut *fixture.provider.bodies.lock().unwrap());
+    let mut actual = bodies.pop().unwrap();
+    let mut expected = bodies.pop().unwrap();
+    let added = actual["messages"]
+        .as_array_mut()
+        .unwrap()
+        .split_off(expected["messages"].as_array().unwrap().len());
+    assert_eq!(layout(&added), "au");
+    assert_eq!(text(&added[0]), "Done");
+    assert!(text(&added[1]).contains("about to be shortened"));
+    assert_eq!(actual.take(), expected.take());
+
+    let summary = fixture.next_summary().unwrap();
+    assert!(!report.contains("without the model"), "{report}");
+    assert!(
+        summary.contains("<notes>\nChose SQLite\n</notes>"),
+        "{summary}"
+    );
+    assert!(summary.contains("**Read:** `00.txt`"), "{summary}");
+}
+
+#[test]
+fn test_failed_notes_do_not_stop_a_manual_compaction() {
+    let replies = [
+        (Reply::Refuse, "the request failed"),
+        (
+            Reply::Calls(vec![("read", json!({ "file_path": "/none" }))]),
+            "the model called a tool",
+        ),
+    ];
+    for (reply, reason) in replies {
+        let fixture = Session::with_setting("model_summary = true").unwrap();
+
+        let report = fixture.compact_after_work(reply).unwrap();
+
+        let summary = fixture.next_summary().unwrap();
+        assert!(report.contains(reason), "{report}");
+        assert!(!summary.contains("<notes>"), "{summary}");
+        assert!(summary.contains("**Read:** `00.txt`"), "{summary}");
+    }
+}
+
+#[test]
+fn test_manual_compaction_sends_no_request_by_default() {
+    let fixture = Session::new().unwrap();
+
+    let report = fixture.compact_after_work(Reply::Text("Unused")).unwrap();
+
+    let actual = fixture.provider.take_requests().len();
+    let expected = 7;
+    assert_eq!(actual, expected);
+    assert!(!report.contains("without the model"), "{report}");
 }

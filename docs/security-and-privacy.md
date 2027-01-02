@@ -169,7 +169,9 @@ Wissetty has no telemetry and no server of its own. Your prompts go directly to 
 
 The [status in the terminal](usage.md#status-in-the-terminal) contains only the state and the name `wissetty`, never prompts, commands or answers.
 
-Separate requests create the title of a conversation, commit messages (the diff, the branch name and recent commit subjects) and command suggestions.
+Separate requests create the title of a conversation, commit messages (the diff, the branch name and recent commit subjects) and command suggestions. With the experiment [Summary by the model](experimental/model-summary.md), `/compact` sends one too, with the whole conversation.
+
+Each request of a conversation goes to the provider of the current agent and contains the earlier messages, also those that were written while you used another provider.
 
 Wissetty also connects to:
 

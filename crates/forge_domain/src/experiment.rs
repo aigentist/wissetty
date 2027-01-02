@@ -32,6 +32,8 @@ pub enum Experiment {
     PasteImage,
     /// A line for the next prompt below the answer of a `:.` prompt.
     FollowUp,
+    /// Notes of the model in the summary of a manual compaction.
+    ModelSummary,
 }
 
 impl Experiment {
@@ -50,6 +52,7 @@ impl Experiment {
             Experiment::ToolLayout => "Tool layout",
             Experiment::PasteImage => "Images from the clipboard",
             Experiment::FollowUp => "Follow-up prompts",
+            Experiment::ModelSummary => "Summary by the model",
         }
     }
 
@@ -74,6 +77,9 @@ impl Experiment {
             Experiment::FollowUp => {
                 "After a prompt with \":.\" you write the next one until you press ESC"
             }
+            Experiment::ModelSummary => {
+                "/compact also asks the model for decisions, findings and the next step"
+            }
         }
     }
 
@@ -92,6 +98,7 @@ impl Experiment {
             Experiment::ToolLayout => "tool_layout",
             Experiment::PasteImage => "paste_image",
             Experiment::FollowUp => "follow_up",
+            Experiment::ModelSummary => "model_summary",
         }
     }
 }

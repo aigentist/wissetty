@@ -15,6 +15,11 @@ use crate::{
 #[serde(rename_all = "snake_case")]
 pub struct ContextSummary {
     pub messages: Vec<SummaryBlock>,
+    /// Text that a model wrote about the same part of the conversation, such
+    /// as decisions and the next step
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[setters(into)]
+    pub notes: Option<String>,
 }
 
 /// A simplified representation of a message with its key information
@@ -50,7 +55,7 @@ pub struct SummaryToolCall {
 impl ContextSummary {
     /// Creates a new ContextSummary with the given messages
     pub fn new(messages: Vec<SummaryBlock>) -> Self {
-        Self { messages }
+        Self { messages, notes: None }
     }
 
     /// Returns the task list after all recorded changes. Failed calls changed
@@ -288,6 +293,7 @@ impl From<&Context> for ContextSummary {
         let mut current_role = Role::System;
         // Track the current todo state to compute diffs across tool calls
         let mut current_todos: Vec<Todo> = vec![];
+        let mut notes = None;
         for msg in &value.messages {
             match msg.deref() {
                 ContextMessage::Text(text_msg) => {
@@ -305,6 +311,7 @@ impl From<&Context> for ContextSummary {
                             });
                         }
                         current_todos = summary.todos();
+                        notes = summary.notes.clone();
                         messages.extend(summary.messages.iter().cloned().map(|mut block| {
                             // The status is known, and providers can use the
                             // same id again
@@ -411,7 +418,7 @@ impl From<&Context> for ContextSummary {
                 }
             });
 
-        ContextSummary { messages }
+        ContextSummary { messages, notes }
     }
 }
 

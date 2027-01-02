@@ -3429,6 +3429,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             "Context size reduced by {token_reduction:.1}% (tokens), {message_reduction:.1}% (messages)"
         ));
         self.writeln_title(content)?;
+        if let Some(warning) = compaction_result.warning() {
+            self.writeln_title(TitleFormat::warning(warning))?;
+        }
         Ok(())
     }
 

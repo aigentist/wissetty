@@ -382,6 +382,12 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub follow_up: bool,
 
+    /// Experimental: whether a manual compaction also asks the model of the
+    /// agent for notes about decisions, findings and the next step, which the
+    /// summary then contains. Defaults to `false`.
+    #[serde(default)]
+    pub model_summary: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -430,6 +436,7 @@ impl ForgeConfig {
             Experiment::ToolLayout => self.tool_layout,
             Experiment::PasteImage => self.paste_image,
             Experiment::FollowUp => self.follow_up,
+            Experiment::ModelSummary => self.model_summary,
         }
     }
 
@@ -452,6 +459,7 @@ impl ForgeConfig {
             Experiment::ToolLayout => self.tool_layout = on,
             Experiment::PasteImage => self.paste_image = on,
             Experiment::FollowUp => self.follow_up = on,
+            Experiment::ModelSummary => self.model_summary = on,
         }
     }
 

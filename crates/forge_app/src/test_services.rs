@@ -50,6 +50,9 @@ pub(crate) struct Parts {
     contents: HashMap<PathBuf, &'static str>,
     #[setters(skip)]
     conversations: Mutex<HashMap<ConversationId, Conversation>>,
+    /// Conversation that another process saves during each request
+    #[setters(strip_option)]
+    saved_elsewhere: Option<Conversation>,
     /// No compacted conversation can be saved
     is_read_only: bool,
     /// Messages that compactions replaced
@@ -340,6 +343,9 @@ impl ProviderService for Parts {
         _provider: Provider<Url>,
     ) -> ResultStream<ChatCompletionMessage, anyhow::Error> {
         self.requests.lock().unwrap().push(context.clone());
+        if let Some(conversation) = self.saved_elsewhere.clone() {
+            self.upsert_conversation(conversation).await?;
+        }
         let text = context
             .messages
             .iter()

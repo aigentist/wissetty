@@ -648,6 +648,28 @@ mod tests {
     }
 
     #[test]
+    fn test_model_summary_is_off_until_the_variable_turns_it_on() {
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .build()
+                .unwrap()
+                .model_summary
+        };
+        let without = {
+            let _guard = EnvGuard::set_and_remove(&[], &["WISSETTY_MODEL_SUMMARY"]);
+            read()
+        };
+        let _guard = EnvGuard::set(&[("WISSETTY_MODEL_SUMMARY", "true")]);
+
+        let actual = [without, read()];
+
+        let expected = [false, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
     fn test_acp_is_off_until_the_variable_turns_it_on() {
         let read = || {
             ConfigReader::default()

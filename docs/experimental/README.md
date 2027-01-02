@@ -24,6 +24,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Tool layout](tool-layout.md) | Clear headers for tools and agents, with their output below | `tool_layout` |
 | [Images from the clipboard](paste-image.md) | Alt+V attaches the image of the clipboard to your message | `paste_image` |
 | [Follow-up prompts](follow-up.md) | After a prompt with `:.` you write the next one until you press ESC | `follow_up` |
+| [Summary by the model](model-summary.md) | `/compact` also asks the model for decisions, findings and the next step | `model_summary` |
 
 ## Turn an experiment on or off
 
@@ -43,6 +44,7 @@ Experiments ❯
 ▌ [off]  Tool layout                     Clear headers for tools and agents, with their output below
 ▌ [off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message
 ▌ [off]  Follow-up prompts               After a prompt with ":." you write the next one until you press ESC
+▌ [off]  Summary by the model            /compact also asks the model for decisions, findings and the next step
 ```
 
 `Enter` switches the selected experiment and saves the change in your [configuration file](../configuration.md#find-your-configuration) at once. The list stays open until you press `Esc`. In the interactive mode the change applies from your next message. Other sessions that are already running keep their state until you restart them.

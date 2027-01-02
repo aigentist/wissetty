@@ -12,11 +12,8 @@ use tracing::warn;
 use crate::agent::AgentService;
 use crate::call_display::show_failure;
 use crate::command_hooks::{hook_message, hook_warnings};
-use crate::dto::openai::needs_reasoning_off;
 use crate::error::Error;
-use crate::transformers::{
-    DropReasoningOnlyMessages, DropStaleReasoning, ModelSpecificReasoning, checks_reasoning_prefix,
-};
+use crate::request::{is_tool_supported, prepare_request};
 use crate::{EnvironmentInfra, TemplateEngine};
 
 /// Most times that stop hooks can keep the agent working in one turn.
@@ -227,69 +224,13 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         Ok(())
     }
 
-    // Returns if agent supports tool or not.
-    fn is_tool_supported(&self) -> anyhow::Result<bool> {
-        let model_id = &self.agent.model;
-
-        // Check if at agent level tool support is defined
-        let tool_supported = match self.agent.tool_supported {
-            Some(tool_supported) => tool_supported,
-            None => {
-                // If not defined at agent level, check model level
-
-                let model = self.models.iter().find(|model| &model.id == model_id);
-                model
-                    .and_then(|model| model.tools_supported)
-                    .unwrap_or_default()
-            }
-        };
-
-        Ok(tool_supported)
-    }
-
     async fn execute_chat_turn(
         &self,
         model_id: &ModelId,
         context: Context,
-        reasoning_supported: bool,
     ) -> anyhow::Result<ChatCompletionMessageFull> {
-        let tool_supported = self.is_tool_supported()?;
-        let model = self.models.iter().find(|model| &model.id == model_id);
-        // Some providers need to be told that reasoning is off, otherwise the
-        // default of the model applies. Others get no reasoning config in this
-        // case. Only the effort is kept, because the Responses API ignores
-        // `enabled`.
-        let advertised = model.is_some_and(|model| model.supports_reasoning_off);
-        let reasoning_off = (context.reasoning.is_some()
-            && !reasoning_supported
-            && needs_reasoning_off(&self.agent.provider, model_id, advertised))
-        .then(|| ReasoningConfig::default().effort(Effort::None));
-        let text_only = model.is_some_and(|model| model.is_text_only());
-        let mut transformers = DefaultTransformation::default()
-            // First, because it counts the stored messages
-            .pipe(DropStaleReasoning.when(|_| checks_reasoning_prefix(model_id)))
-            .pipe(SortTools::new(self.agent.tool_order()))
-            .pipe(NormalizeToolCallArguments::new())
-            .pipe(TransformToolCalls::new().when(|_| !tool_supported))
-            .pipe(ImageHandling::new().text_only(text_only))
-            // Drop ALL reasoning (including config) when reasoning is not supported by the model
-            .pipe(DropReasoningDetails.when(|_| !reasoning_supported))
-            // Strip all reasoning from messages when the model has changed (signatures are
-            // model-specific and invalid across models). No-op when model is unchanged.
-            .pipe(ReasoningNormalizer::new(model_id.clone()))
-            // Normalize Anthropic reasoning knobs per model family before provider conversion.
-            .pipe(
-                ModelSpecificReasoning::new(model_id.as_str())
-                    .when(|_| model_id.as_str().to_lowercase().contains("claude")),
-            )
-            // Drop reasoning-only assistant turns; Anthropic and Bedrock both reject
-            // messages whose final content block is `thinking`.
-            .pipe(
-                DropReasoningOnlyMessages
-                    .when(|_| model_id.as_str().to_lowercase().contains("claude")),
-            );
-        let mut context = transformers.transform(context);
-        context.reasoning = context.reasoning.or(reasoning_off);
+        let tool_supported = is_tool_supported(&self.agent, &self.models);
+        let context = prepare_request(&self.agent, &self.models, context);
         let response = self
             .services
             .chat_agent(model_id, context, Some(self.agent.provider.clone()))
@@ -387,13 +328,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
 
             let message = crate::retry::retry_with_config(
                 &self.config.clone().retry.unwrap_or_default(),
-                || {
-                    self.execute_chat_turn(
-                        &model_id,
-                        context.clone(),
-                        context.is_reasoning_supported(),
-                    )
-                },
+                || self.execute_chat_turn(&model_id, context.clone()),
                 self.sender.as_ref().map(|sender| {
                     let sender = sender.clone();
                     let agent_id = self.agent.id.clone();
