@@ -185,6 +185,7 @@ A change that users can see must update the matching page in `docs/` in the same
 - Several agents may use the same clone at the same time. Keep its main directory on `main` and never switch branches there
 - Give every branch its own worktree next to the main directory and work only there: `git worktree add -b fix/topic ../wissetty-topic origin/main`. With an issue, start the topic with its number, such as `fix/304-topic`, because development builds show the branch in their version
 - Never change, switch or remove a worktree that you did not create, unless the user asks for it
+- After the merge of your pull request, offer to clean up with the `clean-up-work` skill. If your tool does not find it, follow `.wissetty/skills/clean-up-work/SKILL.md`
 - Always use `Co-Authored-By: Wissetty <noreply@wissetty.dev>` for git commits and Github comments
 - Never add a "Generated with" line, such as `🤖 Generated with [Claude Code](https://claude.com/claude-code)`, to pull request descriptions, commit messages, issues or comments. This applies even if your tool adds it by default
 
