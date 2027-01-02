@@ -51,7 +51,7 @@ impl<I: CommandInfra + EnvironmentInfra> ShellService for ForgeShell<I> {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<ShellOutput> {
         Self::validate_command(&command)?;
 
@@ -101,7 +101,7 @@ mod tests {
             _working_dir: PathBuf,
             _display: forge_domain::OutputDisplay,
             env_vars: Option<Vec<String>>,
-            _started: Option<oneshot::Sender<()>>,
+            _started: Option<oneshot::Sender<forge_domain::TimeLimit>>,
         ) -> anyhow::Result<CommandOutput> {
             // Verify that environment variables are passed through correctly
             assert_eq!(env_vars, self.expected_env_vars);

@@ -629,7 +629,7 @@ pub trait ShellService: Send + Sync {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<ShellOutput>;
 }
 
@@ -1208,7 +1208,7 @@ impl<I: Services> ShellService for I {
         env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<ShellOutput> {
         self.shell_service()
             .execute(

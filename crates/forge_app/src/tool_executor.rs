@@ -5,8 +5,9 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use forge_domain::{
     ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
-    OutputDisplay, SubagentEvent, ThreadId, TitleFormat, ToolCallContext, ToolCatalog, ToolOutput,
-    WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, absolute_path, format_duration,
+    OutputDisplay, SubagentEvent, ThreadId, TimeLimit, TitleFormat, ToolCallContext, ToolCatalog,
+    ToolOutput, WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, absolute_path,
+    format_duration,
 };
 use tokio::sync::mpsc::{Receiver, channel};
 use tokio::sync::{Notify, oneshot};
@@ -38,14 +39,14 @@ const MIN_SHOWN_TIME: Duration = Duration::from_secs(5);
 /// # Arguments
 ///
 /// * `run` - Runs the command and tells its argument when the wait is over
-/// * `started` - Is told the same
+/// * `started` - Is told the same and gets the time limit of the command
 ///
 /// # Errors
 ///
 /// Fails when the command fails
 async fn measure<T, F: Future<Output = anyhow::Result<T>>>(
-    run: impl FnOnce(Option<oneshot::Sender<()>>) -> F,
-    started: Option<oneshot::Sender<()>>,
+    run: impl FnOnce(Option<oneshot::Sender<TimeLimit>>) -> F,
+    started: Option<oneshot::Sender<TimeLimit>>,
 ) -> anyhow::Result<(T, Duration)> {
     let called = Instant::now();
     let (sender, has_started) = oneshot::channel();
@@ -55,11 +56,11 @@ async fn measure<T, F: Future<Output = anyhow::Result<T>>>(
     };
     let start = async {
         // A command that never waits drops the sender
-        if has_started.await.is_err() {
+        let Ok(time_limit) = has_started.await else {
             return called;
-        }
+        };
         if let Some(started) = started {
-            let _ = started.send(());
+            let _ = started.send(time_limit);
         }
         Instant::now()
     };
@@ -369,7 +370,7 @@ impl<
         &self,
         input: ToolCatalog,
         context: &ToolCallContext,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<TimeLimit>>,
     ) -> anyhow::Result<ToolOperation> {
         Ok(match input {
             ToolCatalog::Read(input) => {
@@ -564,7 +565,7 @@ impl<
         &self,
         tool_input: ToolCatalog,
         context: &ToolCallContext,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<TimeLimit>>,
     ) -> anyhow::Result<ToolOutput> {
         let tool_kind = tool_input.kind();
         let env = context.working_environment(self.services.get_environment())?;

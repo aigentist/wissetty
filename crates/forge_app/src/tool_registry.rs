@@ -9,7 +9,7 @@ use console::style;
 use forge_domain::{
     Agent, AgentId, AgentInput, CallHeader, CallKind, ChatResponse, ChatResponseContent,
     ConversationId, Environment, InputModality, McpConfig, Model, PermissionOperation, ServerName,
-    SystemContext, TaskContext, TaskInput, TemplateConfig, TitleFormat, ToolCallContext,
+    SystemContext, TaskContext, TaskInput, TemplateConfig, TimeLimit, TitleFormat, ToolCallContext,
     ToolCallFull, ToolCatalog, ToolDefinition, ToolKind, ToolName, ToolOutput, ToolResult,
 };
 use forge_template::Element;
@@ -184,25 +184,27 @@ fn retain_enabled_tools(tools: &mut Vec<ToolDefinition>, config: &forge_config::
 }
 
 /// Runs a tool call and stops it when its time limit is over, if it has one.
-/// The limit counts from the end of `started`.
+/// The limit counts from the end of `started`, and what that returns is told
+/// that the limit is over before the call is dropped.
 async fn call_with_timeout(
     tool_name: &ToolName,
     limit: Option<Duration>,
-    started: impl Future<Output = ()>,
+    started: impl Future<Output = TimeLimit>,
     call: impl Future<Output = anyhow::Result<ToolOutput>>,
 ) -> anyhow::Result<ToolOutput> {
     let Some(limit) = limit else {
         return call.await;
     };
     let mut call = pin!(call);
-    tokio::select! {
+    let time_limit = tokio::select! {
         biased;
-        () = started => {}
+        time_limit = started => time_limit,
         output = &mut call => return output,
-    }
+    };
     // Unlike `sleep` in a `select!`, this also stops a call that never rests
-    timeout(limit, call)
+    timeout(limit, call.as_mut())
         .await
+        .inspect_err(|_| time_limit.end())
         .context(Error::CallTimeout { timeout: limit.as_secs(), tool_name: tool_name.clone() })?
 }
 
@@ -491,7 +493,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
             let config = self.services.read_trusted_mcp_config().await?;
             let limit = mcp_call_limit(&config, &server, self.tool_timeout()?);
             let call = self.mcp_executor.execute(&server, input);
-            let output = call_with_timeout(&tool_name, Some(limit), ready(()), call).await?;
+            let started = ready(TimeLimit::default());
+            let output = call_with_timeout(&tool_name, Some(limit), started, call).await?;
             let text = output
                 .values
                 .iter()
@@ -744,8 +747,8 @@ mod tests {
     use forge_domain::{
         Agent, AgentId, AgentThread, CallHeader, CallKind, ConfigOperation, ConversationId,
         Environment, InputModality, McpConfig, ModelId, PermissionOperation, ProviderId, TaskInput,
-        TemplateConfig, ThreadId, ToolCallArguments, ToolCallContext, ToolCallFull, ToolCatalog,
-        ToolName, ToolOutput,
+        TemplateConfig, ThreadId, TimeLimit, ToolCallArguments, ToolCallContext, ToolCallFull,
+        ToolCatalog, ToolName, ToolOutput,
     };
     use forge_template::Element;
     use pretty_assertions::assert_eq;
@@ -850,7 +853,7 @@ mod tests {
         let actual = call_with_timeout(
             &ToolName::new("slow"),
             Some(Duration::from_secs(5)),
-            ready(()),
+            ready(TimeLimit::default()),
             fixture,
         )
         .await
@@ -858,6 +861,51 @@ mod tests {
         .to_string();
 
         let expected = "Tool 'slow' timed out after 5 seconds";
+        assert_eq!(actual, expected);
+    }
+
+    /// Notes whether the time limit is over when a call is dropped.
+    struct DroppedCall {
+        time_limit: TimeLimit,
+        was_over: Arc<Mutex<Option<bool>>>,
+    }
+
+    impl Drop for DroppedCall {
+        fn drop(&mut self) {
+            *self.was_over.lock().unwrap() = Some(self.time_limit.is_over());
+        }
+    }
+
+    /// Runs a call with a limit of 5 seconds and stops waiting for it after
+    /// `patience` seconds.
+    async fn limit_was_over(call_time: u64, patience: u64) -> Option<bool> {
+        let time_limit = TimeLimit::default();
+        let was_over = Arc::new(Mutex::new(None));
+        let dropped = DroppedCall { time_limit: time_limit.clone(), was_over: was_over.clone() };
+        let call = async move {
+            let _dropped = dropped;
+            tokio::time::sleep(Duration::from_secs(call_time)).await;
+            Ok(ToolOutput::text("done"))
+        };
+        let name = ToolName::new("shell");
+        let limit = Some(Duration::from_secs(5));
+
+        let call = call_with_timeout(&name, limit, ready(time_limit), call);
+        let _ = tokio::time::timeout(Duration::from_secs(patience), call).await;
+
+        *was_over.lock().unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_dropped_call_knows_whether_the_time_limit_is_over() {
+        let fixture = [(4, 60), (60, 3), (60, 60)];
+
+        let mut actual = Vec::new();
+        for (call_time, patience) in fixture {
+            actual.push(limit_was_over(call_time, patience).await);
+        }
+
+        let expected = vec![Some(false), Some(false), Some(true)];
         assert_eq!(actual, expected);
     }
 
@@ -872,7 +920,7 @@ mod tests {
         let actual = call_with_timeout(
             &ToolName::new("shell"),
             Some(Duration::from_millis(20)),
-            ready(()),
+            ready(TimeLimit::default()),
             fixture,
         )
         .await

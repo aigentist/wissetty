@@ -13,20 +13,21 @@ When a shell command of the agent reaches `tool_timeout_secs`, the programs that
 
 ## Status
 
-- Done: analysis; review by Codex (GO in round 4); a prototype in Python ended a pipeline like the one of the issue in the same process group
-- Next: task 1
+- Done: tasks 1 to 4, `docs/tools.md` and the decision record; the steps of the issue on the built program leave no `sleep` and no file with the change, and both without it
+- Next: open the pull request, then the rest of task 5: a point with its link in `docs/releases/v1.4.0.md` under "In the terminal", and the removal of this plan
+- Not tried: macOS and Windows
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Tell the executor that the limit is over. `started`, the channel on which a command in the terminal reports its start, carries a small handle (a shared flag) instead of `()`. `call_with_timeout` (`crates/forge_app/src/tool_registry.rs`) keeps it and sets the flag when the limit is over, before it drops the call. The type goes through `CommandInfra::execute_command` and the shell service without a new parameter, and `measure` (`crates/forge_app/src/tool_executor.rs`) passes the handle on. Detached commands and MCP calls start at once as today.
-- [ ] 2. Add a guard for commands in the terminal to `crates/forge_infra/src/process_tree.rs`. When it is dropped before the command has ended and the flag is set, it ends the command with all descendants; otherwise it does nothing.
+- [x] 1. Tell the executor that the limit is over. `started`, the channel on which a command in the terminal reports its start, carries a small handle (a shared flag) instead of `()`. `call_with_timeout` (`crates/forge_app/src/tool_registry.rs`) keeps it and sets the flag when the limit is over, before it drops the call. The type goes through `CommandInfra::execute_command` and the shell service without a new parameter, and `measure` (`crates/forge_app/src/tool_executor.rs`) passes the handle on. Detached commands and MCP calls start at once as today.
+- [x] 2. Add a guard for commands in the terminal to `crates/forge_infra/src/process_tree.rs`. When it is dropped before the command has ended and the flag is set, it ends the command with all descendants; otherwise it does nothing.
   - Unix: stop the command with SIGSTOP, read the process table, stop the children of stopped processes, and repeat until no new one is found. Then kill all of them with SIGKILL. Without the stop, a killed parent would leave its children to init before they are found. Only single processes get signals, never the group of Wissetty.
-  - `process_ids` also returns the parent: `/proc/<pid>/stat` on Linux (the fields after the last `)`), `ps -A -o pid=,ppid=` elsewhere.
+  - `parent_ids` returns each process with its parent: `/proc/<pid>/stat` on Linux (the fields after the last `)`), `ps -A -o pid= -o ppid=` elsewhere.
   - Windows: the `taskkill /T` of `ProcessTreeGuard`.
   - `execute_command_internal` (`crates/forge_infra/src/executor.rs`) declares it after the child and the readers of both pipes, so that it is dropped before them, and disarms it when `wait` has the exit status. A pipe that closes first would end a writing command with SIGPIPE before its children are found. The existing guards do not change.
-- [ ] 3. Let `TerminalGuard::reclaim` (`crates/forge_infra/src/terminal_guard.rs`) try again for a short, limited time when another group has the terminal, only after the limit ended the command. A killed interactive shell still counts as existing until it is reaped, and Wissetty would stay in the background. A job that still runs keeps the terminal. Leave this task out if its test passes without the change.
-- [ ] 4. Add tests in the same files:
+- [x] 3. Take the terminal back (`take_terminal_from` in `crates/forge_infra/src/terminal_guard.rs`) when the process group of a killed process has it. A killed interactive shell still counts as existing until it is reaped, and `TerminalGuard` would leave Wissetty in the background. The test failed without this. It replaces the planned repeated attempts, because it needs no waiting.
+- [x] 4. Add tests in the same files:
   - after the limit, `execute_command` ends a pipeline with a subshell, and the file is not created; also for a command that writes all the time
   - a call dropped without the limit, as after Ctrl+C, leaves the descendants running
   - `call_with_timeout` sets the flag only when the limit is over

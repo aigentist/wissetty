@@ -8,7 +8,8 @@ use std::time::Duration;
 use bstr::ByteSlice;
 use forge_app::CommandInfra;
 use forge_domain::{
-    CommandOutput, ConsoleWriter as OutputPrinterTrait, Environment, OutputDisplay, detail_prefix,
+    CommandOutput, ConsoleWriter as OutputPrinterTrait, Environment, OutputDisplay, TimeLimit,
+    detail_prefix,
 };
 use forge_select::TerminalUser;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
@@ -19,7 +20,7 @@ use tokio::time::Instant;
 
 use crate::console::StdConsoleWriter;
 use crate::indented_output::IndentedOutput;
-use crate::process_tree::{DetachedChild, ProcessTreeGuard};
+use crate::process_tree::{DetachedChild, ProcessTreeGuard, TimeLimitGuard};
 
 /// How long the output is still read after a command has ended. A background
 /// process that the command started can keep the output open for much longer.
@@ -134,12 +135,13 @@ impl ForgeCommandExecutorService {
         working_dir: &Path,
         display: OutputDisplay,
         env_vars: Option<Vec<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<TimeLimit>>,
     ) -> anyhow::Result<CommandOutput> {
         let ready = self.ready.lock().await;
         let terminal_user = TerminalUser::enter().await;
+        let time_limit = TimeLimit::default();
         if let Some(started) = started {
-            let _ = started.send(());
+            let _ = started.send(time_limit.clone());
         }
 
         let mut prepared_command = self.prepare_command(&command, working_dir, env_vars);
@@ -154,9 +156,14 @@ impl ForgeCommandExecutorService {
         let mut stdout_pipe = child.stdout.take();
         let mut stderr_pipe = child.stderr.take();
 
+        // Dropped before the pipes: closing them could end the command before
+        // its children are found
+        let mut guard = TimeLimitGuard::new(child.id(), time_limit);
+
         let (ended, _) = watch::channel(false);
         let wait = async {
             let status = child.wait().await;
+            guard.disarm();
             ended.send_replace(true);
             status
         };
@@ -464,7 +471,7 @@ impl CommandInfra for ForgeCommandExecutorService {
         working_dir: PathBuf,
         display: OutputDisplay,
         env_vars: Option<Vec<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<TimeLimit>>,
     ) -> anyhow::Result<CommandOutput> {
         self.execute_command_internal(command, &working_dir, display, env_vars, started)
             .await
@@ -938,6 +945,95 @@ mod tests {
         assert!(survived.exists());
     }
 
+    /// Runs a command that writes the id of a child process to the file `pid`,
+    /// and drops the call once the child runs. Returns whether the child ends.
+    #[cfg(unix)]
+    async fn child_ends(command: &str, is_time_over: bool) -> bool {
+        let fixture = ForgeCommandExecutorService::new(test_env(), test_printer());
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let (started, has_started) = oneshot::channel();
+        let call = fixture.execute_command(
+            command.to_string(),
+            dir.path().to_path_buf(),
+            OutputDisplay::Silent,
+            None,
+            Some(started),
+        );
+        let child = async {
+            let time_limit = has_started.await.unwrap();
+            let child = child_pid(&pid_file).await;
+            if is_time_over {
+                time_limit.end();
+            }
+            child
+        };
+        let child = tokio::select! {
+            child = child => Some(child),
+            _ = call => None,
+        }
+        .expect("The command should still run");
+
+        let ended = ends(child).await;
+        let _ = nix::sys::signal::kill(child, nix::sys::signal::Signal::SIGKILL);
+        ended
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_time_limit_ends_the_processes_of_a_command() {
+        let fixture = [
+            "echo partial; (sleep 60 & echo $! > pid; wait) | cat",
+            // A closed pipe ends a shell that writes all the time
+            "sleep 60 & echo $! > pid; while :; do echo output; done",
+            // Job control gives the child a process group of its own
+            "set -m; sleep 60 & echo $! > pid; wait",
+        ];
+
+        let mut actual = Vec::new();
+        for command in fixture {
+            actual.push(child_ends(command, true).await);
+        }
+
+        let expected = vec![true, true, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_dropped_command_leaves_its_processes_before_the_time_limit() {
+        let fixture = "(sleep 60 & echo $! > pid; wait) | cat";
+
+        let actual = child_ends(fixture, false).await;
+
+        assert!(!actual);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_time_limit_takes_the_terminal_back_from_a_shell() {
+        if is_in_terminal() {
+            let fixture = "bash --norc -ic 'sleep 60 & echo $! > pid; wait'; true";
+
+            let actual = child_ends(fixture, true).await;
+
+            assert!(actual);
+            let terminal = std::fs::File::open("/dev/tty").unwrap();
+            let actual = nix::unistd::tcgetpgrp(&terminal);
+            let expected = Ok(nix::unistd::getpgrp());
+            assert_eq!(actual, expected);
+            return;
+        }
+
+        let actual = run_in_terminal(
+            "executor::tests::test_time_limit_takes_the_terminal_back_from_a_shell",
+        )
+        .unwrap();
+
+        let expected = "0";
+        assert_eq!(actual, expected);
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn test_command_has_not_started_while_it_waits_for_another() {
@@ -967,7 +1063,11 @@ mod tests {
         first.await.unwrap().unwrap();
         let output = second.await.unwrap().unwrap().stdout;
 
-        let actual = (while_waiting, second_started.try_recv(), output);
+        let actual = (
+            while_waiting.map(drop),
+            second_started.try_recv().map(drop),
+            output,
+        );
         let expected = (
             Err(oneshot::error::TryRecvError::Empty),
             Ok(()),

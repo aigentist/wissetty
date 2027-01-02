@@ -563,7 +563,7 @@ where
         working_dir: PathBuf,
         display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
-        started: Option<tokio::sync::oneshot::Sender<()>>,
+        started: Option<tokio::sync::oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<CommandOutput> {
         self.infra
             .execute_command(command, working_dir, display, env_vars, started)
