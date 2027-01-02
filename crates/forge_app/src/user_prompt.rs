@@ -398,7 +398,9 @@ mod tests {
 
         fn get_environment(&self) -> forge_domain::Environment {
             use fake::{Fake, Faker};
-            Faker.fake()
+            // A random directory can be `/`, which shortens the paths in
+            // messages.
+            forge_domain::Environment { cwd: "/project".into(), ..Faker.fake() }
         }
 
         fn get_config(&self) -> anyhow::Result<forge_config::ForgeConfig> {
