@@ -8,7 +8,7 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 
 - Commands of an agent (#534), calling a private agent from outside, automatic rules for read-only agents.
 - Private agents are single files; a directory below `agents/<id>/agents/` is not read.
-- Known limits: changed files need a restart; a session can still be resumed by ID from another project; an unknown name in `skills` or `agents` has no effect.
+- Known limits: changed files need a restart; a directory ignored by Git is not found, as for skills; a session can still be resumed by ID from another project; an unknown name in `skills` or `agents` has no effect.
 
 ## Status
 
@@ -22,21 +22,22 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - `AgentDefinition` (`crates/forge_repo/src/agent_definition.rs`) and `Agent` (`crates/forge_domain/src/agent.rs:126`) get `skills: Option<Vec<String>>` and `agents: Option<Vec<AgentId>>`. `Agent` also gets `parent: Option<AgentId>` and `skills_dir: Option<PathBuf>`, set by the loader and never read from front matter.
   - Test: parsing a file without the fields, with `[]` and with a list.
 - [ ] 2. Load directories in `crates/forge_repo/src/agent.rs:60`. Depends on 1.
-  - In each source (`init_agent_dir`, line 121) read the single files first, then the directories that contain `AGENT.md`, so a directory wins over a file with the same ID.
+  - Each source gives two batches to the loop in line 72: the single files (`init_agent_dir`, line 121), then the directories with `AGENT.md`. So a directory, valid or not, wins over a file with the same ID. An `AGENT.md` that cannot be read is invalid, not skipped.
   - The private agents stay attached to their definition until `resolve_agent_conflicts` (line 159) is done, and become a flat list only then. So a replacement replaces everything.
   - A private agent gets the internal ID `<parent>/<id>` before `apply_subagent_tool_config` (line 193), which has a rule for `wissetty`.
-  - An invalid `AGENT.md` or private agent file makes the whole directory invalid. It is reported with the path of the broken file and removes earlier definitions with the directory's name. `InvalidDefinition::name()` would return `AGENT`, so the loader passes the blocked name itself.
-  - Tests with `load_project` (line 469): precedence between the sources and within one, replacement as a whole in both directions, invalid `AGENT.md`, invalid private agent next to a shared one of the same name.
+  - The `id` in `AGENT.md` must be the name of the directory, otherwise the file is invalid. An invalid one removes earlier definitions with the directory's name; `InvalidDefinition::name()` would return `AGENT`, so the loader passes the name itself.
+  - An invalid private agent is reported and left out, and removes nothing else.
+  - Tests with `load_project` (line 469): precedence between the sources and within one, replacement as a whole in both directions, invalid `AGENT.md` next to a valid file of the same name, invalid private agent.
 - [ ] 3. Keep private agents out of the shared lists. Depends on 2.
   - `get_agents`, `get_agent_infos` and `get_agent_source` of `crates/forge_services/src/agent_registry.rs:131` return shared agents only. `get_agent` still finds a private one by its internal ID.
   - A new registry method returns the agents that a given agent can call: its own ones, then the shared ones that `agents` allows. An own agent hides a shared one of the same name.
   - A conversation that the user starts with a private agent ends with the existing `AgentNotFound` error.
   - Test: the lists, the lookup and the callable agents for no field, `[]`, a list and a hidden name.
 - [ ] 4. Use the callable agents everywhere. Depends on 3.
-  - `ToolRegistry::overview` (`crates/forge_app/src/tool_registry.rs:589`) takes the agent and uses them for the description of `task` and for the agent tools. The model sees the short name of a private agent.
+  - `ToolRegistry::overview` (`crates/forge_app/src/tool_registry.rs:589`) takes the agent and uses them for the description of `task` and for the agent tools. The model sees the short name of a private agent. The `tools` that the description prints for an agent leave out the names of its private agents.
   - `call_inner` (line 333) resolves the name for the calling agent before it looks at a session, for `task` and for an agent called as a tool. A name outside the list gives a new error that names the available agents. Forks keep their own check.
   - Remove the cache `tool_agents` (`crates/forge_app/src/agent_executor.rs:246`): it is the same for all agents.
-  - The filter for `sage` by `research_subagent` stays, except when `agents` names `sage`.
+  - The filter by `research_subagent` still only hides `sage` and `agent` in the description of `task`, and not when `agents` names them. Calls are checked only against `agents`.
   - `on_show_tools` (`crates/forge_main/src/ui.rs:2715`) asks for the tools of the shown agent, otherwise `wissetty list tool <id>` is wrong.
   - Tests: two agents see different agents in both descriptions; both ways of calling refuse one outside the list, with and without `session_id`; the tool list without the fields is unchanged.
 - [ ] 5. Limit the skills. Depends on 1 and 2.
@@ -50,7 +51,7 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - Replace `is_subagent: bool` in `ForgeApp` (`crates/forge_app/src/app.rs:66`), the orchestrator and `ToolCallContext` with a level; a subagent is a level above 0. `execute` and `fork` start the next level and return an error beyond 3. The tool list does not change with the level, so prompts stay the same.
   - Tests: level 3 runs, level 4 is refused, a fork counts.
 - [ ] 8. Document it. Depends on 2 to 7.
-  - `docs/customization.md` (directory, fields, precedence, `task` or the name is needed in `tools` to call an agent, and `skill` to load a skill), `docs/tools.md:173`, `docs/releases/v1.4.0.md`, and the built-in skill `create-agent`.
+  - `docs/customization.md` (directory, fields, precedence, `task` or the name is needed in `tools` to call an agent, and `skill` to load a skill), `docs/tools.md:173` and `docs/releases/v1.4.0.md`.
   - Move the decisions below to `docs/decisions/2027-01-02-agent-directories.md` and remove this plan in the last commit.
 
 ## Verification Criteria
@@ -64,7 +65,8 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 
 - A private agent has an internal ID with its parent, and the model sees the short name. Two parents can use the same name, and lookups stay unambiguous.
 - A private agent sees neither its parent's own skills nor its siblings. Its fields select from the shared resources.
-- An invalid private agent invalidates the directory. Otherwise a shared agent of the same name would silently take its place.
+- Only `task` and an agent called as a tool check the agent of a session. The user may continue any session with the active agent, as today. A private agent can never be active, so a check would stop the user from continuing its sessions.
+- Skills are listed in the prompt and agents in the tool descriptions, where they are today. No second list is added.
 - The level belongs to the run, not to the session, so resuming a session does not change it.
 
 ## Potential Risks and Mitigations
@@ -74,7 +76,7 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 2. **Existing sessions or agents change**
    Mitigation: all new values are optional, and the existing snapshots must stay as they are.
 3. **Shared IDs that contain `/` look like private ones**
-   Mitigation: private agents are recognised by `parent`, not by the text of the ID. A clash of such an ID is a known limit.
+   Mitigation: private agents are recognised by `parent`, not by the text of the ID. A shared agent whose ID is exactly `<parent>/<child>` is a known limit.
 
 ## Alternative Approaches
 
