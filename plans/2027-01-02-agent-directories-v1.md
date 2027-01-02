@@ -11,8 +11,8 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 
 ## Status
 
-- Done: tasks 1 to 7. Agents inside an agent directory were implemented first and removed again, see Decisions
-- Next: task 8
+- Done: all tasks. Agents inside an agent directory were implemented first and removed again, see Decisions
+- Next: review by the user, then the pull request with its link in the release notes and the removal of this plan
 - Open questions: none
 
 ## Implementation Plan
@@ -45,9 +45,9 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 - [x] 7. Limit the nesting to 3 levels below the main agent. Depends on 4.
   - Replace `is_subagent: bool` in `ForgeApp` (`crates/forge_app/src/app.rs:66`), the orchestrator and `ToolCallContext` with a level; `execute` and `fork` start the next level and return an error beyond 3. The level belongs to the run, not to the session, and does not change the tool list.
   - Tests: level 3 runs, level 4 is refused, a fork counts.
-- [ ] 8. Document it. Depends on 2 to 7.
+- [x] 8. Document it. Depends on 2 to 7.
   - `docs/customization.md` (directory, fields, precedence, `task` or the name is needed in `tools` to call an agent, and `skill` to load a skill), `docs/tools.md:173` and `docs/releases/v1.4.0.md`.
-  - Move the decisions below to `docs/decisions/2027-01-02-agent-directories.md` and remove this plan in the last commit.
+  - The decisions are in `docs/decisions/2027-01-02-agent-directories.md`. Remove this plan in the last commit.
 
 ## Verification Criteria
 

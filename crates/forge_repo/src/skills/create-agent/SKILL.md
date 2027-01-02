@@ -69,6 +69,18 @@ Optional fields, only when the user needs them:
 | `max_requests_per_turn`, `max_tool_failure_per_turn` | limits, whole numbers |
 | `custom_rules` | additional rules for the system prompt |
 | `tool_supported` | `false` for a model without tool calls |
+| `skills` | names of the shared skills it may use, `[]` for none; without the field it has all. Needs `skill` in `tools`. |
+| `agents` | IDs of the agents it may call, `[]` for none; without the field it may call all. Needs `task` or the IDs in `tools`. |
+
+Skills that only this agent needs go into its own directory: write `<id>/AGENT.md` instead of `<id>.md`, with the skills in `<id>/skills/<name>/SKILL.md`. The `id` must be the name of the directory.
+
+An agent with `skill` in `tools` sees the names of its skills only if its system prompt contains:
+
+```markdown
+{{#if skills}}
+{{> wissetty-partial-skill-instructions.md}}
+{{/if}}
+```
 
 ## 3. Write a good system prompt
 
