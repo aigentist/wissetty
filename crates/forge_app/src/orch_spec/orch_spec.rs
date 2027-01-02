@@ -551,11 +551,20 @@ async fn test_only_some_providers_are_told_that_reasoning_is_off() {
         ("deepseek", "deepseek-v4-pro", false),
         ("opencode_go", "deepseek-v4-flash", false),
         ("nvidia", "nvidia/nemotron-3-ultra-550b-a55b", false),
+        ("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b", false),
+        (
+            "nvidia",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            false,
+        ),
+        ("nvidia", "poolside/laguna-xs-2.1", false),
+        ("nvidia", "qwen/qwen4-35b-a3b", false),
         ("requesty", "openai/gpt-6-luna", true),
         ("github_copilot", "gpt-6-luna", true),
         ("openai", "gpt-6-luna", true),
         ("opencode_go", "deepseek-v4-pro", false),
         ("nvidia", "moonshotai/kimi-k3.1-pro", false),
+        ("nvidia", "stepfun-ai/step-5-preview", false),
         ("requesty", "policy/sonnet", false),
         ("requesty", "anthropic/claude-haiku-4-5", true),
         ("github_copilot", "claude-sonnet-5.6", false),
@@ -588,7 +597,7 @@ async fn test_only_some_providers_are_told_that_reasoning_is_off() {
     }
 
     let off = Some(ReasoningConfig::default().effort(forge_domain::Effort::None));
-    let expected = [vec![off; 10], vec![None; 6]].concat();
+    let expected = [vec![off; 14], vec![None; 7]].concat();
     assert_eq!(actual, expected);
 }
 
