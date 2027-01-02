@@ -28,6 +28,8 @@ pub(crate) type Reply = std::result::Result<Vec<ChatCompletionMessage>, &'static
 #[setters(into)]
 pub(crate) struct Parts {
     agents: Vec<Agent>,
+    /// Skills that all agents share
+    skills: Vec<Skill>,
     /// Agent of the session
     #[setters(strip_option)]
     active_agent: Option<AgentId>,
@@ -843,12 +845,12 @@ impl PolicyService for Parts {
 
 #[async_trait::async_trait]
 impl SkillFetchService for Parts {
-    async fn fetch_skill(&self, _skill_name: String) -> anyhow::Result<Skill> {
+    async fn fetch_skill(&self, _agent: &Agent, _skill_name: String) -> anyhow::Result<Skill> {
         unimplemented!()
     }
 
-    async fn list_skills(&self) -> anyhow::Result<Vec<Skill>> {
-        Ok(Vec::new())
+    async fn list_skills(&self, agent: &Agent) -> anyhow::Result<Vec<Skill>> {
+        Ok(agent.available_skills(self.skills.clone(), vec![]))
     }
 }
 

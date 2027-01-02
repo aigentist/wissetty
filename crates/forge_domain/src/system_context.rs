@@ -142,8 +142,8 @@ pub struct SystemContext {
     #[serde(default)]
     pub supports_parallel_tool_calls: bool,
 
-    /// List of available skills
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// List of available skills. An empty list is kept, because the templates
+    /// are strict about missing values.
     pub skills: Vec<Skill>,
 
     /// Currently selected model with capabilities

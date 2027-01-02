@@ -458,7 +458,9 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 matches!(tool_input, ToolCatalog::Shell(_)) && !context.runs_commands_detached();
             let started = is_queued.then_some(started);
             let has_started = async { has_started.await.unwrap_or_default() };
-            let call = self.tool_executor.execute(tool_input, context, started);
+            let call = self
+                .tool_executor
+                .execute(agent, tool_input, context, started);
             let output = call_with_timeout(&tool_name, limit, has_started, call).await?;
             Ok(ToolRun::Executed(output))
         } else if self

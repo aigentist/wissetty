@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use anyhow::{Context, anyhow};
 use forge_domain::{
-    ActiveWorktree, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
+    ActiveWorktree, Agent, CallKind, ChatResponse, ChatResponseContent, Metrics, NewWorktree,
     OutputDisplay, SubagentEvent, ThreadId, TimeLimit, TitleFormat, ToolCallContext, ToolCatalog,
     ToolOutput, WorktreeAction, WorktreeInput, WorktreeLosses, WorktreeRemoval, absolute_path,
     format_duration,
@@ -368,6 +368,7 @@ impl<
 
     async fn call_internal(
         &self,
+        agent: &Agent,
         input: ToolCatalog,
         context: &ToolCallContext,
         started: Option<oneshot::Sender<TimeLimit>>,
@@ -529,7 +530,7 @@ impl<
                 (input, output).into()
             }
             ToolCatalog::Skill(input) => {
-                let skill = self.services.fetch_skill(input.name.clone()).await?;
+                let skill = self.services.fetch_skill(agent, input.name.clone()).await?;
                 ToolOperation::Skill { output: skill }
             }
             ToolCatalog::TodoWrite(input) => {
@@ -563,6 +564,7 @@ impl<
     /// Fails when the tool fails, or when the UI no longer receives messages.
     pub async fn execute(
         &self,
+        agent: &Agent,
         tool_input: ToolCatalog,
         context: &ToolCallContext,
         started: Option<oneshot::Sender<TimeLimit>>,
@@ -590,7 +592,7 @@ impl<
         }
 
         let execution_result = self
-            .call_internal(tool_input.clone(), context, started)
+            .call_internal(agent, tool_input.clone(), context, started)
             .await;
 
         if let Err(ref error) = execution_result {
@@ -630,7 +632,8 @@ mod tests {
 
     use forge_config::ForgeConfig;
     use forge_domain::{
-        AgentThread, FSPatch, FSSearch, Metrics, Shell, TodoItem, TodoStatus, TodoWrite,
+        AgentThread, FSPatch, FSSearch, Metrics, ModelId, ProviderId, Shell, TodoItem, TodoStatus,
+        TodoWrite,
     };
     use pretty_assertions::assert_eq;
     use tokio::sync::Notify;
@@ -641,6 +644,10 @@ mod tests {
     use crate::test_services::{Parts, TestServices};
 
     const LIMIT: Duration = Duration::from_secs(5);
+
+    fn agent() -> Agent {
+        Agent::new("test", ProviderId::OPENAI, ModelId::new("model"))
+    }
 
     fn context(ui: Sender<anyhow::Result<ChatResponse>>) -> ToolCallContext {
         ToolCallContext::new(Metrics::default()).sender(Some(ui))
@@ -664,7 +671,7 @@ mod tests {
         for path in [None, Some(""), Some("src"), Some("/other")] {
             let search = FSSearch { path: path.map(str::to_string), ..Default::default() };
             executor
-                .call_internal(ToolCatalog::FsSearch(search), &context, None)
+                .call_internal(&agent(), ToolCatalog::FsSearch(search), &context, None)
                 .await
                 .unwrap();
         }
@@ -684,7 +691,12 @@ mod tests {
             let (ui, mut messages) = channel(1);
             let search = ToolCatalog::FsSearch(FSSearch::default());
 
-            results.push(fixture.execute(search, &context(ui), None).await.unwrap());
+            results.push(
+                fixture
+                    .execute(&agent(), search, &context(ui), None)
+                    .await
+                    .unwrap(),
+            );
             shown.push(messages.recv().await.map(|message| match message.unwrap() {
                 ChatResponse::TaskMessage { content } => content.as_str().to_string(),
                 other => panic!("Unexpected event: {other:?}"),
@@ -704,10 +716,15 @@ mod tests {
         let todos = vec![TodoItem { content: "Look".to_string(), status: TodoStatus::InProgress }];
 
         let unread = fixture
-            .execute(ToolCatalog::Patch(patch), &context, None)
+            .execute(&agent(), ToolCatalog::Patch(patch), &context, None)
             .await;
         let written = fixture
-            .execute(ToolCatalog::TodoWrite(TodoWrite { todos }), &context, None)
+            .execute(
+                &agent(),
+                ToolCatalog::TodoWrite(TodoWrite { todos }),
+                &context,
+                None,
+            )
             .await;
         drop(context);
 
@@ -746,7 +763,10 @@ mod tests {
         let command =
             ToolCatalog::Shell(Shell { command: "make".to_string(), ..Default::default() });
 
-        let result = fixture.execute(command, &context, None).await.unwrap();
+        let result = fixture
+            .execute(&agent(), command, &context, None)
+            .await
+            .unwrap();
 
         let shown = messages
             .try_recv()

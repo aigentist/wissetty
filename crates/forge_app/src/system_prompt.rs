@@ -110,7 +110,7 @@ impl<S: SkillFetchService + ShellService> SystemPrompt<S> {
                 custom_rules.push(rule.as_str());
             });
 
-            let skills = self.services.list_skills().await?;
+            let skills = self.services.list_skills(agent).await?;
 
             let workspace = self.workspace_files(context.workspace_files.take()).await;
             context.workspace_files = Some(workspace.clone());
@@ -271,11 +271,42 @@ fn parse_extensions(extensions: &str, max_extensions: usize) -> Option<Extension
 
 #[cfg(test)]
 mod tests {
+    use fake::{Fake, Faker};
+    use forge_domain::{ModelId, ProviderId, Skill};
     use pretty_assertions::assert_eq;
 
     use super::*;
+    use crate::test_services::{Parts, TestServices};
 
     const MAX_EXTENSIONS: usize = 15;
+
+    #[tokio::test]
+    async fn test_prompt_lists_only_the_skills_of_the_agent() {
+        let skills = ["pdf", "xlsx"].map(|name| Skill::new(name, "Prompt", "Skill"));
+        let services = Arc::new(TestServices::new(Parts::default().skills(skills)));
+        let agent = Agent::new("test", ProviderId::OPENAI, ModelId::new("model"))
+            .tool_supported(true)
+            .system_prompt(Template::new(
+                "{{#if skills}}Skills:{{/if}}{{#each skills}} {{this.name}}{{/each}}",
+            ));
+
+        let mut actual = vec![];
+        for agent in [
+            agent.clone(),
+            agent.clone().skills(vec!["xlsx".to_string()]),
+            agent.skills(Vec::<String>::new()),
+        ] {
+            let conversation = SystemPrompt::new(services.clone(), Faker.fake(), agent)
+                .add_system_message(Conversation::generate())
+                .await
+                .unwrap();
+            let context = conversation.context.unwrap();
+            actual.push(context.messages[0].content().unwrap().to_string());
+        }
+
+        let expected = vec!["Skills: pdf xlsx", "Skills: xlsx", ""];
+        assert_eq!(actual, expected);
+    }
 
     #[test]
     fn test_parse_extensions_sorts_git_output() {

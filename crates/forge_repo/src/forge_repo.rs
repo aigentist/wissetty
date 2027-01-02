@@ -644,11 +644,24 @@ impl<
 }
 
 #[async_trait::async_trait]
-impl<F: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra + Send + Sync>
-    SkillRepository for ForgeRepo<F>
+impl<
+    F: DirectoryReaderInfra
+        + FileInfoInfra
+        + EnvironmentInfra
+        + FileReaderInfra
+        + WalkerInfra
+        + Send
+        + Sync,
+> SkillRepository for ForgeRepo<F>
 {
     async fn load_skills(&self) -> anyhow::Result<Vec<Skill>> {
         self.skill_repository.load_skills().await
+    }
+
+    async fn load_skills_of_directory(&self, directory: &Path) -> anyhow::Result<Vec<Skill>> {
+        self.skill_repository
+            .load_skills_of_directory(directory)
+            .await
     }
 
     async fn prepare_skill(&self, skill: Skill) -> anyhow::Result<Skill> {

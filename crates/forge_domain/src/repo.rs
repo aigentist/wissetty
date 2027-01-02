@@ -177,6 +177,17 @@ pub trait SkillRepository: Send + Sync {
     /// Returns an error if skill loading fails
     async fn load_skills(&self) -> Result<Vec<Skill>>;
 
+    /// Loads the skills of one directory, also when Git ignores it
+    ///
+    /// A missing directory has no skills.
+    ///
+    /// # Arguments
+    /// * `directory` - The directory with a subdirectory for each skill
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be listed
+    async fn load_skills_of_directory(&self, directory: &Path) -> Result<Vec<Skill>>;
+
     /// Makes the additional files of a skill available on the disk
     ///
     /// A skill that is not built in is returned unchanged. A built-in skill is
@@ -184,7 +195,7 @@ pub trait SkillRepository: Send + Sync {
     /// cannot be written.
     ///
     /// # Arguments
-    /// * `skill` - A skill returned by `load_skills`
+    /// * `skill` - A skill returned by this repository
     ///
     /// # Errors
     /// Returns an error if the skill cannot be prepared at all
