@@ -267,6 +267,9 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
 
         let mut request_count = 0;
 
+        // The last answer was cut off before it had text or a tool call
+        let mut was_cut_off_without_answer = false;
+
         // Set when a limit of this turn is reached. The loop must not continue
         // then, not even for a message of the End hook.
         let mut interruption = None;
@@ -350,6 +353,17 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
                 }),
             )
             .await?;
+
+            // The next request would be the same, or invalid with an empty
+            // message. Providers that get the reasoning back can continue once.
+            let is_cut_off_without_answer = message.finish_reason == Some(FinishReason::Length)
+                && message.content.trim().is_empty()
+                && message.tool_calls.is_empty();
+            let has_reasoning = message.reasoning.is_some() || message.reasoning_details.is_some();
+            if is_cut_off_without_answer && (was_cut_off_without_answer || !has_reasoning) {
+                return Err(forge_domain::Error::TokenLimitWithoutAnswer.into());
+            }
+            was_cut_off_without_answer = is_cut_off_without_answer;
 
             // Tools and subagents can run for minutes before the next request
             if *message.usage.total_tokens > 0 {
