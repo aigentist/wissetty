@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use forge_app::domain::Skill;
-use forge_app::{EnvironmentInfra, FileInfoInfra, FileReaderInfra, Walker, WalkerInfra};
+use forge_app::{
+    DirectoryReaderInfra, EnvironmentInfra, FileInfoInfra, FileReaderInfra, Walker, WalkerInfra,
+};
 use forge_domain::SkillRepository;
 use futures::future::join_all;
 use gray_matter::Matter;
@@ -47,8 +49,8 @@ impl<I> ForgeSkillRepository<I> {
 }
 
 #[async_trait::async_trait]
-impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> SkillRepository
-    for ForgeSkillRepository<I>
+impl<I: DirectoryReaderInfra + FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra>
+    SkillRepository for ForgeSkillRepository<I>
 {
     /// Loads all available skills from the skills directory
     ///
@@ -88,6 +90,23 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> SkillR
         Ok(sort_skills(resolve_skill_conflicts(skills)))
     }
 
+    async fn load_skills_of_directory(&self, directory: &Path) -> anyhow::Result<Vec<Skill>> {
+        let env = self.infra.get_environment();
+        let subdirs = self
+            .infra
+            .list_subdirectories(directory)
+            .await
+            .with_context(|| format!("Failed to list directory: {}", directory.display()))?;
+        let skills = self
+            .read_skills(subdirs, true)
+            .await
+            .into_iter()
+            .map(|skill| render_skill(skill, &env, directory))
+            .collect();
+
+        Ok(sort_skills(resolve_skill_conflicts(skills)))
+    }
+
     async fn prepare_skill(&self, skill: Skill) -> anyhow::Result<Skill> {
         if !skill.builtin {
             return Ok(skill);
@@ -114,8 +133,8 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> SkillR
 }
 
 impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeSkillRepository<I> {
-    /// Loads skills from a specific directory by listing subdirectories first,
-    /// then reading SKILL.md from each subdirectory if it exists
+    /// Loads skills from the subdirectories of a directory that Git does not
+    /// ignore
     async fn load_skills_from_dir(&self, dir: &std::path::Path) -> anyhow::Result<Vec<Skill>> {
         if !self.infra.exists(dir).await? {
             return Ok(vec![]);
@@ -145,7 +164,13 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeS
             .collect();
         sort_paths(&mut subdirs);
 
-        // Read SKILL.md from each subdirectory in parallel
+        Ok(self.read_skills(subdirs, false).await)
+    }
+
+    /// Reads SKILL.md from each of the given directories if it exists. The
+    /// resources contain files that Git ignores only with `include_ignored`.
+    async fn read_skills(&self, subdirs: Vec<PathBuf>, include_ignored: bool) -> Vec<Skill> {
+        // Read all directories in parallel
         let futures = subdirs.into_iter().map(|subdir| {
             let infra = Arc::clone(&self.infra);
             async move {
@@ -165,7 +190,9 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeS
 
                             // Get all resource files in the skill directory
                             // recursively
-                            let walker = Walker::unlimited().cwd(subdir.clone());
+                            let walker = Walker::unlimited()
+                                .cwd(subdir.clone())
+                                .include_ignored(include_ignored);
                             let mut resources = infra
                                 .walk(walker)
                                 .await
@@ -222,12 +249,10 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeS
 
         // Execute all futures in parallel and collect results
         let results = join_all(futures).await;
-        let skills: Vec<Skill> = results
+        results
             .into_iter()
             .filter_map(|result: anyhow::Result<Option<Skill>>| result.ok().flatten())
-            .collect();
-
-        Ok(skills)
+            .collect()
     }
 }
 
@@ -648,6 +673,28 @@ mod tests {
         }
     }
 
+    #[async_trait::async_trait]
+    impl DirectoryReaderInfra for TestInfra {
+        async fn list_directory_entries(
+            &self,
+            directory: &Path,
+        ) -> anyhow::Result<Vec<(PathBuf, bool)>> {
+            self.files.list_directory_entries(directory).await
+        }
+
+        async fn list_subdirectories(&self, directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
+            self.files.list_subdirectories(directory).await
+        }
+
+        async fn read_directory_files(
+            &self,
+            directory: &Path,
+            pattern: Option<&str>,
+        ) -> anyhow::Result<Vec<(PathBuf, String)>> {
+            self.files.read_directory_files(directory, pattern).await
+        }
+    }
+
     /// Environment with a home, data and project directory below `root`. The
     /// data directory does not exist yet.
     fn fixture_env(root: &Path) -> Environment {
@@ -685,6 +732,40 @@ mod tests {
             .into_iter()
             .find(|skill| skill.name == name)
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn test_skills_of_a_directory_are_loaded_although_git_ignores_them() {
+        let root = tempfile::tempdir().unwrap();
+        let env = fixture_env(root.path());
+        std::fs::create_dir(env.cwd.join(".git")).unwrap();
+        std::fs::write(env.cwd.join(".gitignore"), "*").unwrap();
+        let dir = env.cwd.join("agents/review/skills");
+        write_skill(&dir, "security", "{{local_skills_path}}");
+        std::fs::write(dir.join("security/check.sh"), "exit 0").unwrap();
+        // The skill can still leave out files itself
+        std::fs::write(dir.join("security/.gitignore"), "node_modules").unwrap();
+        std::fs::create_dir(dir.join("security/node_modules")).unwrap();
+        std::fs::write(dir.join("security/node_modules/index.js"), "").unwrap();
+        std::fs::create_dir(dir.join("no-skill")).unwrap();
+
+        let repo = fixture_repo(&env);
+        let actual = [
+            repo.load_skills_of_directory(&dir).await.unwrap(),
+            repo.load_skills_of_directory(&dir.join("missing"))
+                .await
+                .unwrap(),
+        ];
+
+        let expected = [
+            vec![
+                Skill::new("security", dir.display().to_string(), "test")
+                    .path(dir.join("security/SKILL.md").display().to_string())
+                    .resources(vec![dir.join("security/check.sh")]),
+            ],
+            vec![],
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

@@ -46,7 +46,7 @@ pub struct TestContext {
     pub mock_messages: Vec<(MessageMoment, &'static str)>,
     /// Results of the prompt hooks for these messages, in order
     pub mock_prompt_hooks: Vec<CommandHookOutcome>,
-    pub is_subagent: bool,
+    pub subagent_level: u8,
     pub templates: HashMap<String, String>,
     pub files: Vec<File>,
     pub env: Environment,
@@ -85,7 +85,7 @@ impl Default for TestContext {
             mock_stop_hooks: Default::default(),
             mock_messages: Default::default(),
             mock_prompt_hooks: Default::default(),
-            is_subagent: false,
+            subagent_level: 0,
             templates: Default::default(),
             files: Default::default(),
             attachments: Default::default(),

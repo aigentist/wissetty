@@ -62,6 +62,25 @@ impl ForgeDirectoryReaderService {
         Ok(entries)
     }
 
+    /// Lists the directories directly inside a directory, sorted by path,
+    /// also those that Git ignores
+    async fn list_subdirectories(&self, directory: &Path) -> Result<Vec<PathBuf>> {
+        if !directory.is_dir() {
+            return Ok(vec![]);
+        }
+
+        let mut dir = ForgeFS::read_dir(directory).await?;
+        let mut directories = Vec::new();
+        while let Some(entry) = dir.next_entry().await? {
+            let path = entry.path();
+            if path.is_dir() {
+                directories.push(path);
+            }
+        }
+        directories.sort();
+        Ok(directories)
+    }
+
     /// Reads all files in a directory that match the given filter pattern
     /// Returns a vector of tuples containing (file_path, file_content)
     /// Files are read asynchronously/in parallel for better performance
@@ -128,6 +147,10 @@ impl DirectoryReaderInfra for ForgeDirectoryReaderService {
         self.list_directory_entries(directory).await
     }
 
+    async fn list_subdirectories(&self, directory: &Path) -> Result<Vec<PathBuf>> {
+        self.list_subdirectories(directory).await
+    }
+
     async fn read_directory_files(
         &self,
         directory: &Path,
@@ -148,6 +171,32 @@ mod tests {
 
     fn write_file(path: &Path, content: &str) {
         fs::write(path, content).unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_list_subdirectories_includes_ignored_ones() {
+        let fixture = tempdir().unwrap();
+        for dir in [".git", "b", "a"] {
+            fs::create_dir(fixture.path().join(dir)).unwrap();
+        }
+        write_file(&fixture.path().join(".gitignore"), "a/");
+
+        let service = ForgeDirectoryReaderService::new(64);
+        let actual = (
+            service.list_subdirectories(fixture.path()).await.unwrap(),
+            service
+                .list_subdirectories(&fixture.path().join("missing"))
+                .await
+                .unwrap(),
+        );
+
+        let expected = (
+            [".git", "a", "b"]
+                .map(|dir| fixture.path().join(dir))
+                .to_vec(),
+            vec![],
+        );
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

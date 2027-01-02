@@ -185,7 +185,7 @@ impl Runner {
                     .on_request(compaction_handler.and(DoomLoopDetector::default()))
                     .on_end(PendingTodosHandler::new()),
             ))
-            .is_subagent(setup.is_subagent)
+            .subagent_level(setup.subagent_level)
             .messages(services.messages.clone())
             .sender(tx);
 
@@ -343,11 +343,18 @@ impl AttachmentService for Runner {
 
 #[async_trait::async_trait]
 impl SkillFetchService for Runner {
-    async fn fetch_skill(&self, _skill_name: String) -> anyhow::Result<forge_domain::Skill> {
+    async fn fetch_skill(
+        &self,
+        _agent: &forge_domain::Agent,
+        _skill_name: String,
+    ) -> anyhow::Result<forge_domain::Skill> {
         unimplemented!("SkillFetchService not implemented for test Runner")
     }
 
-    async fn list_skills(&self) -> anyhow::Result<Vec<forge_domain::Skill>> {
+    async fn list_skills(
+        &self,
+        _agent: &forge_domain::Agent,
+    ) -> anyhow::Result<Vec<forge_domain::Skill>> {
         Ok(vec![])
     }
 }

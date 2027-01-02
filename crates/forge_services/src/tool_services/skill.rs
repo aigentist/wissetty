@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, anyhow};
 use forge_app::SkillFetchService;
-use forge_domain::Skill;
-use tokio::sync::OnceCell;
+use forge_domain::{Agent, Skill};
+use tokio::sync::{Mutex, OnceCell};
 
 /// Loads specialized skills for specific task types. ALWAYS check the
 /// available_skills list when a user request matches a skill's description or
@@ -13,26 +15,25 @@ use tokio::sync::OnceCell;
 pub struct ForgeSkillFetch<R> {
     repository: Arc<R>,
     cache: OnceCell<Vec<Skill>>,
+    /// The own skills of agents by their directory
+    own: Mutex<HashMap<PathBuf, Vec<Skill>>>,
 }
 
 impl<R> ForgeSkillFetch<R> {
     /// Creates a new skill fetch tool
     pub fn new(repository: Arc<R>) -> Self {
-        Self { repository, cache: OnceCell::new() }
+        Self { repository, cache: OnceCell::new(), own: Mutex::default() }
     }
 }
 
 #[async_trait::async_trait]
 impl<R: forge_domain::SkillRepository> SkillFetchService for ForgeSkillFetch<R> {
-    async fn fetch_skill(&self, skill_name: String) -> anyhow::Result<Skill> {
-        // Load skills from cache or repository
-        let skills = self.get_or_load_skills().await?;
-
-        // Find the requested skill
-        let skill = skills
-            .iter()
+    async fn fetch_skill(&self, agent: &Agent, skill_name: String) -> anyhow::Result<Skill> {
+        let skill = self
+            .list_skills(agent)
+            .await?
+            .into_iter()
             .find(|skill| skill.name == skill_name)
-            .cloned()
             .ok_or_else(|| {
                 anyhow!("Skill '{skill_name}' not found. Please check the available skills list.")
             })?;
@@ -42,8 +43,10 @@ impl<R: forge_domain::SkillRepository> SkillFetchService for ForgeSkillFetch<R> 
         self.repository.prepare_skill(skill).await
     }
 
-    async fn list_skills(&self) -> anyhow::Result<Vec<Skill>> {
-        self.get_or_load_skills().await.cloned()
+    async fn list_skills(&self, agent: &Agent) -> anyhow::Result<Vec<Skill>> {
+        let shared = self.get_or_load_skills().await?.clone();
+        let own = self.own_skills(agent).await?;
+        Ok(agent.available_skills(shared, own))
     }
 }
 
@@ -59,14 +62,33 @@ impl<R: forge_domain::SkillRepository> ForgeSkillFetch<R> {
             })
             .await
     }
+
+    /// Gets the skills from the directory of an agent, from the cache when they
+    /// were loaded before
+    async fn own_skills(&self, agent: &Agent) -> anyhow::Result<Vec<Skill>> {
+        let Some(directory) = &agent.skills_dir else {
+            return Ok(vec![]);
+        };
+        let mut own = self.own.lock().await;
+        if let Some(skills) = own.get(directory) {
+            return Ok(skills.clone());
+        }
+        let skills = self
+            .repository
+            .load_skills_of_directory(directory)
+            .await
+            .with_context(|| format!("Failed to load the skills of agent '{}'", agent.id))?;
+        own.insert(directory.clone(), skills.clone());
+        Ok(skills)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use forge_domain::Skill;
+    use forge_domain::{ModelId, ProviderId};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -88,10 +110,59 @@ mod tests {
             Ok(self.skills.clone())
         }
 
+        async fn load_skills_of_directory(&self, directory: &Path) -> anyhow::Result<Vec<Skill>> {
+            let name = directory.display().to_string();
+            Ok(vec![Skill::new(name, "Own prompt", "Own skill")])
+        }
+
         async fn prepare_skill(&self, skill: Skill) -> anyhow::Result<Skill> {
             let count = self.prepared.fetch_add(1, Ordering::Relaxed) + 1;
             Ok(skill.resources(vec![PathBuf::from(format!("/prepared/{count}"))]))
         }
+    }
+
+    fn agent() -> Agent {
+        Agent::new("test", ProviderId::OPENAI, ModelId::new("model"))
+    }
+
+    #[tokio::test]
+    async fn test_agents_use_only_their_skills() {
+        let shared = ["pdf", "xlsx"].map(|name| Skill::new(name, "Prompt", "Skill"));
+        let fixture = ForgeSkillFetch::new(Arc::new(MockSkillRepository::new(shared.to_vec())));
+        let agents = [
+            agent(),
+            agent().skills(Vec::<String>::new()),
+            agent().skills(vec!["xlsx".to_string(), "unknown".to_string()]),
+            agent()
+                .skills(Vec::<String>::new())
+                .skills_dir(PathBuf::from("own")),
+            agent().skills_dir(PathBuf::from("pdf")),
+        ];
+
+        // The skills in the list have to be the ones that can be loaded
+        let mut actual = vec![];
+        for agent in &agents {
+            let listed = fixture.list_skills(agent).await.unwrap();
+            let listed: Vec<_> = listed.into_iter().map(|s| (s.name, s.command)).collect();
+            let mut fetched = vec![];
+            for name in ["own", "pdf", "xlsx"] {
+                if let Ok(skill) = fixture.fetch_skill(agent, name.to_string()).await {
+                    fetched.push((skill.name, skill.command));
+                }
+            }
+            assert_eq!(fetched, listed);
+            actual.push(listed);
+        }
+
+        let skill = |name: &str, prompt: &str| (name.to_string(), prompt.to_string());
+        let expected = vec![
+            vec![skill("pdf", "Prompt"), skill("xlsx", "Prompt")],
+            vec![],
+            vec![skill("xlsx", "Prompt")],
+            vec![skill("own", "Own prompt")],
+            vec![skill("pdf", "Own prompt"), skill("xlsx", "Prompt")],
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]
@@ -107,8 +178,14 @@ mod tests {
 
         // Act
         let actual = [
-            fetch_service.fetch_skill("pdf".to_string()).await.unwrap(),
-            fetch_service.fetch_skill("pdf".to_string()).await.unwrap(),
+            fetch_service
+                .fetch_skill(&agent(), "pdf".to_string())
+                .await
+                .unwrap(),
+            fetch_service
+                .fetch_skill(&agent(), "pdf".to_string())
+                .await
+                .unwrap(),
         ];
 
         // Assert - the skill is prepared again on every fetch
@@ -130,7 +207,9 @@ mod tests {
         let fetch_service = ForgeSkillFetch::new(Arc::new(repo));
 
         // Act
-        let actual = fetch_service.fetch_skill("unknown".to_string()).await;
+        let actual = fetch_service
+            .fetch_skill(&agent(), "unknown".to_string())
+            .await;
 
         // Assert
         assert!(actual.is_err());
@@ -150,7 +229,7 @@ mod tests {
         let fetch_service = ForgeSkillFetch::new(Arc::new(repo));
 
         // Act
-        let actual = fetch_service.list_skills().await.unwrap();
+        let actual = fetch_service.list_skills(&agent()).await.unwrap();
 
         // Assert
         assert_eq!(actual, expected);

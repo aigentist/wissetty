@@ -92,6 +92,7 @@ max_attempts = 5
 | `tool_layout` | `false` | [Experimental](experimental/README.md): [clear headers](experimental/tool-layout.md) for tools and agents, with their output below |
 | `paste_image` | `false` | [Experimental](experimental/README.md): Alt+V attaches the [image of the clipboard](experimental/paste-image.md) |
 | `follow_up` | `false` | [Experimental](experimental/README.md): [write the next prompt](experimental/follow-up.md) below the answer of a `:.` prompt |
+| `agent_environments` | `false` | [Experimental](experimental/README.md): [agents with their own skills](experimental/agent-environments.md) and limits for the skills they use and the agents they call |
 | `verify_todos` | `true` | Remind the agent of open items on its task list before it finishes |
 | `disable_hooks` | `false` | Do not run any [hooks](customization.md#run-your-own-commands-with-hooks) |
 | `use_forge_committer` | `true` | Set Wissetty as the committer in `wissetty commit` |

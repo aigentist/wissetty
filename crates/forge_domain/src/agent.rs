@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use derive_more::derive::Display;
 use derive_setters::Setters;
@@ -8,8 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use strum_macros::{Display as StrumDisplay, EnumString};
 
 use crate::{
-    Compact, Error, EventContext, MaxTokens, Model, ModelId, ProviderId, Result, SystemContext,
-    Temperature, Template, ToolDefinition, ToolName, TopK, TopP,
+    Compact, Error, EventContext, MaxTokens, Model, ModelId, ProviderId, Result, Skill,
+    SystemContext, Temperature, Template, ToolDefinition, ToolName, TopK, TopP,
 };
 
 /// Identifier the default agent had before the rename. Saved conversations,
@@ -184,6 +185,15 @@ pub struct Agent {
 
     /// Maximum number of requests that can be made in a single turn
     pub max_requests_per_turn: Option<usize>,
+
+    /// Names of the shared skills that the agent can use, or nothing for all
+    pub skills: Option<Vec<String>>,
+
+    /// Agents that the agent can call, or nothing for all
+    pub agents: Option<Vec<AgentId>>,
+
+    /// Directory with the skills that only this agent can use
+    pub skills_dir: Option<PathBuf>,
 }
 
 /// Lightweight metadata about an agent, used for listing without requiring a
@@ -225,7 +235,48 @@ impl Agent {
             max_tool_failure_per_turn: Default::default(),
             max_requests_per_turn: Default::default(),
             path: Default::default(),
+            skills: Default::default(),
+            agents: Default::default(),
+            skills_dir: Default::default(),
         }
+    }
+
+    /// Selects the agents that this agent can call, as its field `agents`
+    /// allows.
+    ///
+    /// # Arguments
+    ///
+    /// * `agents` - All agents
+    pub fn callable_agents(&self, mut agents: Vec<Agent>) -> Vec<Agent> {
+        if let Some(allowed) = &self.agents {
+            agents.retain(|agent| allowed.contains(&agent.id));
+        }
+        agents
+    }
+
+    /// Selects the skills that this agent can use: its own ones, and the
+    /// shared ones that its field `skills` allows. An own skill replaces a
+    /// shared one of the same name.
+    ///
+    /// # Arguments
+    ///
+    /// * `shared` - The skills that all agents share
+    /// * `own` - The skills from the directory of this agent
+    pub fn available_skills(&self, shared: Vec<Skill>, own: Vec<Skill>) -> Vec<Skill> {
+        let mut skills = shared
+            .into_iter()
+            .filter(|skill| {
+                self.skills
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.contains(&skill.name))
+                    && !own.iter().any(|own| own.name == skill.name)
+            })
+            .collect::<Vec<_>>();
+        if !own.is_empty() {
+            skills.extend(own);
+            skills.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        skills
     }
 
     /// Creates a ToolDefinition from this agent
@@ -324,6 +375,68 @@ mod tests {
             supports_reasoning_off: false,
             input_modalities: vec![InputModality::Text],
         }
+    }
+
+    fn agent_fixture(id: &str) -> Agent {
+        Agent::new(id, ProviderId::OPENAI, ModelId::new("model"))
+    }
+
+    #[test]
+    fn test_callable_agents_follow_the_field() {
+        let agents = vec![agent_fixture("sage"), agent_fixture("tester")];
+        let fixture = agent_fixture("plan");
+
+        let actual = [
+            fixture.callable_agents(agents.clone()),
+            fixture
+                .clone()
+                .agents(Vec::<AgentId>::new())
+                .callable_agents(agents.clone()),
+            fixture
+                .agents(vec![AgentId::SAGE, AgentId::new("unknown")])
+                .callable_agents(agents.clone()),
+        ];
+
+        let expected = [agents, vec![], vec![agent_fixture("sage")]];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_available_skills_follow_the_field_and_the_own_directory() {
+        let skill = |name: &str, prompt: &str| Skill::new(name, prompt, "");
+        let shared = vec![skill("lint", "shared"), skill("security", "shared")];
+        let own = vec![skill("security", "own"), skill("audit", "own")];
+        let fixture = agent_fixture("review");
+
+        let actual = [
+            fixture.available_skills(shared.clone(), vec![]),
+            fixture
+                .clone()
+                .skills(Vec::<String>::new())
+                .available_skills(shared.clone(), vec![]),
+            fixture
+                .clone()
+                .skills(vec!["lint".to_string()])
+                .available_skills(shared.clone(), vec![]),
+            fixture.available_skills(shared.clone(), own.clone()),
+            fixture
+                .clone()
+                .skills(Vec::<String>::new())
+                .available_skills(shared.clone(), own),
+        ];
+
+        let expected = [
+            shared.clone(),
+            vec![],
+            vec![skill("lint", "shared")],
+            vec![
+                skill("audit", "own"),
+                skill("lint", "shared"),
+                skill("security", "own"),
+            ],
+            vec![skill("audit", "own"), skill("security", "own")],
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

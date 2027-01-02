@@ -39,7 +39,9 @@ impl ForgeWalkerService {
         if let Some(total_size) = config.max_total_size {
             walker = walker.max_total_size(total_size);
         }
-        walker = walker.skip_binary(config.skip_binary);
+        walker = walker
+            .skip_binary(config.skip_binary)
+            .include_ignored(config.include_ignored);
 
         // Execute the walker and convert results
         let files = walker.get().await?;

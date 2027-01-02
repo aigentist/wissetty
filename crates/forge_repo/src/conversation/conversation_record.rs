@@ -934,6 +934,8 @@ pub(super) struct MetricsRecord {
     files_accessed: std::collections::HashSet<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     worktree: Option<forge_domain::ActiveWorktree>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subagent: Option<forge_domain::AgentId>,
 }
 
 impl From<&forge_domain::Metrics> for MetricsRecord {
@@ -952,6 +954,7 @@ impl From<&forge_domain::Metrics> for MetricsRecord {
                 .collect(),
             files_accessed: metrics.files_accessed.clone(),
             worktree: metrics.worktree.clone(),
+            subagent: metrics.subagent.clone(),
         }
     }
 }
@@ -998,6 +1001,7 @@ impl From<MetricsRecord> for forge_domain::Metrics {
             files_accessed,
             todos: Vec::new(),
             worktree: record.worktree,
+            subagent: record.subagent,
         }
     }
 }

@@ -754,19 +754,36 @@ pub trait PolicyService: Send + Sync {
 /// Skill fetch service
 #[async_trait::async_trait]
 pub trait SkillFetchService: Send + Sync {
-    /// Fetches a skill by name
+    /// Fetches a skill that an agent can use
+    ///
+    /// # Arguments
+    ///
+    /// * `agent` - The agent that loads the skill
+    /// * `skill_name` - The name of the skill
     ///
     /// # Errors
     ///
-    /// Returns an error if the skill is not found or cannot be loaded
-    async fn fetch_skill(&self, skill_name: String) -> anyhow::Result<forge_domain::Skill>;
+    /// Returns an error if the agent has no skill of this name or if it cannot
+    /// be loaded
+    async fn fetch_skill(
+        &self,
+        agent: &forge_domain::Agent,
+        skill_name: String,
+    ) -> anyhow::Result<forge_domain::Skill>;
 
-    /// Lists all available skills
+    /// Lists the skills that an agent can use
+    ///
+    /// # Arguments
+    ///
+    /// * `agent` - The agent that uses the skills
     ///
     /// # Errors
     ///
     /// Returns an error if skills cannot be loaded
-    async fn list_skills(&self) -> anyhow::Result<Vec<forge_domain::Skill>>;
+    async fn list_skills(
+        &self,
+        agent: &forge_domain::Agent,
+    ) -> anyhow::Result<Vec<forge_domain::Skill>>;
 }
 
 /// Runs the commands that the user and the project have set for events of the
@@ -1379,12 +1396,21 @@ impl<I: Services> AppConfigService for I {
 
 #[async_trait::async_trait]
 impl<I: Services> SkillFetchService for I {
-    async fn fetch_skill(&self, skill_name: String) -> anyhow::Result<forge_domain::Skill> {
-        self.skill_fetch_service().fetch_skill(skill_name).await
+    async fn fetch_skill(
+        &self,
+        agent: &forge_domain::Agent,
+        skill_name: String,
+    ) -> anyhow::Result<forge_domain::Skill> {
+        self.skill_fetch_service()
+            .fetch_skill(agent, skill_name)
+            .await
     }
 
-    async fn list_skills(&self) -> anyhow::Result<Vec<forge_domain::Skill>> {
-        self.skill_fetch_service().list_skills().await
+    async fn list_skills(
+        &self,
+        agent: &forge_domain::Agent,
+    ) -> anyhow::Result<Vec<forge_domain::Skill>> {
+        self.skill_fetch_service().list_skills(agent).await
     }
 }
 

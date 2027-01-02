@@ -416,6 +416,11 @@
       "type": "boolean",
       "default": false
     },
+    "agent_environments": {
+      "description": "Experimental: whether an agent can have a directory with its own skills\nand limits for the skills it uses and the agents it calls. Agents then\nalso continue only their own sessions and are nested at most 3 levels\ndeep. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "subagents": {
       "description": "Whether the wissetty agent has the `task` tool to delegate work to\nother agents. It never has the `sage` tool, with either value.",
       "type": "boolean",

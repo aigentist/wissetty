@@ -772,10 +772,12 @@ mod tests {
                 ActiveWorktree::new("/work/app-feat", "feat", "/work/app")
                     .cwd("/work/app-feat/sub")
                     .copied(vec![CopiedFile::new(".env", "abc")]),
-            );
+            )
+            .subagent(forge_domain::AgentId::new("review"));
 
-        // Convert to record and back
-        let record = MetricsRecord::from(&fixture);
+        // Convert to the saved text and back
+        let record = serde_json::to_string(&MetricsRecord::from(&fixture)).unwrap();
+        let record: MetricsRecord = serde_json::from_str(&record).unwrap();
         let actual = Metrics::from(record);
 
         // Verify all fields are preserved
@@ -788,6 +790,7 @@ mod tests {
         assert_eq!(actual_file.lines_removed, expected_file.lines_removed);
         assert_eq!(actual_file.content_hash, expected_file.content_hash);
         assert_eq!(actual.worktree, fixture.worktree);
+        assert_eq!(actual.subagent, fixture.subagent);
     }
 
     #[test]
@@ -812,6 +815,7 @@ mod tests {
 
         // Verify files are loaded
         assert_eq!(actual.file_operations.len(), 2);
+        assert_eq!(actual.subagent, None);
 
         // Verify main.rs
         let main_file = actual.file_operations.get("src/main.rs").unwrap();

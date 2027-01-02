@@ -18,8 +18,11 @@ pub trait API: Sync + Send {
     async fn discover(&self) -> Result<Vec<crate::File>>;
 
     /// Provides information about the tools available in the current
-    /// environment
-    async fn get_tools(&self) -> anyhow::Result<ToolsOverview>;
+    /// environment, as an agent gets them
+    ///
+    /// # Arguments
+    /// * `agent_id` - The agent, or nothing for the active one
+    async fn get_tools(&self, agent_id: Option<AgentId>) -> anyhow::Result<ToolsOverview>;
 
     /// Provides a list of models available in the current environment
     async fn get_models(&self) -> Result<Vec<Model>>;

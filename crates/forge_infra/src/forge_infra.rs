@@ -486,6 +486,12 @@ impl DirectoryReaderInfra for ForgeInfra {
             .await
     }
 
+    async fn list_subdirectories(&self, directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
+        self.directory_reader_service
+            .list_subdirectories(directory)
+            .await
+    }
+
     async fn read_directory_files(
         &self,
         directory: &Path,

@@ -108,8 +108,8 @@ impl<
         self.services.collect_files(config).await
     }
 
-    async fn get_tools(&self) -> anyhow::Result<ToolsOverview> {
-        self.app().list_tools().await
+    async fn get_tools(&self, agent_id: Option<AgentId>) -> anyhow::Result<ToolsOverview> {
+        self.app().list_tools(agent_id).await
     }
 
     async fn get_models(&self) -> Result<Vec<Model>> {

@@ -172,7 +172,7 @@ When some of the tasks fail, the agent still gets the results of the others, and
 
 Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool, which takes `tasks` and `session_id` like `task`. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
 
-With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far.
+With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far. The experimental [agent environments](experimental/agent-environments.md) limit which agents an agent can call and how deep they can be nested.
 
 ### Tools of MCP servers
 

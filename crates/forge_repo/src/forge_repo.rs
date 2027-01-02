@@ -467,6 +467,10 @@ where
         self.infra.list_directory_entries(directory).await
     }
 
+    async fn list_subdirectories(&self, directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
+        self.infra.list_subdirectories(directory).await
+    }
+
     async fn read_directory_files(
         &self,
         directory: &Path,
@@ -607,8 +611,14 @@ where
 }
 
 #[async_trait::async_trait]
-impl<F: FileInfoInfra + EnvironmentInfra<Config = ForgeConfig> + DirectoryReaderInfra + Send + Sync>
-    AgentRepository for ForgeRepo<F>
+impl<
+    F: FileInfoInfra
+        + FileReaderInfra
+        + EnvironmentInfra<Config = ForgeConfig>
+        + DirectoryReaderInfra
+        + Send
+        + Sync,
+> AgentRepository for ForgeRepo<F>
 {
     async fn get_agents(&self) -> anyhow::Result<Vec<forge_domain::Agent>> {
         self.agent_repository.get_agents().await
@@ -634,11 +644,24 @@ impl<F: FileInfoInfra + EnvironmentInfra<Config = ForgeConfig> + DirectoryReader
 }
 
 #[async_trait::async_trait]
-impl<F: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra + Send + Sync>
-    SkillRepository for ForgeRepo<F>
+impl<
+    F: DirectoryReaderInfra
+        + FileInfoInfra
+        + EnvironmentInfra
+        + FileReaderInfra
+        + WalkerInfra
+        + Send
+        + Sync,
+> SkillRepository for ForgeRepo<F>
 {
     async fn load_skills(&self) -> anyhow::Result<Vec<Skill>> {
         self.skill_repository.load_skills().await
+    }
+
+    async fn load_skills_of_directory(&self, directory: &Path) -> anyhow::Result<Vec<Skill>> {
+        self.skill_repository
+            .load_skills_of_directory(directory)
+            .await
     }
 
     async fn prepare_skill(&self, skill: Skill) -> anyhow::Result<Skill> {

@@ -47,6 +47,11 @@ pub struct Walker {
     /// When `true` (the default), dotfiles are excluded from results.
     /// Set to `false` to include them, matching `fd --hidden`.
     hidden: bool,
+
+    /// Whether to include files that ignore rules from outside `cwd`, such as
+    /// those of the Git repository around it, leave out. Ignore files inside
+    /// `cwd` always apply.
+    include_ignored: bool,
 }
 
 /// Creates the walk of a path that leaves out hidden and ignored files
@@ -79,6 +84,7 @@ impl Walker {
             max_total_size: DEFAULT_MAX_TOTAL_SIZE,
             skip_binary: true,
             hidden: true,
+            include_ignored: false,
         }
     }
 
@@ -96,6 +102,7 @@ impl Walker {
             skip_binary: false,
             // Include hidden files (dotfiles) — matches `fd --hidden`.
             hidden: false,
+            include_ignored: false,
         }
     }
 }
@@ -146,6 +153,8 @@ impl Walker {
 
         // TODO: Convert to async and return a stream
         let walk_parallel = walk_builder(&self.cwd)
+            .parents(!self.include_ignored)
+            .git_global(!self.include_ignored)
             .hidden(self.hidden)
             .max_depth(Some(self.max_depth))
             // Skip files that exceed size limit

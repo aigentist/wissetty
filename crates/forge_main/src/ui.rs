@@ -1109,7 +1109,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         let api = self.api.clone();
         tokio::spawn(async move { api.get_models().await });
         let api = self.api.clone();
-        tokio::spawn(async move { api.get_tools().await });
+        tokio::spawn(async move { api.get_tools(None).await });
         let api = self.api.clone();
         tokio::spawn(async move { api.get_agent_infos().await });
     }
@@ -2729,7 +2729,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         self.api.init_mcp().await?;
 
         self.spinner.start(Some("Loading"))?;
-        let all_tools = self.api.get_tools().await?;
+        let all_tools = self.api.get_tools(Some(agent_id.clone())).await?;
         let agents = self.api.get_agents().await?;
         let agent = agents.into_iter().find(|agent| agent.id == agent_id);
         let agent_tools = if let Some(agent) = agent {
@@ -2777,7 +2777,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         };
 
         // Get MCP servers to check for failures
-        let tools = self.api.get_tools().await?;
+        let tools = self.api.get_tools(None).await?;
         self.writeln(mcp_server_info(&name, server, &tools.mcp, inactive))?;
 
         // Display error if the server failed to initialize
@@ -2910,7 +2910,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
 
         self.spinner.start(Some("Loading MCP servers"))?;
-        let all_tools = self.api.get_tools().await?;
+        let all_tools = self.api.get_tools(None).await?;
 
         let mut info = Info::new();
 
@@ -5649,7 +5649,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         // Tools of slow MCP servers are normally there for the next message.
         // Without one, wait for all servers first.
         if self.cli.is_one_shot() {
-            self.api.get_tools().await?;
+            self.api.get_tools(None).await?;
         }
         let mut stream = self.api.chat(chat).await?;
 

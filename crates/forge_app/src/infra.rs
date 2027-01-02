@@ -431,6 +431,17 @@ pub trait DirectoryReaderInfra: Send + Sync {
         directory: &Path,
     ) -> anyhow::Result<Vec<(PathBuf, bool)>>;
 
+    /// Lists the directories directly inside a directory, sorted by path. Links
+    /// to directories and directories that Git ignores are included.
+    ///
+    /// # Arguments
+    /// * `directory` - The directory to look in; nothing is found in a missing
+    ///   one
+    ///
+    /// # Errors
+    /// Returns an error if the directory cannot be read
+    async fn list_subdirectories(&self, directory: &Path) -> anyhow::Result<Vec<PathBuf>>;
+
     /// Reads all files in a directory that match the given filter pattern
     /// Returns a vector of tuples containing (file_path, file_content)
     /// Files are read asynchronously/in parallel for better performance

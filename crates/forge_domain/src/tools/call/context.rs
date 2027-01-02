@@ -9,6 +9,10 @@ use crate::{
     normalize_tool_name,
 };
 
+/// How deep subagents can be nested below the main agent with the experiment
+/// `agent_environments`
+pub const MAX_SUBAGENT_LEVEL: u8 = 3;
+
 /// Provides additional context for tool calls.
 #[derive(Debug, Clone, Setters)]
 pub struct ToolCallContext {
@@ -27,8 +31,8 @@ pub struct ToolCallContext {
     /// Thread of the agent, if the UI shows each subagent on its own
     #[setters(rename = "for_thread")]
     thread: Option<AgentThread>,
-    /// Whether the agent is a subagent
-    is_subagent: bool,
+    /// Number of agents above this one, which is 0 for the main agent
+    subagent_level: u8,
     /// Whether commands of the main agent run without the terminal
     detaches_commands: bool,
 }
@@ -46,7 +50,7 @@ impl ToolCallContext {
             can_use_worktree: false,
             messages: None,
             thread: None,
-            is_subagent: false,
+            subagent_level: 0,
             detaches_commands: false,
         }
     }
@@ -77,15 +81,20 @@ impl ToolCallContext {
     /// subagents have one, and only when the UI shows their output itself.
     pub fn detached_thread(&self) -> Option<ThreadId> {
         self.thread
-            .filter(|thread| self.is_subagent && thread.is_detached)
+            .filter(|thread| self.subagent_level > 0 && thread.is_detached)
             .map(|thread| thread.id)
     }
 
     /// Returns whether commands of the agent run without the terminal, because
     /// the UI shows their output itself.
     pub fn runs_commands_detached(&self) -> bool {
-        let is_main_detached = self.detaches_commands && !self.is_subagent;
+        let is_main_detached = self.detaches_commands && self.subagent_level == 0;
         is_main_detached || self.detached_thread().is_some()
+    }
+
+    /// Returns the level of an agent that this one starts.
+    pub fn next_subagent_level(&self) -> u8 {
+        self.subagent_level.saturating_add(1)
     }
 
     /// Returns whether the agent can create and remove its worktree.
@@ -257,23 +266,23 @@ mod tests {
 
     #[test]
     fn test_only_commands_of_the_main_agent_are_detached_by_the_request() {
-        let fixture = |detaches_commands, is_subagent, thread: Option<bool>| {
+        let fixture = |detaches_commands, level: u8, thread: Option<bool>| {
             let thread =
                 thread.map(|detached| AgentThread::new(ThreadId::generate()).is_detached(detached));
             ToolCallContext::new(Metrics::default())
                 .detaches_commands(detaches_commands)
-                .is_subagent(is_subagent)
+                .subagent_level(level)
                 .for_thread(thread)
                 .runs_commands_detached()
         };
 
         let actual = [
-            fixture(false, false, None),
-            fixture(false, false, Some(true)),
-            fixture(true, false, None),
-            fixture(true, false, Some(false)),
-            fixture(true, true, Some(false)),
-            fixture(false, true, Some(true)),
+            fixture(false, 0, None),
+            fixture(false, 0, Some(true)),
+            fixture(true, 0, None),
+            fixture(true, 0, Some(false)),
+            fixture(true, 1, Some(false)),
+            fixture(false, 1, Some(true)),
         ];
 
         let expected = [false, false, true, true, false, true];

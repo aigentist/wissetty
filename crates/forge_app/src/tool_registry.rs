@@ -359,8 +359,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                     .await;
                     return Ok(ToolRun::Executed(output));
                 }
+                let agent_id = executor.callable_agent(agent, &task_input.agent_id).await?;
                 let conversation_id = resumed_session(task_input.session_id.as_deref())?;
-                let agent_id = AgentId::new(&task_input.agent_id);
                 // NOTE: Agents should not timeout
                 let name = agent_title(&agent_id, "Agent");
                 let output = run_tasks(task_input.tasks, |task| {
@@ -458,15 +458,17 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 matches!(tool_input, ToolCatalog::Shell(_)) && !context.runs_commands_detached();
             let started = is_queued.then_some(started);
             let has_started = async { has_started.await.unwrap_or_default() };
-            let call = self.tool_executor.execute(tool_input, context, started);
+            let call = self
+                .tool_executor
+                .execute(agent, tool_input, context, started);
             let output = call_with_timeout(&tool_name, limit, has_started, call).await?;
             Ok(ToolRun::Executed(output))
         } else if self.agent_executor.contains_tool(&input.name).await? {
             // Handle agent delegation tool calls
+            let executor = self.agent_executor.clone();
+            let agent_id = executor.callable_agent(agent, input.name.as_str()).await?;
             let agent_input = AgentInput::try_from(&input)?;
             let conversation_id = resumed_session(agent_input.session_id.as_deref())?;
-            let executor = self.agent_executor.clone();
-            let agent_id = AgentId::new(input.name.as_str());
             // NOTE: Agents should not timeout
             let name = agent_title(&agent_id, "Agent");
             let output = run_tasks(agent_input.tasks, |task| {
@@ -549,13 +551,20 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
     /// connecting after a short wait are missing.
     ///
     /// # Arguments
-    /// * `model` - Model of the agent that gets the tools, if it is known. The
-    ///   descriptions depend on it.
+    /// * `agent` - Agent that gets the tools. They contain only the agents that
+    ///   it can call.
+    /// * `model` - Model of the agent, if it is known. The descriptions depend
+    ///   on it.
     ///
     /// # Errors
     /// Returns an error if the tools, agents or settings can't be read.
-    pub async fn list(&self, model: Option<Model>) -> anyhow::Result<Vec<ToolDefinition>> {
-        Ok(self.overview(McpWait::Briefly, model).await?.into())
+    pub async fn list(
+        &self,
+        agent: &Agent,
+        model: Option<Model>,
+    ) -> anyhow::Result<Vec<ToolDefinition>> {
+        let overview = self.overview(McpWait::Briefly, Some(agent), model).await?;
+        Ok(overview.into())
     }
 
     /// Returns the model of an agent from the model list of its provider, or
@@ -570,28 +579,48 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         models.iter().find(|m| m.id == agent.model).cloned()
     }
 
-    async fn active_model(&self) -> Option<Model> {
+    async fn active_agent(&self) -> Option<Agent> {
         let agent_id = self.services.get_active_agent_id().await.ok()??;
-        let agent = self.services.get_agent(&agent_id).await.ok()??;
-        self.model_of(&agent).await
+        self.services.get_agent(&agent_id).await.ok()?
     }
 
-    /// Returns all tools by their origin, described for the active agent. Waits
-    /// until every MCP server is connected or has failed.
+    /// Returns all tools by their origin, described for an agent. Waits until
+    /// every MCP server is connected or has failed.
+    ///
+    /// # Arguments
+    /// * `agent_id` - The agent, or nothing for the active one. Without a known
+    ///   agent the tools contain all shared agents.
     ///
     /// # Errors
     /// Returns an error if the tools, agents or settings can't be read.
-    pub async fn tools_overview(&self) -> anyhow::Result<ToolsOverview> {
-        let model = self.active_model().await;
-        self.overview(McpWait::All, model).await
+    pub async fn tools_overview(&self, agent_id: Option<AgentId>) -> anyhow::Result<ToolsOverview> {
+        let agent = match agent_id {
+            Some(agent_id) => self.services.get_agent(&agent_id).await?,
+            None => self.active_agent().await,
+        };
+        let model = match &agent {
+            Some(agent) => self.model_of(agent).await,
+            None => None,
+        };
+        self.overview(McpWait::All, agent.as_ref(), model).await
     }
 
-    async fn overview(&self, wait: McpWait, model: Option<Model>) -> anyhow::Result<ToolsOverview> {
+    async fn overview(
+        &self,
+        wait: McpWait,
+        caller: Option<&Agent>,
+        model: Option<Model>,
+    ) -> anyhow::Result<ToolsOverview> {
         let mcp_tools = self.services.get_mcp_servers(wait).await?;
-        let agent_tools = self.agent_executor.agent_definitions().await?;
-
-        // Get agents for template rendering in Task tool description
         let mut agents = self.services.get_agents().await?;
+        if let Some(caller) = caller {
+            agents = caller.callable_agents(agents);
+        }
+        let agent_tools = agents
+            .iter()
+            .cloned()
+            .map(ToolDefinition::from)
+            .collect::<Vec<_>>();
 
         let environment = self.services.get_environment();
 
@@ -599,11 +628,13 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         let config = self.services.get_config()?;
 
         // Filter out research subagents from task tool description when
-        // disabled
+        // disabled, unless the caller names them itself
         if !config.research_subagent {
+            let named = caller.and_then(|caller| caller.agents.as_ref());
             agents.retain(|agent| {
                 let id = agent.id.as_str();
-                id != "sage" && id != "agent"
+                (id != "sage" && id != "agent")
+                    || named.is_some_and(|named| named.contains(&agent.id))
             });
         }
 
@@ -976,7 +1007,7 @@ mod tests {
     async fn test_time_limit_of_a_detached_command_counts_at_once() {
         let fixture = ToolCallContext::new(Default::default())
             .for_thread(Some(AgentThread::new(ThreadId::generate())))
-            .is_subagent(true);
+            .subagent_level(1);
 
         let actual = [
             shell_error(0, 4, fixture.clone()).await,
@@ -1498,6 +1529,64 @@ mod tests {
         let actual = [offered(false), offered(true)];
 
         let expected = [[false; 3], [true; 3]];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_agents_see_only_the_agents_that_they_can_call() {
+        let agent = |id: &str| agent_with_model(id, "test-model");
+        let review = agent("review").agents(vec![AgentId::SAGE]);
+        let planner = agent("planner");
+        let closed = agent("closed").agents(Vec::<AgentId>::new());
+        let agents = vec![
+            review.clone(),
+            planner.clone(),
+            closed.clone(),
+            agent("sage"),
+        ];
+        let fixture = ToolRegistry::new(Arc::new(TestServices::new(
+            Parts::default()
+                .config(ForgeConfig::default().tool_timeout_secs(5u64))
+                .agents(agents),
+        )));
+
+        let mut actual = Vec::new();
+        for caller in [&review, &planner, &closed] {
+            let tools = fixture.list(caller, None).await.unwrap();
+            let description = tools
+                .iter()
+                .find(|tool| tool.name.as_str() == "task")
+                .map(|tool| tool.description.clone())
+                .unwrap();
+            let described = description
+                .lines()
+                .filter(|line| line.contains("**"))
+                .map(str::to_string)
+                .collect::<Vec<_>>();
+            let called = tools
+                .iter()
+                .map(|tool| tool.name.to_string())
+                .filter(|name| ["review", "planner", "closed", "sage"].contains(&name.as_str()))
+                .collect::<Vec<_>>();
+            actual.push((described, called));
+        }
+
+        let list = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>()
+        };
+        // `sage` is turned off in the description, unless the agent names it
+        let all = (
+            list(&["- **closed**", "- **planner**", "- **review**"]),
+            list(&["review", "planner", "closed", "sage"]),
+        );
+        let expected = vec![
+            (list(&["- **sage**"]), list(&["sage"])),
+            all,
+            (vec![], vec![]),
+        ];
         assert_eq!(actual, expected);
     }
 

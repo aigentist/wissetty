@@ -504,6 +504,13 @@ pub mod tests {
             Ok(results)
         }
 
+        async fn list_subdirectories(
+            &self,
+            _directory: &std::path::Path,
+        ) -> anyhow::Result<Vec<PathBuf>> {
+            unimplemented!()
+        }
+
         async fn read_directory_files(
             &self,
             directory: &Path,
@@ -727,6 +734,13 @@ pub mod tests {
             directory: &Path,
         ) -> anyhow::Result<Vec<(PathBuf, bool)>> {
             self.file_service.list_directory_entries(directory).await
+        }
+
+        async fn list_subdirectories(
+            &self,
+            _directory: &std::path::Path,
+        ) -> anyhow::Result<Vec<PathBuf>> {
+            unimplemented!()
         }
 
         async fn read_directory_files(

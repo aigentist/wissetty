@@ -93,6 +93,8 @@ Tool names: `fs_search`, `read`, `write`, `patch`, `multi_patch`, `undo`, `remov
 
 The prompts are [Handlebars](https://handlebarsjs.com/) templates. The built-in agents are good examples: `wissetty agent show sage` prints one.
 
+With the experimental [agent environments](experimental/agent-environments.md), an agent can also have its own skills and limits for the shared skills it uses and the agents it calls.
+
 ## Change a built-in agent
 
 You can look at the built-in agents and make your own from them, for example one that uses fewer tools. Ask for it, for example `Make a copy of the wissetty agent that uses only the MCP tools of the github server`, or do it yourself:

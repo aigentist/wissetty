@@ -32,6 +32,8 @@ pub enum Experiment {
     FollowUp,
     /// Notes of the model in the summary of a manual compaction.
     ModelSummary,
+    /// Skills of their own for agents, and limits for what they use and call.
+    AgentEnvironments,
 }
 
 impl Experiment {
@@ -50,6 +52,7 @@ impl Experiment {
             Experiment::PasteImage => "Images from the clipboard",
             Experiment::FollowUp => "Follow-up prompts",
             Experiment::ModelSummary => "Summary by the model",
+            Experiment::AgentEnvironments => "Agent environments",
         }
     }
 
@@ -76,6 +79,9 @@ impl Experiment {
             Experiment::ModelSummary => {
                 "/compact also asks the model for decisions, findings and the next step"
             }
+            Experiment::AgentEnvironments => {
+                "Agents have their own skills and call only the agents you choose"
+            }
         }
     }
 
@@ -94,6 +100,7 @@ impl Experiment {
             Experiment::PasteImage => "paste_image",
             Experiment::FollowUp => "follow_up",
             Experiment::ModelSummary => "model_summary",
+            Experiment::AgentEnvironments => "agent_environments",
         }
     }
 }

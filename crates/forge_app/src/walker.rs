@@ -20,6 +20,9 @@ pub struct Walker {
     pub max_total_size: Option<u64>,
     /// Whether to skip binary files
     pub skip_binary: bool,
+    /// Whether to include files that only ignore rules from outside the walked
+    /// directory leave out
+    pub include_ignored: bool,
 }
 
 impl Walker {
@@ -33,6 +36,7 @@ impl Walker {
             max_files: Some(100),
             max_total_size: Some(10 * 1024 * 1024), // 10MB
             skip_binary: true,
+            include_ignored: false,
         }
     }
 
@@ -46,6 +50,7 @@ impl Walker {
             max_files: None,
             max_total_size: None,
             skip_binary: false,
+            include_ignored: false,
         }
     }
 }
