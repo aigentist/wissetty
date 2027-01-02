@@ -625,22 +625,12 @@ fn test_notice_about_migrated_keys_is_not_part_of_stdout() {
 fn test_failed_mcp_login_names_the_cause_and_fails() {
     let fixture = tempfile::tempdir().unwrap();
     fixture_config(fixture.path()).unwrap();
-    // Nothing listens at the port of a closed listener
-    let address = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap();
-    // Tests run at the same time, so the default callback port may be in use
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // Fixed ports, because a process started by another test at that moment can
+    // keep the port of a closed listener in use. Nothing listens at port 1, and
+    // port 0 takes any free port for the callback.
     std::fs::write(
         fixture.path().join(".mcp.json"),
-        format!(
-            r#"{{"mcpServers":{{"internal":{{"url":"http://{address}/mcp","oauth":{{"redirectUri":"http://127.0.0.1:{port}/callback"}}}},"local":{{"command":"true"}}}}}}"#
-        ),
+        r#"{"mcpServers":{"internal":{"url":"http://127.0.0.1:1/mcp","oauth":{"redirectUri":"http://127.0.0.1:0/callback"}},"local":{"command":"true"}}}"#,
     )
     .unwrap();
     let proxy = RecordingProxy::start().unwrap();
@@ -670,11 +660,11 @@ fn test_failed_mcp_login_names_the_cause_and_fails() {
 fn fixture_project_not_accepted() -> anyhow::Result<(tempfile::TempDir, tempfile::TempDir)> {
     let (data, project) = (tempfile::tempdir()?, tempfile::tempdir()?);
     fixture_config(data.path())?;
-    // Tests run at the same time, so the default callback port may be in use
-    let port = TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    // Port 0 takes any free port for the callback, because tests run at the
+    // same time and the default port may be in use
     let server = |host: &str| {
         format!(
-            r#"{{"url":"http://{host}/mcp","oauth":{{"redirectUri":"http://127.0.0.1:{port}/callback"}}}}"#
+            r#"{{"url":"http://{host}/mcp","oauth":{{"redirectUri":"http://127.0.0.1:0/callback"}}}}"#
         )
     };
     let (own, foreign) = (server("user.example"), server("project.example"));
