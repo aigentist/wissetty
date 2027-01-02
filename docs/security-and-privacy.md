@@ -22,7 +22,11 @@ Text from files, web pages, MCP servers and, if you [send it](zsh.md#terminal-ou
 
 ## Restricted mode and permission rules
 
-Restricted mode is off by default. Turn it on in the [configuration file](configuration.md):
+Restricted mode is off by default. It protects against mistakes, but it is not a security boundary: for real isolation use a container or a virtual machine.
+
+Wissetty asks once whether to turn it on, after you choose a model for the first time in a terminal. It does not ask if a model or `restricted` is already set in the configuration file or in your environment. A `.env` file with `WISSETTY_RESTRICTED` does not replace the answer, because it belongs to one project. If you cancel the question, the model is not saved either and the question comes again with the next choice. If a command such as `wissetty config set model` saves the first model, there is no question and restricted mode stays off.
+
+You can turn it on or off at any time in the [configuration file](configuration.md):
 
 ```toml
 restricted = true

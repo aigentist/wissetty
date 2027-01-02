@@ -65,6 +65,7 @@ fn apply_config_op(fc: &mut ForgeConfig, op: ConfigOperation) {
             reasoning.effort = Some(config_effort);
         }
         ConfigOperation::SetExperiment(experiment, on) => fc.set_experiment(experiment, on),
+        ConfigOperation::SetRestricted(on) => fc.restricted = on,
     }
 }
 
@@ -239,6 +240,14 @@ mod tests {
 
         let expected = ForgeConfig::default().ask_user(true);
         assert_eq!(fixture, expected);
+    }
+
+    #[test]
+    fn test_apply_config_op_set_restricted() {
+        let mut actual = ForgeConfig::default();
+        apply_config_op(&mut actual, ConfigOperation::SetRestricted(true));
+        let expected = ForgeConfig::default().restricted(true);
+        assert_eq!(actual, expected);
     }
 
     #[test]

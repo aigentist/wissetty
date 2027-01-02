@@ -66,7 +66,7 @@ wissetty provider list              # all providers and which ones are configure
 wissetty provider logout
 ```
 
-Use `/login` in the interactive mode and `:login` in ZSH, Bash or PowerShell. Credentials are saved in `.credentials.json` in the data directory, readable only by you. They are not encrypted.
+Use `/login` in the interactive mode and `:login` in ZSH, Bash or PowerShell. Credentials are saved in `.credentials.json` in the data directory, readable only by you. They are not encrypted. After the first login and choice of a model, Wissetty asks once about [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules).
 
 Depending on the provider, the login asks for an API key, opens a page in your browser or shows a code to enter there.
 

@@ -4696,15 +4696,66 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         };
 
         // Set model and provider atomically as a single config operation
-        self.api
-            .update_config(vec![ConfigOperation::SetSessionConfig(
-                forge_domain::ModelConfig::new(provider_id, model.clone()),
-            )])
-            .await?;
+        let mut operations = vec![ConfigOperation::SetSessionConfig(
+            forge_domain::ModelConfig::new(provider_id, model.clone()),
+        )];
+
+        // Saved together with the model, because every write stores all
+        // settings and `restricted` would then look like a choice of the user
+        let is_first_setup = self.api.get_session_config().await.is_none()
+            && is_terminal()
+            && !ConfigReader::is_restricted_set()?;
+        let restricted = if is_first_setup {
+            let Some(restricted) = Self::ask_for_restricted_mode()? else {
+                return Ok(None);
+            };
+            operations.push(ConfigOperation::SetRestricted(restricted));
+            restricted
+        } else {
+            false
+        };
+
+        self.api.update_config(operations).await?;
+        if is_first_setup {
+            self.config = ForgeConfig::read()?;
+        }
 
         self.writeln_title(TitleFormat::action(format!("Switched to model: {model}")))?;
+        if restricted {
+            self.show_restricted_mode()?;
+        }
 
         Ok(Some(model))
+    }
+
+    /// Asks in the first setup whether the agent should ask before it acts.
+    /// Returns nothing if the user cancels the question.
+    fn ask_for_restricted_mode() -> Result<Option<bool>> {
+        ForgeWidget::confirm(
+            "Ask before the agent changes files, runs commands, opens web pages or calls MCP tools?",
+        )
+        .with_default(false)
+        .with_description(
+            "By default the agent does not ask before it acts.\n\
+             Questions protect against mistakes, but they are not a security boundary.\n\
+             Where Wissetty cannot ask, for example in a script, such actions are then rejected.\n\
+             You can change this later with `restricted` in the configuration file.",
+        )
+        .prompt()
+    }
+
+    /// Confirms restricted mode and points out existing permission rules, which
+    /// can allow everything.
+    fn show_restricted_mode(&mut self) -> Result<()> {
+        self.writeln_title(TitleFormat::action("Restricted mode is on"))?;
+        let permissions = self.api.environment().permissions_path();
+        if permissions.exists() {
+            self.writeln_title(TitleFormat::warning(format!(
+                "The rules in {} still apply and can allow everything, so check them",
+                permissions.display()
+            )))?;
+        }
+        Ok(())
     }
 
     async fn on_provider_selection(&mut self) -> Result<bool> {
