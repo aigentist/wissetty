@@ -376,12 +376,36 @@ impl From<UsageMetadata> for forge_domain::Usage {
 }
 
 /// Converts Google's finish reason strings to domain FinishReason
-fn parse_finish_reason(reason: &str) -> Option<FinishReason> {
+///
+/// # Errors
+///
+/// Returns an error when the answer is broken. It is retryable when a new
+/// attempt can succeed.
+fn parse_finish_reason(reason: &str) -> anyhow::Result<FinishReason> {
     match reason {
-        "STOP" => Some(FinishReason::Stop),
-        "MAX_TOKENS" => Some(FinishReason::Length),
-        "SAFETY" | "RECITATION" => Some(FinishReason::ContentFilter),
-        _ => Some(FinishReason::Stop), // Default to Stop for unknown reasons
+        "STOP" => Ok(FinishReason::Stop),
+        "MAX_TOKENS" | "CONTINUATION" => Ok(FinishReason::Length),
+        "SAFETY" | "RECITATION" | "LANGUAGE" | "BLOCKLIST" | "PROHIBITED_CONTENT" | "SPII"
+        | "ESCALATION" | "MODEL_ARMOR" => Ok(FinishReason::ContentFilter),
+        "MALFORMED_FUNCTION_CALL" | "MALFORMED_RESPONSE" | "UNEXPECTED_TOOL_CALL" => {
+            Err(forge_domain::Error::Retryable(anyhow::anyhow!(
+                "Gemini returned a broken answer (finish reason {reason})"
+            ))
+            .into())
+        }
+        "OTHER" | "TOO_MANY_TOOL_CALLS" | "MISSING_THOUGHT_SIGNATURE" | "PUP_LIMITED_DISABLED" => {
+            Err(anyhow::anyhow!(
+                "Gemini stopped before the answer was complete (finish reason {reason})"
+            ))
+        }
+        _ => {
+            // Without a finish reason the agent would send the request again
+            tracing::warn!(
+                reason,
+                "Unknown finish reason of Gemini, treated as a normal end"
+            );
+            Ok(FinishReason::Stop)
+        }
     }
 }
 
@@ -459,7 +483,7 @@ impl TryFrom<Candidate> for ChatCompletionMessage {
 
         // Add finish reason if present
         if let Some(ref reason) = candidate.finish_reason {
-            finish_reason = parse_finish_reason(reason);
+            finish_reason = Some(parse_finish_reason(reason)?);
         }
 
         // Process content parts
@@ -719,6 +743,85 @@ mod tests {
 
         // Check thought signature
         assert_eq!(message.thought_signature.unwrap(), "sig123");
+    }
+
+    fn fixture_finish(reason: &str) -> anyhow::Result<ChatCompletionMessage> {
+        let candidate: Candidate = serde_json::from_value(json!({ "finishReason": reason }))?;
+        ChatCompletionMessage::try_from(candidate)
+    }
+
+    fn finish_reasons(reasons: &[&str]) -> Vec<Option<FinishReason>> {
+        reasons
+            .iter()
+            .map(|reason| fixture_finish(reason).unwrap().finish_reason)
+            .collect()
+    }
+
+    #[test]
+    fn test_finish_reason_of_cut_off_answers() {
+        let fixture = ["MAX_TOKENS", "CONTINUATION"];
+        let actual = finish_reasons(&fixture);
+        let expected = vec![Some(FinishReason::Length); fixture.len()];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_finish_reason_of_blocked_answers() {
+        let fixture = [
+            "SAFETY",
+            "RECITATION",
+            "LANGUAGE",
+            "BLOCKLIST",
+            "PROHIBITED_CONTENT",
+            "SPII",
+            "ESCALATION",
+            "MODEL_ARMOR",
+        ];
+        let actual = finish_reasons(&fixture);
+        let expected = vec![Some(FinishReason::ContentFilter); fixture.len()];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_unknown_finish_reason_is_a_normal_end() {
+        let fixture = ["STOP", "FINISH_REASON_UNSPECIFIED", "NEW_REASON"];
+        let actual = finish_reasons(&fixture);
+        let expected = vec![Some(FinishReason::Stop); fixture.len()];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_broken_answers_are_errors() {
+        let fixture = [
+            "MALFORMED_FUNCTION_CALL",
+            "MALFORMED_RESPONSE",
+            "UNEXPECTED_TOOL_CALL",
+            "OTHER",
+            "TOO_MANY_TOOL_CALLS",
+            "MISSING_THOUGHT_SIGNATURE",
+            "PUP_LIMITED_DISABLED",
+        ];
+
+        // The stream adds context to an error, which must not hide its type
+        let actual = fixture.map(|reason| {
+            let error = fixture_finish(reason).unwrap_err().context("Stream");
+            let is_retryable = matches!(
+                error.downcast_ref::<forge_domain::Error>(),
+                Some(forge_domain::Error::Retryable(_))
+            );
+            (format!("{error:#}").contains(reason), is_retryable)
+        });
+
+        let expected = [
+            (true, true),
+            (true, true),
+            (true, true),
+            (true, false),
+            (true, false),
+            (true, false),
+            (true, false),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

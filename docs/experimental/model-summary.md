@@ -61,7 +61,6 @@ The tokens and the cost of the request count toward the conversation, also when 
 - The model of the current agent writes the notes. You cannot choose another one.
 - If the conversation no longer fits into the context of the model, the summary has only the facts.
 - The notes can be wrong or incomplete. Wissetty does not check them.
-- Some answers of Gemini and Amazon Bedrock that were cut off or blocked are not recognised as such ([issue #503](https://github.com/aigentist/wissetty/issues/503)).
 - How much the prompt cache saves was not measured with a real provider.
 
 The whole conversation goes to the provider of the current agent, see [Data sent to providers and tools](../security-and-privacy.md#data-sent-to-providers-and-tools).

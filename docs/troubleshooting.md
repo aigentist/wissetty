@@ -28,6 +28,10 @@ wissetty info             # version, paths, provider and model
 - **Errors about several system messages:** set `merge_system_messages = true`.
 - **Errors about tools:** the model does not support tool calls. Choose another one, or set `tool_supported = false` to chat without tools.
 - **The agent stops and asks whether to continue:** it reached `max_requests_per_turn` or `max_tool_failure_per_turn`.
+- **`The model reached its token limit before it wrote any text or tool call`:** the model used all its tokens for reasoning, or the context is full. Raise [`max_tokens`](configuration.md), lower the reasoning effort, or shorten the conversation with `/compact`.
+- **`The model refused to generate a response`:** the provider blocked the answer, for example with a safety filter or a guardrail. Rephrase the request or choose another model.
+- **`Gemini returned a broken answer` or `Bedrock returned a broken answer`:** Wissetty already repeated the request. Try again later or choose another model. The message names the reason of the provider.
+- **`Gemini stopped before the answer was complete`:** Gemini ended the answer for the reason in the message, and Wissetty does not repeat the request.
 - **A long command is cut off:** raise `tool_timeout_secs`.
 - **Output of a background process is missing:** Wissetty stops collecting output one second after the command itself has ended. Redirect the output of the process to a file.
 

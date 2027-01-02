@@ -81,6 +81,13 @@ pub enum Error {
     )]
     Refusal,
 
+    #[error(
+        "The model reached its token limit before it wrote any text or tool call. \
+         Raise max_tokens, lower the reasoning effort or shorten the conversation \
+         with /compact."
+    )]
+    TokenLimitWithoutAnswer,
+
     #[error(transparent)]
     Retryable(anyhow::Error),
 

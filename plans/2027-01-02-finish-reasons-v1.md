@@ -14,13 +14,13 @@ Issue #503: the Gemini and Bedrock adapters turn every finish reason they do not
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 4. Codex reviewed the plan in three rounds, no blocking finding is left
+- Next: task 5, starting with the pull request
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Map the Gemini reasons in `parse_finish_reason` (`crates/forge_app/src/dto/google/response.rs:379`). It returns a result, and its caller in the conversion of `Candidate` passes an error on.
+- [x] 1. Map the Gemini reasons in `parse_finish_reason` (`crates/forge_app/src/dto/google/response.rs:379`). It returns a result, and its caller in the conversion of `Candidate` passes an error on.
   - `STOP`: `Stop`.
   - `MAX_TOKENS`, `CONTINUATION`: `Length`.
   - `SAFETY`, `RECITATION`, `LANGUAGE`, `BLOCKLIST`, `PROHIBITED_CONTENT`, `SPII`, `ESCALATION`, `MODEL_ARMOR`: `ContentFilter`.
@@ -28,15 +28,15 @@ Issue #503: the Gemini and Bedrock adapters turn every finish reason they do not
   - `OTHER`, `TOO_MANY_TOOL_CALLS`, `MISSING_THOUGHT_SIGNATURE`, `PUP_LIMITED_DISABLED`: an error with the reason in its text, without a retry.
   - Everything else: `Stop` and a warning in the log with the reason.
   - Tests in the same file: one per group, and the retryable error is still recognised behind the added error context.
-- [ ] 2. Map the Bedrock reasons in the conversion of `MessageStop` (`crates/forge_repo/src/provider/bedrock.rs:434`).
+- [x] 2. Map the Bedrock reasons in the conversion of `MessageStop` (`crates/forge_repo/src/provider/bedrock.rs:434`).
   - `EndTurn`, `StopSequence`: `Stop`. `ToolUse`: `ToolCalls`.
   - `MaxTokens`, `ModelContextWindowExceeded`: `Length`.
   - `ContentFiltered`, `GuardrailIntervened`: `ContentFilter`.
   - `MalformedModelOutput`, `MalformedToolUse`: `Error::Retryable`. The conversion cannot fail, so the stream in `chat` (`crates/forge_repo/src/provider/bedrock.rs:282`) checks for these two before it converts the event.
   - Everything else: `Stop` and a warning in the log with the reason.
   - Tests in the same file: one per group.
-- [ ] 3. Guard the agent loop (`crates/forge_app/src/orch.rs`, directly after the answer arrives) against a `Length` answer without text and tool calls. It ends the turn with an error when the answer has no reasoning either, or when the answer before it was also one without text and tool calls. The answer that causes the error is not added to the context. Add a variant to `Error` in `crates/forge_domain/src/error.rs` whose text names `max_tokens` and `/compact`. Tests in `crates/forge_app/src/orch_spec/orch_spec.rs`: an empty answer ends the turn after one request; two answers with only reasoning end it after two; one with only reasoning followed by a normal one completes; cut-off answers with text continue as before.
-- [ ] 4. Docs: a point about the errors in "Provider and model failures" of `docs/troubleshooting.md`, a note in `docs/releases/v1.4.0.md`, and remove the limit about #503 from `docs/experimental/model-summary.md:64`.
+- [x] 3. Guard the agent loop (`crates/forge_app/src/orch.rs`, directly after the answer arrives) against a `Length` answer without text and tool calls. It ends the turn with an error when the answer has no reasoning either, or when the answer before it was also one without text and tool calls. The answer that causes the error is not added to the context. Add a variant to `Error` in `crates/forge_domain/src/error.rs` whose text names `max_tokens` and `/compact`. Tests in `crates/forge_app/src/orch_spec/orch_spec.rs`: an empty answer ends the turn after one request; two answers with only reasoning end it after two; one with only reasoning followed by a normal one completes; cut-off answers with text continue as before.
+- [x] 4. Docs: a point about the errors in "Provider and model failures" of `docs/troubleshooting.md`, a note in `docs/releases/v1.4.0.md`, and remove the limit about #503 from `docs/experimental/model-summary.md:64`.
 - [ ] 5. Run the checks of the changed crates. Open the pull request, add its link to the release note, move the decisions below to a record in `docs/decisions/`, remove this plan and run all quality checks.
 
 ## Verification Criteria
