@@ -489,6 +489,10 @@ where
         self.infra.prompt_question(question).await
     }
 
+    async fn prompt_own_answer(&self, question: &str) -> anyhow::Result<Option<String>> {
+        self.infra.prompt_own_answer(question).await
+    }
+
     async fn select_one<T: Clone + std::fmt::Display + Send + 'static>(
         &self,
         message: &str,

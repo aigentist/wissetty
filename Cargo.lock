@@ -2731,6 +2731,7 @@ dependencies = [
  "pretty_assertions",
  "rustyline",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

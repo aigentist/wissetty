@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use chrono::Utc;
@@ -28,7 +28,7 @@ use forge_domain::{
     WorktreeLosses, WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
-use forge_select::{ForgeWidget, SelectRow};
+use forge_select::{ForgeWidget, Notification, SelectRow};
 use forge_spinner::SpinnerManager;
 use forge_walker::Walker;
 use futures::future;
@@ -73,6 +73,9 @@ use crate::{banner, clean_up_terminal, clipboard, terminal_output};
 
 // File-specific constants
 const MISSING_AGENT_TITLE: &str = "<missing agent.title>";
+
+/// Shortest turn whose end the user is notified about
+const MIN_NOTIFIED_TURN: Duration = Duration::from_secs(10);
 
 /// Conversation dump format used by the /dump command
 #[derive(Debug, serde::Deserialize, serde::Serialize)]
@@ -515,6 +518,8 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     image_support: ImageSupport,
     /// Draws the pictures of the running turn, if the terminal can show them
     canvas: Option<Canvas>,
+    /// Start of the running turn, until the user is notified about its end
+    turn_start: Option<Instant>,
     /// Events that the main screen cannot show yet. They are kept here, because
     /// Ctrl+C drops the turn.
     deferred: VecDeque<Result<ChatResponse>>,
@@ -838,6 +843,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             command_lines: CommandLines::default(),
             image_support: ImageSupport::default(),
             canvas: None,
+            turn_start: None,
             deferred: VecDeque::new(),
             layout: None,
             _guard: forge_tracker::init_tracing(env.log_path())?,
@@ -5042,6 +5048,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
 
     async fn on_chat(&mut self, mut chat: ChatRequest) -> Result<()> {
         let started_at = Utc::now();
+        self.turn_start = Some(Instant::now());
         self.canvas = None;
         if self.config.inline_images {
             // Before the key listener, which would read the answers of the
@@ -5107,10 +5114,23 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             self.config.tool_layout,
         );
         let result = self.stream_chat(chat, listener, panel, &mut status).await;
+        if result.is_err() {
+            self.notify_end(Notification::Failed).await;
+        }
         let result = result.and(self.show_undelivered());
         // Also after an error, so that a later spinner does not show it.
         self.spinner.set_status(Vec::new());
         result
+    }
+
+    /// Notifies the user about the end of a turn, unless it was short or was
+    /// already reported.
+    async fn notify_end(&mut self, notification: Notification) {
+        let start = self.turn_start.take();
+        let is_long = start.is_some_and(|start| start.elapsed() >= MIN_NOTIFIED_TURN);
+        if self.config.notifications && is_long {
+            notification.send().await;
+        }
     }
 
     fn streaming_writer(&self) -> StreamingWriter<A> {
@@ -5669,6 +5689,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 }
             }
             ChatResponse::Interrupt { reason } => {
+                // The question notifies the user instead
+                self.turn_start = None;
                 writer.finish()?;
                 self.spinner.stop(None)?;
 
@@ -5728,6 +5750,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.spinner.stop(None)?;
                 self.spinner.set_status(Vec::new());
                 self.show_finished()?;
+                self.notify_end(Notification::Finished).await;
                 if let Some(format) = self.config.auto_dump.clone() {
                     let html = matches!(format, forge_config::AutoDumpFormat::Html);
                     self.on_dump(html).await?;
@@ -5738,6 +5761,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     async fn should_continue(&mut self) -> anyhow::Result<bool> {
+        if self.config.notifications {
+            Notification::Waiting.send().await;
+        }
         let should_continue = ForgeWidget::confirm("Do you want to continue anyway?")
             .with_default(true)
             .prompt()?;

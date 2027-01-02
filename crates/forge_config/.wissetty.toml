@@ -24,6 +24,7 @@ tool_timeout_secs = 300
 top_k = 30
 top_p = 0.8
 verify_todos = true
+notifications = true
 research_subagent = false
 fork_subagent = false
 ask_user = false

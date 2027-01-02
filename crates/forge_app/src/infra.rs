@@ -280,6 +280,21 @@ pub trait UserInfra: Send + Sync {
     /// Returns None if the user interrupts the prompt
     async fn prompt_question(&self, question: &str) -> anyhow::Result<Option<String>>;
 
+    /// Prompts for an own answer to a question whose options the user has just
+    /// seen, so the user is not notified again. Returns None if the user
+    /// interrupts the prompt.
+    ///
+    /// # Arguments
+    ///
+    /// * `question` - The same question as in the selection
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the question cannot be shown.
+    async fn prompt_own_answer(&self, question: &str) -> anyhow::Result<Option<String>> {
+        self.prompt_question(question).await
+    }
+
     /// Prompts the user to select a single option from a list
     /// Returns None if the user interrupts the selection
     async fn select_one<T: Clone + std::fmt::Display + Send + 'static>(

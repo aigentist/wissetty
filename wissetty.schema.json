@@ -386,6 +386,11 @@
       "type": "boolean",
       "default": false
     },
+    "notifications": {
+      "description": "Whether the terminal notifies you when a longer turn ends and when a\nquestion waits for your answer. Defaults to `true`.",
+      "type": "boolean",
+      "default": false
+    },
     "agent_view": {
       "description": "Experimental: whether each subagent has a row below the status line and\na live view, instead of writing to the main output. Commands of\nsubagents then run without a terminal. Defaults to `false`.",
       "type": "boolean",

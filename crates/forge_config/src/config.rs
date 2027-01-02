@@ -349,6 +349,11 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub inline_images: bool,
 
+    /// Whether the terminal notifies you when a longer turn ends and when a
+    /// question waits for your answer. Defaults to `true`.
+    #[serde(default)]
+    pub notifications: bool,
+
     /// Experimental: whether each subagent has a row below the status line and
     /// a live view, instead of writing to the main output. Commands of
     /// subagents then run without a terminal. Defaults to `false`.

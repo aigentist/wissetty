@@ -97,7 +97,8 @@ impl<F: UserInfra> FollowUpService for ForgeFollowup<F> {
         let question = single_line(&input.question);
         let multiple = input.multiple;
         let choices = choices(input);
-        let selected = if choices.len() == 1 {
+        let has_options = choices.len() > 1;
+        let selected = if !has_options {
             Some(choices)
         } else if multiple {
             self.infra.select_many(&question, choices).await?
@@ -110,6 +111,7 @@ impl<F: UserInfra> FollowUpService for ForgeFollowup<F> {
         for choice in selected.unwrap_or_default() {
             let answer = match choice.answer {
                 Some(answer) => Some(answer),
+                None if has_options => self.infra.prompt_own_answer(&question).await?,
                 None => self.infra.prompt_question(&question).await?,
             };
             match answer.filter(|answer| !answer.trim().is_empty()) {
