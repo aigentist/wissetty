@@ -1,18 +1,11 @@
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::sync::Arc;
 
+use forge_markdown_stream::{ThemeMode, detect_theme_mode};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::ThemeSet;
 use syntect::parsing::SyntaxSet;
 use syntect::util::as_24_bit_terminal_escaped;
-use terminal_colorsaurus::{QueryOptions, ThemeMode, theme_mode};
 use two_face::theme::EmbeddedThemeName;
-
-/// Maximum time to wait for a terminal color query response.
-const THEME_DETECT_TIMEOUT: Duration = Duration::from_millis(100);
-
-/// Process-wide cache for whether the terminal uses a dark background.
-static IS_DARK_THEME: OnceLock<bool> = OnceLock::new();
 
 /// Loads and caches syntax highlighting resources.
 #[derive(Clone)]
@@ -33,21 +26,6 @@ impl Default for SyntaxHighlighter {
 }
 
 impl SyntaxHighlighter {
-    /// Detects whether the terminal is using a dark or light background,
-    /// querying the terminal at most once per process lifetime. Subsequent
-    /// calls return the cached result. Falls back to dark mode on timeout or
-    /// if the terminal does not support color queries.
-    fn is_dark_theme() -> bool {
-        *IS_DARK_THEME.get_or_init(|| {
-            let mut opts = QueryOptions::default();
-            opts.timeout = THEME_DETECT_TIMEOUT;
-            match theme_mode(opts) {
-                Ok(ThemeMode::Light) => false,
-                Ok(ThemeMode::Dark) | Err(_) => true,
-            }
-        })
-    }
-
     /// Syntax-highlights `code` for the given language token (e.g. `"toml"`,
     /// `"rust"`), returning an ANSI-escaped string ready for terminal output.
     ///
@@ -59,10 +37,9 @@ impl SyntaxHighlighter {
             .syntax_set
             .find_syntax_by_token(lang)
             .unwrap_or_else(|| self.syntax_set.find_syntax_plain_text());
-        let theme_name = if Self::is_dark_theme() {
-            EmbeddedThemeName::Base16OceanDark
-        } else {
-            EmbeddedThemeName::InspiredGithub
+        let theme_name = match detect_theme_mode() {
+            ThemeMode::Dark => EmbeddedThemeName::Base16OceanDark,
+            ThemeMode::Light => EmbeddedThemeName::InspiredGithub,
         };
         let Some(theme) = self.theme_set.themes.get(theme_name.as_name()) else {
             return code.to_string();
