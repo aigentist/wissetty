@@ -44,6 +44,7 @@ pub use renderer::Renderer;
 pub use repair::repair_line;
 pub use streamdown_parser::Parser;
 pub use theme::{Style, Theme, is_remote_image};
+pub use utils::{ThemeMode, detect_theme_mode};
 
 /// Streaming markdown renderer for terminal output.
 ///

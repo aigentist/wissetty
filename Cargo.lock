@@ -2389,6 +2389,7 @@ version = "0.1.0"
 dependencies = [
  "console",
  "derive_setters",
+ "forge_markdown_stream",
  "insta",
  "pretty_assertions",
  "regex",
@@ -2396,7 +2397,6 @@ dependencies = [
  "strip-ansi-escapes",
  "syntect",
  "termimad",
- "terminal-colorsaurus",
  "two-face",
 ]
 
@@ -2631,6 +2631,7 @@ version = "0.1.0"
 dependencies = [
  "colored",
  "insta",
+ "nix 0.32.0",
  "pretty_assertions",
  "streamdown-ansi",
  "streamdown-core",
@@ -2638,6 +2639,7 @@ dependencies = [
  "strip-ansi-escapes",
  "syntect",
  "terminal-colorsaurus",
+ "terminal-trx",
  "unicode-segmentation",
  "unicode-width 0.2.3",
 ]
