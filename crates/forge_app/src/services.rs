@@ -144,10 +144,16 @@ pub struct FsUndoOutput {
     pub after_undo: Option<String>,
 }
 
-#[derive(Debug)]
+/// Result of a permission check.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Setters)]
+#[setters(into, strip_option)]
 pub struct PolicyDecision {
+    /// Whether the operation may run
     pub allowed: bool,
+    /// The file with the rules, if the check created or changed it
     pub path: Option<PathBuf>,
+    /// Why the operation is refused, if neither a rule nor the user decided it
+    pub reason: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -699,6 +705,21 @@ pub trait PolicyService: Send + Sync {
         &self,
         operation: &forge_domain::PermissionOperation,
         changed: Option<&forge_domain::PermissionOperation>,
+    ) -> anyhow::Result<PolicyDecision>;
+
+    /// Checks a change that the permission rules do not cover, such as undoing
+    /// a change. It is allowed, except for the files of Wissetty.
+    ///
+    /// # Arguments
+    ///
+    /// * `operation` - The change that runs
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the question cannot be shown.
+    async fn check_uncovered_change(
+        &self,
+        operation: &forge_domain::PermissionOperation,
     ) -> anyhow::Result<PolicyDecision>;
 }
 
@@ -1280,6 +1301,15 @@ impl<I: Services> PolicyService for I {
     ) -> anyhow::Result<PolicyDecision> {
         self.policy_service()
             .check_operation_permission(operation, changed)
+            .await
+    }
+
+    async fn check_uncovered_change(
+        &self,
+        operation: &forge_domain::PermissionOperation,
+    ) -> anyhow::Result<PolicyDecision> {
+        self.policy_service()
+            .check_uncovered_change(operation)
             .await
     }
 }

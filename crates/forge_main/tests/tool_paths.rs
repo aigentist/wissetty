@@ -46,7 +46,8 @@ fn run(calls: Vec<(&'static str, Value)>) -> anyhow::Result<Run> {
     let provider = Provider::start()?;
     let dir = tempfile::tempdir()?;
     let root = dir.path().canonicalize()?;
-    let (work, other) = (root.join("work"), root.join("other"));
+    let (data, work, other) = (root.join("data"), root.join("work"), root.join("other"));
+    std::fs::create_dir(&data)?;
     std::fs::create_dir(&work)?;
     std::fs::create_dir_all(other.join("deep"))?;
     symlink(other.join("deep"), work.join("link"))?;
@@ -55,7 +56,7 @@ fn run(calls: Vec<(&'static str, Value)>) -> anyhow::Result<Run> {
         std::fs::write(other.join(name), "text of other\n")?;
     }
     std::fs::write(
-        root.join(".wissetty.toml"),
+        data.join(".wissetty.toml"),
         format!(
             r#"
 restricted = true
@@ -77,12 +78,12 @@ response_type = "OpenAI"
         ),
     )?;
     std::fs::write(
-        root.join(".credentials.json"),
+        data.join(".credentials.json"),
         r#"[{"id":"scripted","auth_details":{"api_key":"test"}}]"#,
     )?;
     let (allowed, denied) = (work.display(), other.display());
     std::fs::write(
-        root.join("permissions.yaml"),
+        data.join("permissions.yaml"),
         format!(
             r#"
 policies:
@@ -120,7 +121,7 @@ policies:
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &root)
-        .env("WISSETTY_CONFIG", &root)
+        .env("WISSETTY_CONFIG", &data)
         .envs(coverage_file())
         .stdin(Stdio::null())
         .output()?;

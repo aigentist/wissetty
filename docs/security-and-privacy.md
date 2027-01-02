@@ -84,12 +84,15 @@ How a decision is made:
 
 When it asks, you can accept, reject, or accept and remember. Without a terminal it cannot ask, and the action is rejected. The agent is told that permission was denied. Agents that work in parallel ask one after another.
 
-"Accept and Remember" adds an `allow` rule to the file. A command is remembered only for the directory it runs in, everything else for every directory. The rule covers:
+"Accept and Remember" adds an `allow` rule to the file. This answer is missing when such a rule would not prevent the same question the next time. The rule covers:
 
 - **a command:** exactly this command line in exactly this directory. With other arguments, in another project or in a subdirectory Wissetty asks again. To allow the command everywhere, remove `dir` from the rule. If the agent names the directory through a symbolic link, Wissetty asks every time.
-- **a web page:** all pages with the same scheme, host and port
-- **an MCP tool:** this one tool with any arguments
-- **a file:** all files with the same extension. For a file without an extension nothing is remembered.
+- **a web page:** all pages with the same scheme, host and port, in every directory
+- **an MCP tool:** this one tool with any arguments, in every directory
+- **a file in the current directory or below it:** all files there with the same extension. Reading and changing are remembered separately. Another project or worktree has its own rules. A file without an extension and a link that leads out of the directory are not remembered.
+- **a file elsewhere:** only this file, if its name has an extension
+
+Wissetty 1.3.0 and earlier remembered a file as `*.<extension>`, such as `write: "*.rs"`, which applies to every directory. These rules are not changed. Remove the ones you do not want.
 
 ForgeCode remembered commands with a `*` at the end, such as `git status*`. If you took over its `permissions.yaml`, these rules still allow any arguments. Replace them with exact commands.
 
@@ -126,10 +129,19 @@ policies:
 The rules do **not** cover:
 
 - [hooks](customization.md#run-your-own-commands-with-hooks): their commands run without a question. A hook can block a tool, but not allow what a rule denies. It can also [change a shell command](#commands-changed-by-a-hook).
-- undoing a change, plans written to `plans/`, skills, the task list, questions to you (`followup`, `ask_user`) and starting another agent (`task`). The tools that the other agent uses are checked.
+- undoing a change and plans written to `plans/`, except in the [data directory](#files-of-wissetty), skills, the task list, questions to you (`followup`, `ask_user`) and starting another agent (`task`). The tools that the other agent uses are checked.
 - files you attach with `@[…]` and commands you run yourself with `!`
 
 The rules check the tool, not its effect. An allowed command can read a file that a `read` rule denies, and a search in a directory can show lines from such a file. This includes hidden files such as `.env`; the search of a directory leaves them out only when an ignore rule, such as in `.gitignore`, excludes them. Treat restricted mode as a safeguard against mistakes, not as a security boundary.
+
+### Files of Wissetty
+
+In restricted mode the file tools of the agent cannot freely change the [data directory](#credentials-conversations-and-logs-on-disk), whatever your `allow` rules say:
+
+- **Settings and credentials** are refused without a question: `permissions.yaml`, `.wissetty.toml`, `.forge.toml`, `.config.json`, `provider.json`, `hooks.json`, `.hook_trust.json`, `.mcp.json`, `.mcp_trust.json`, `.credentials.json` and `.mcp-credentials.json`. Change them yourself or with the commands of Wissetty.
+- **Everything else there**, such as agents, skills and `AGENTS.md`, is asked about every time. A `deny` rule still refuses it.
+
+This also applies to a symbolic link that leads to such a file, and to the target if the file itself is a link. It does not apply to shell commands: a command that you allow can change these files.
 
 ### Commands changed by a hook
 
@@ -138,7 +150,7 @@ A [hook](customization.md#what-a-hook-can-answer) can replace a shell command, f
 - They decide about the original command, so your existing rules keep their meaning.
 - A rule that matches the changed command counts too, and the stricter decision wins.
 - If no rule matches the changed command, the decision about the original one applies. A hook can therefore replace an allowed command with one that no rule names. Use only hooks you trust.
-- A question names both commands. "Accept and Remember" saves the original one.
+- A question names both commands. "Accept and Remember" saves the original one. This answer is missing if a rule asks about the changed command.
 
 The agent can also write such a command itself. Then there is no original command, and a `deny` for `git push*` does not match `wrapper git push`, but one for `*git push*` does. An `allow` for every command of a wrapper, such as `wrapper *`, allows whatever the wrapper can run.
 

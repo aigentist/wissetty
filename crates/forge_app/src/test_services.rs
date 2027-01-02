@@ -809,6 +809,13 @@ impl PolicyService for Parts {
     ) -> anyhow::Result<PolicyDecision> {
         unimplemented!()
     }
+
+    async fn check_uncovered_change(
+        &self,
+        _operation: &PermissionOperation,
+    ) -> anyhow::Result<PolicyDecision> {
+        unimplemented!()
+    }
 }
 
 #[async_trait::async_trait]

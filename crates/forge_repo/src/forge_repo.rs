@@ -497,14 +497,6 @@ where
         self.infra.select_one(message, options).await
     }
 
-    async fn select_one_enum<T>(&self, message: &str) -> anyhow::Result<Option<T>>
-    where
-        T: Clone + std::fmt::Display + Send + 'static + strum::IntoEnumIterator + std::str::FromStr,
-        <T as std::str::FromStr>::Err: std::fmt::Debug,
-    {
-        self.infra.select_one_enum(message).await
-    }
-
     async fn confirm_permission(
         &self,
         question: PermissionQuestion,

@@ -128,11 +128,11 @@ pub async fn run(
                     ClientRequest::Permission(request) if request.answer.is_closed() => {}
                     ClientRequest::Question(request) if request.answer.is_closed() => {}
                     ClientRequest::Permission(PermissionRequest { question, mut answer }) => {
+                        let options = convert::permission_options(&question);
                         let (announced, question) = updates.ask(&question);
                         send(announced);
                         questions.push(Either::Left(async move {
-                            let asked = client
-                                .ask_permission(question.call.clone(), convert::permission_options());
+                            let asked = client.ask_permission(question.call.clone(), options);
                             let choice = until_closed(asked, &mut answer).await;
                             Answered::Permission { question: Box::new(question), choice, answer }
                         }));

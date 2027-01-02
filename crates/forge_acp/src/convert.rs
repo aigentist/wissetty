@@ -15,8 +15,8 @@ use agent_client_protocol::v1::schema::{
 use forge_api::{ClientAnswer, QuestionKind};
 use forge_domain::{
     Command, Error as DomainError, FileChange, FileTag, McpConfig, McpServerConfig,
-    PermissionOperation, PolicyPermission, ServerName, TitleFormat, Todo, TodoStatus, ToolCallFull,
-    ToolCatalog, escape_invisible,
+    PermissionOperation, PermissionQuestion, PolicyPermission, ServerName, TitleFormat, Todo,
+    TodoStatus, ToolCallFull, ToolCatalog, escape_invisible,
 };
 use url::Url;
 
@@ -262,7 +262,8 @@ pub fn path_text(path: &Path) -> String {
 }
 
 /// Returns the answers that the user can choose for a permission question.
-pub fn permission_options() -> Vec<PermissionOption> {
+pub fn permission_options(question: &PermissionQuestion) -> Vec<PermissionOption> {
+    let answers = question.answers();
     [
         (PolicyPermission::Accept, PermissionOptionKind::AllowOnce),
         (
@@ -272,6 +273,7 @@ pub fn permission_options() -> Vec<PermissionOption> {
         (PolicyPermission::Reject, PermissionOptionKind::RejectOnce),
     ]
     .into_iter()
+    .filter(|(answer, _)| answers.contains(answer))
     .map(|(answer, kind)| PermissionOption::new(answer.to_string(), answer.to_string(), kind))
     .collect()
 }
@@ -569,9 +571,29 @@ mod tests {
         assert_eq!(actual, expected);
     }
 
+    fn question_fixture() -> PermissionQuestion {
+        let operation =
+            PermissionOperation::Execute { command: "ls".to_string(), cwd: PathBuf::from("/work") };
+        PermissionQuestion::new("Run ls?", operation)
+    }
+
+    #[test]
+    fn test_permission_options_without_remembering() {
+        let fixture = question_fixture().can_remember(false);
+        let actual: Vec<_> = permission_options(&fixture)
+            .into_iter()
+            .map(|option| option.kind)
+            .collect();
+        let expected = vec![
+            PermissionOptionKind::AllowOnce,
+            PermissionOptionKind::RejectOnce,
+        ];
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn test_permission_answers() {
-        let mut fixture: Vec<_> = permission_options()
+        let mut fixture: Vec<_> = permission_options(&question_fixture())
             .into_iter()
             .map(|option| Some(option.option_id))
             .collect();
