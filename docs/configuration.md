@@ -75,7 +75,7 @@ max_attempts = 5
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `restricted` | `false` | Check tools against [permission rules](security-and-privacy.md#restricted-mode-and-permission-rules) |
+| `restricted` | `false` | Check tools against [permission rules](security-and-privacy.md#restricted-mode-and-permission-rules). The first setup asks for it |
 | `max_requests_per_turn` | `100` | Model requests per prompt before Wissetty asks whether to continue |
 | `max_tool_failure_per_turn` | `3` | Failed tool calls per prompt before Wissetty asks whether to continue |
 | `tool_timeout_secs` | `300` | Time limit for a tool call, including shell commands, except `task`, `ask_user` and `worktree`. A shell command that waits for another one [does not use up its limit](tools.md#shell) |

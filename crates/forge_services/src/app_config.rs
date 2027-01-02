@@ -207,6 +207,7 @@ mod tests {
                         ConfigOperation::SetExperiment(experiment, on) => {
                             config.set_experiment(experiment, on);
                         }
+                        ConfigOperation::SetRestricted(on) => config.restricted = on,
                     }
                 }
                 Ok(())

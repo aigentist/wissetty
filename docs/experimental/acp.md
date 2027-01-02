@@ -126,7 +126,7 @@ We have not tried this yet, see [Tested editors](#tested-editors).
 
 A chat needs a [provider and a model](../providers.md). If you already use Wissetty in a terminal, the editor uses the same login and the same model.
 
-- **From the editor:** an editor that supports the sign-in in a terminal offers **Sign in to Wissetty**. It opens a terminal in which you choose a provider, sign in and choose a model. Then start a new chat.
+- **From the editor:** an editor that supports the sign-in in a terminal offers **Sign in to Wissetty**. It opens a terminal in which you choose a provider, sign in and choose a model. The first time it also asks about [restricted mode](../security-and-privacy.md#restricted-mode-and-permission-rules). Then start a new chat.
 - **In a terminal:** in other editors a new chat fails with a message that names what is missing. Run this command on the computer where the agent runs, as the same user:
 
   ```bash

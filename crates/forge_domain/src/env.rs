@@ -31,6 +31,8 @@ pub enum ConfigOperation {
     SetReasoningEffort(Effort),
     /// Turn an experiment on (`true`) or off (`false`).
     SetExperiment(Experiment, bool),
+    /// Turn restricted mode on (`true`) or off (`false`).
+    SetRestricted(bool),
 }
 
 const VERSION: &str = match option_env!("APP_VERSION") {
