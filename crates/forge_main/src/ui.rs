@@ -1762,17 +1762,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         name
                     )))?;
                 }
-                Some(_) => {
-                    self.writeln_title(TitleFormat::error(format!(
-                        "MCP server '{}' is not an HTTP server",
-                        name
-                    )))?;
-                    return Ok(());
-                }
+                Some(_) => anyhow::bail!("MCP server '{name}' is not an HTTP server"),
                 None => {
                     let all = self.api.read_mcp_config(None).await?;
-                    self.writeln_title(TitleFormat::error(mcp_not_usable(name, &all)))?;
-                    return Ok(());
+                    anyhow::bail!(mcp_not_usable(name, &all))
                 }
             }
         }
