@@ -192,7 +192,7 @@ Some terminals can show what the program in each tab or pane is doing. Wissetty 
 
 When you close the interactive mode or the line for follow-up prompts, the state is removed. After `:` in the shell or `wissetty -p`, `done` or `error` stays.
 
-- Kitty 0.50 and tmux 3.9 support it. Ghostty 1.4 accepts the states, but shows nothing yet. Kitty shows them in the tab title with `{tab.program_status}` in `tab_title_template`.
+- Kitty 0.50 and tmux 3.9 support it. Ghostty 1.4 accepts the states, but shows nothing yet. Kitty shows an icon in the tab title with `{tab.program_status}` in `tab_title_template`. tmux shows the state of each window with `#{pane_program_state}` in `window-status-format` and `window-status-current-format`.
 - There is nothing to turn on. Wissetty asks the terminal before the first turn and sends nothing else if it does not answer. If you have already typed something by then, it asks before the next turn.
 - It does not work on Windows, and not when the output goes through a pipe. Commands without a turn, such as `wissetty commit`, have no state.
 
