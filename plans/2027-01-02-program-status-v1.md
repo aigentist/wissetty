@@ -18,8 +18,8 @@ Issue #385: terminals with the Program Status Protocol (OSC 7501, revision 0.4) 
 
 - From the issue: a widget in Wissetty, tmux integration beyond passthrough, percent, OSC 9;4.
 - Notifications (#381).
-- The optional `msg` and `title`: they would put commands and prompts into titles and logs of the terminal.
-- Work that is no turn, such as `commit`, `suggest` and `compact`.
+- `msg` and `title`: they would put commands and prompts into titles and logs.
+- Work that is no turn, such as `commit`, and the start of the program: an invalid configuration or the trust question for MCP files before the first turn.
 - Windows: the terminal is not asked there, as for images.
 
 ## Status
@@ -41,27 +41,27 @@ Issue #385: terminals with the Program Status Protocol (OSC 7501, revision 0.4) 
 - [ ] 3. Ask the terminal in `on_chat` (`crates/forge_main/src/ui.rs:5043`) before the key listener starts, with the function from task 1 (depends on 1 and 2).
   - Send the query for OSC 7501 and the device attributes after it. Reports are on only if the reply to the query comes first.
   - Do not ask when stdout is not the terminal of this foreground job, or when `TERM` is unset, `dumb` or `linux`, which may print the query.
-  - When typed text already waits, leave it there and ask at the next turn instead, so text typed ahead for the shell is not lost. Check this after canonical mode is off and before the query: until then the system hides a line without Enter.
-  - Ask once per process. Unit tests for the parsing of replies.
+  - When typed text already waits, leave it there and ask at the next turn instead. Check this after canonical mode is off and before the query: until then the system hides a line without Enter.
+  - Ask once per process. Unit tests for the replies.
 - [ ] 4. Report turns, the session and questions (depends on 3).
   - `on_chat` holds the turn guard from the query to its result. All turns pass it. The question in `should_continue` (`crates/forge_main/src/ui.rs:5740`) gets a guard that ends before the turn continues.
-  - When `-p` or an event fails before its turn, such as with an unreadable `--conversation`, `run` asks the terminal then and reports `error`.
-  - The interactive loop in `run_inner` (`crates/forge_main/src/ui.rs:913`) and the follow-up loop in `answer_prompts` hold the session guard.
-  - `ForgeInquire::prompt` (`crates/forge_infra/src/inquire.rs:28`) opens the question guard next to `open_question`, so a prompt of a cancelled caller keeps it. `select_one_with_details`, which only asks for trust in hooks and MCP files, and a new override of `confirm_permission` use the kind `permission`, all others `question`. Clients of ACP do not pass here.
+  - When a prompt, an event, a custom command or `conversation retry` fails in `run` before its turn, such as with an unreadable `--conversation`, `run` asks the terminal then and reports `error`.
+  - The interactive loop in `run_inner` (`crates/forge_main/src/ui.rs:913`) holds the session guard, and `answer_prompts` holds it from the first answer on in follow-up mode.
+  - `ForgeInquire::prompt` (`crates/forge_infra/src/inquire.rs:28`) opens the question guard next to `open_question`, so a prompt of a cancelled caller keeps it. `select_one_with_details`, which only asks for trust in hooks and MCP files, and a new override of `confirm_permission` use the kind `permission`, all others `question`.
 - [ ] 5. Leave no `working` or `blocked` behind when the program is ended (depends on 4).
   - `clean_up_terminal` (`crates/forge_main/src/lib.rs:60`) reports `clear` in a session, otherwise `idle` if a turn works. For a turn outside a session, the panic hook in `crates/forge_main/src/main.rs:95` reports `error` instead. Reports are off afterwards.
   - It waits at most 100 ms for the lock and writes without blocking, so a stopped terminal (Ctrl+S) cannot keep the program alive.
-  - Call `end_on_signals` also when reports are on, with the same condition for SIGINT as today (`crates/forge_main/src/ui.rs:5081`).
+  - When the terminal supports reports, call `end_on_signals` before the first one, with the same condition for SIGINT as today (`crates/forge_main/src/ui.rs:5081`).
 - [ ] 6. Add `crates/forge_main/tests/program_status.rs`, which runs the real binary in a pseudo terminal with the scripted provider, like `inline_images.rs`. Cases: `-p` with success, failure, permission question and question of the agent; failure before the turn; Ctrl+C; SIGTERM; interactive mode with two turns and its end, and with SIGTERM at the prompt; follow-up mode closed with Escape; a line without Enter typed ahead and text pasted right after the reply stay in the terminal; no reply; output to a pipe (depends on 5).
 - [ ] 7. Document it: a section in `docs/usage.md` with the states and terminals, one sentence in `docs/security-and-privacy.md` that no content is sent, a record in `docs/decisions/`.
 
 ## Verification Criteria
 
-- The reports in the output of the pseudo terminal are exactly `working`, `blocked` with `kind=permission`, `working`, `done` for a `-p` turn with a permission question, and the matching lists for the other cases.
+- The reports are exactly `working`, `blocked` with `kind=permission`, `working`, `done` for a `-p` turn with a permission question, and the matching lists for the other cases.
 - The interactive and the follow-up mode end with `clear`, also after SIGTERM. After SIGTERM and Ctrl+C during `-p` the last report is `idle`, and the exit status is the same as before.
-- Without a reply, the output has the query and no report. Through a pipe it has neither.
-- All checks of `quality_check.py` pass.
-- By hand in Kitty 0.50, if it is installed: with `{tab.program_status}` in `tab_title_template` and a visible tab bar, the tab shows the state in the interactive mode, and for `:` also after the shell prompt is back.
+- Without a reply, the output has the query and no report. A pipe gets neither.
+- `quality_check.py` passes.
+- By hand in Kitty 0.50, if it is installed: with `{tab.program_status}` in `tab_title_template`, the tab shows the state in the interactive mode, and for `:` also after the shell prompt is back.
 
 ## Decisions
 
@@ -73,14 +73,13 @@ Issue #385: terminals with the Program Status Protocol (OSC 7501, revision 0.4) 
 
 1. **A terminal that does not answer the device attributes delays the first turn of each process**
    Mitigation: the limit of one second from the images applies.
-2. **An answer arrives after the limit, such as over a very slow connection, and shows up as typed text**
+2. **An answer arrives after the limit, such as over a very slow connection or after Ctrl+S, and shows up as typed text**
    Mitigation: known limit, as with images.
-3. **Keys pressed between the query and its answer, a few milliseconds, are lost**
-   Mitigation: known limit; text before and after stays.
+3. **Text typed or pasted between the query and the last answer is lost**
+   Mitigation: known limit, as with images. This happens once per process, and usually lasts milliseconds, at most one second. Text before and after stays.
 4. **A command of the agent sends its own status, or SIGKILL ends the program**
-   Mitigation: known limit. The next report replaces the first; the terminal drops `working` and `blocked` at the next shell prompt.
+   Mitigation: known limit. The next report corrects it; the terminal drops `working` and `blocked` when the process or its shell command ends.
 
 ## Alternative Approaches
 
-1. Detect terminals by name or variables: wrong over SSH and in tmux, and the specification has a query for it.
-2. Report from the stream of chat events only: questions are not part of it.
+1. Detect terminals by name or variables: wrong over SSH and in tmux.
