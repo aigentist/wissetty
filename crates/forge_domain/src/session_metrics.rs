@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub use crate::file_operation::FileOperation;
-use crate::{ActiveWorktree, Todo, TodoItem, TodoStatus};
+use crate::{ActiveWorktree, AgentId, Todo, TodoItem, TodoStatus};
 
 #[derive(Debug, Clone, Default, Setters, Serialize, Deserialize)]
 #[setters(into, strip_option)]
@@ -31,6 +31,10 @@ pub struct Metrics {
     /// The worktree in which the agent works, if it created one
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<ActiveWorktree>,
+
+    /// The agent that another agent started in this session, if one did
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<AgentId>,
 }
 
 impl Metrics {

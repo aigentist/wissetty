@@ -742,7 +742,7 @@ mod tests {
         let fixture = ToolExecutor::new(Arc::new(TestServices::new(parts)));
         let (ui, mut messages) = channel(1);
         let thread = AgentThread::new(ThreadId::generate()).is_detached(is_detached);
-        let context = context(ui).for_thread(Some(thread)).is_subagent(true);
+        let context = context(ui).for_thread(Some(thread)).subagent_level(1);
         let command =
             ToolCatalog::Shell(Shell { command: "make".to_string(), ..Default::default() });
 

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use derive_setters::Setters;
 use forge_domain::{
     Agent, AgentId, Compact, EventContext, MaxTokens, ModelId, ProviderId, ReasoningConfig,
@@ -133,6 +135,31 @@ pub(crate) struct AgentDefinition {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_requests_per_turn: Option<usize>,
+
+    /// Names of the shared skills that the agent can use. Without this field
+    /// it can use all of them.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<String>>,
+
+    /// IDs of the shared agents that the agent can call. Without this field it
+    /// can call all of them.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<AgentId>>,
+
+    /// The agent that this private agent belongs to
+    #[serde(skip)]
+    pub parent: Option<AgentId>,
+
+    /// Directory with the skills of this agent
+    #[serde(skip)]
+    pub skills_dir: Option<PathBuf>,
+
+    /// Agents that only this agent can call. They stay here until conflicts
+    /// are resolved, so that they are replaced together with it.
+    #[serde(skip)]
+    pub private_agents: Vec<AgentDefinition>,
 }
 
 impl AgentDefinition {
@@ -166,6 +193,10 @@ impl AgentDefinition {
             max_tool_failure_per_turn: self.max_tool_failure_per_turn,
             max_requests_per_turn: self.max_requests_per_turn,
             path: self.path,
+            skills: self.skills,
+            agents: self.agents,
+            parent: self.parent,
+            skills_dir: self.skills_dir,
         }
     }
 }

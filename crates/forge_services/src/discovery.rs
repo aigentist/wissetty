@@ -130,6 +130,13 @@ mod tests {
             Ok(self.entries.clone())
         }
 
+        async fn list_subdirectories(
+            &self,
+            _directory: &std::path::Path,
+        ) -> anyhow::Result<Vec<PathBuf>> {
+            unimplemented!()
+        }
+
         async fn read_directory_files(
             &self,
             _directory: &std::path::Path,

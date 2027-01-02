@@ -1223,8 +1223,9 @@ async fn test_cancelled_question_ends_the_turn_and_skips_the_later_calls() {
 #[tokio::test]
 async fn test_only_the_main_agent_can_ask_and_only_when_it_is_turned_on() {
     let mut actual = Vec::new();
-    for (ask_user, is_subagent) in [(false, false), (true, false), (true, true)] {
-        let mut fixture = question_fixture(ToolOutput::interrupted()).is_subagent(is_subagent);
+    for (ask_user, subagent_level) in [(false, 0), (true, 0), (true, 1)] {
+        let mut fixture =
+            question_fixture(ToolOutput::interrupted()).subagent_level(subagent_level);
         fixture.config.ask_user = ask_user;
         fixture.run("Choose").await.unwrap();
         actual.extend(fixture.output.allowed_questions);
@@ -1237,8 +1238,9 @@ async fn test_only_the_main_agent_can_ask_and_only_when_it_is_turned_on() {
 #[tokio::test]
 async fn test_only_the_main_agent_can_use_a_worktree_and_only_when_it_is_turned_on() {
     let mut actual = Vec::new();
-    for (agent_worktree, is_subagent) in [(false, false), (true, false), (true, true)] {
-        let mut fixture = question_fixture(ToolOutput::interrupted()).is_subagent(is_subagent);
+    for (agent_worktree, subagent_level) in [(false, 0), (true, 0), (true, 1)] {
+        let mut fixture =
+            question_fixture(ToolOutput::interrupted()).subagent_level(subagent_level);
         fixture.config.agent_worktree = agent_worktree;
         fixture.run("Choose").await.unwrap();
         actual.extend(fixture.output.allowed_worktrees);
@@ -1384,7 +1386,7 @@ async fn test_stop_hook_does_not_run_at_the_request_limit() {
 
 #[tokio::test]
 async fn test_stop_hook_does_not_run_for_a_subagent() {
-    let mut fixture = stop_hook_fixture(1, 1).is_subagent(true);
+    let mut fixture = stop_hook_fixture(1, 1).subagent_level(1);
 
     fixture.run("Fix it").await.unwrap();
 

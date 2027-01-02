@@ -40,6 +40,19 @@ pub enum Error {
     #[error("Agent '{0}' not found")]
     AgentNotFound(forge_domain::AgentId),
 
+    #[error(
+        "Agent '{name}' is not available. Please try again with one of these agents: [{available}]"
+    )]
+    AgentNotCallable { name: String, available: String },
+
+    #[error(
+        "The session '{id}' belongs to another agent. Use the agent that you started it with, or leave out `session_id` to start a new agent"
+    )]
+    SessionOfOtherAgent { id: ConversationId },
+
+    #[error("Agents can be nested only {limit} levels deep. Do the task yourself")]
+    TooManyLevels { limit: u8 },
+
     #[error("Forks are turned off. Leave out `context` and describe the task completely")]
     ForkDisabled,
 

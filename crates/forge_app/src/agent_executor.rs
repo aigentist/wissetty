@@ -5,13 +5,12 @@ use anyhow::Context as _;
 use convert_case::{Case, Casing};
 use forge_domain::{
     Agent, AgentId, AgentThread, ChatRequest, ChatResponse, ChatResponseContent, Context,
-    ContextMessage, Conversation, ConversationId, Event, ModelId, SubagentEvent, TitleFormat,
-    ToolCallContext, ToolDefinition, ToolName, ToolOutput,
+    ContextMessage, Conversation, ConversationId, Event, MAX_SUBAGENT_LEVEL, ModelId,
+    SubagentEvent, TitleFormat, ToolCallContext, ToolName, ToolOutput,
 };
 use forge_stream::MpscStream;
 use forge_template::Element;
 use futures::StreamExt;
-use tokio::sync::RwLock;
 
 use crate::error::Error;
 use crate::{AgentRegistry, ConversationService, EnvironmentInfra, Services};
@@ -240,26 +239,48 @@ fn is_tool_event(message: &ChatResponse) -> bool {
     }
 }
 
+/// Returns the level of an agent that the caller starts.
+///
+/// # Errors
+///
+/// Fails with [`Error::TooManyLevels`] when it would be nested too deep.
+fn next_level(ctx: &ToolCallContext) -> Result<u8, Error> {
+    ctx.next_subagent_level()
+        .ok_or(Error::TooManyLevels { limit: MAX_SUBAGENT_LEVEL })
+}
+
 #[derive(Clone)]
 pub struct AgentExecutor<S> {
     services: Arc<S>,
-    pub tool_agents: Arc<RwLock<Option<Vec<ToolDefinition>>>>,
 }
 
 impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentExecutor<S> {
     pub fn new(services: Arc<S>) -> Self {
-        Self { services, tool_agents: Arc::new(RwLock::new(None)) }
+        Self { services }
     }
 
-    /// Returns a list of tool definitions for all available agents.
-    pub async fn agent_definitions(&self) -> anyhow::Result<Vec<ToolDefinition>> {
-        if let Some(tool_agents) = self.tool_agents.read().await.clone() {
-            return Ok(tool_agents);
+    /// Finds the agent that another agent calls by this name, also when it is
+    /// the former name of the default agent.
+    ///
+    /// # Arguments
+    ///
+    /// * `caller` - The agent that calls the other one
+    /// * `name` - The name that the caller uses
+    ///
+    /// # Errors
+    ///
+    /// Fails when the agents cannot be read, and with
+    /// [`Error::AgentNotCallable`] when the caller has no such agent.
+    pub async fn callable_agent(&self, caller: &Agent, name: &str) -> anyhow::Result<AgentId> {
+        let agents = self.services.get_callable_agents(caller).await?;
+        let wanted = AgentId::new(name);
+        if let Some(agent) = agents.iter().find(|agent| agent.name() == wanted.as_str()) {
+            return Ok(agent.id.clone());
         }
-        let agents = self.services.get_agents().await?;
-        let tools: Vec<ToolDefinition> = agents.into_iter().map(Into::into).collect();
-        *self.tool_agents.write().await = Some(tools.clone());
-        Ok(tools)
+        let mut available = agents.iter().map(Agent::name).collect::<Vec<_>>();
+        available.sort_unstable();
+        let available = available.join(", ");
+        Err(Error::AgentNotCallable { name: name.to_string(), available }.into())
     }
 
     /// Executes an agent tool call by creating a new chat request for the
@@ -270,7 +291,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     ///
     /// # Errors
     ///
-    /// Fails when the conversation does not exist, cannot be continued or is
+    /// Fails when the agent would be nested too deep, when the conversation
+    /// does not exist, belongs to another agent, cannot be continued or is
     /// still working, and when the agent ends without an answer.
     pub async fn execute(
         &self,
@@ -279,6 +301,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         ctx: &ToolCallContext,
         conversation_id: Option<ConversationId>,
     ) -> anyhow::Result<ToolOutput> {
+        let level = next_level(ctx)?;
         send_title(ctx, &agent_id, "Agent", &task).await?;
 
         let id = conversation_id.unwrap_or_else(ConversationId::generate);
@@ -294,6 +317,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
                 .await?
                 .ok_or(Error::ConversationNotFound { id: conversation_id })?;
             ensure_resumable(&conversation)?;
+            let agent = conversation.metrics.subagent.as_ref();
+            if agent.is_some_and(|agent| *agent != agent_id) {
+                return Err(Error::SessionOfOtherAgent { id: conversation_id }.into());
+            }
             self.services
                 .conversation_service()
                 .modify_conversation(&conversation_id, |conversation| {
@@ -310,6 +337,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
                 .title(task.clone())
                 .context(context.clone());
             conversation.metrics.worktree = worktree;
+            conversation.metrics.subagent = Some(agent_id.clone());
             self.services
                 .conversation_service()
                 .upsert_conversation(conversation.clone())
@@ -318,7 +346,9 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         };
 
         let thread = start_thread(ctx, &agent_id, &task, false).await?;
-        let output = self.run(agent_id, task, ctx, conversation.id, thread).await;
+        let output = self
+            .run(agent_id, task, ctx, conversation.id, thread, level)
+            .await;
         send_finished(ctx, thread, conversation.id, output.is_err()).await?;
         output.map(ToolOutput::with_session_ids)
     }
@@ -336,9 +366,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         ctx: &ToolCallContext,
         conversation_id: ConversationId,
         thread: Option<AgentThread>,
+        level: u8,
     ) -> anyhow::Result<ToolOutput> {
         // Execute the request through the ForgeApp
-        let app = crate::ForgeApp::new(self.services.clone()).is_subagent(true);
+        let app = crate::ForgeApp::new(self.services.clone()).subagent_level(level);
         let mut request = ChatRequest::new(Event::new(task.clone()), conversation_id);
         request.thread = thread;
         let response_stream = app.chat(agent_id.clone(), request).await?;
@@ -366,7 +397,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     ///
     /// # Errors
     ///
-    /// Fails when the chat fails, is interrupted or ends without an answer.
+    /// Fails when the fork would be nested too deep, and when the chat fails,
+    /// is interrupted or ends without an answer.
     pub async fn fork(
         &self,
         agent: &Agent,
@@ -374,6 +406,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         ctx: &ToolCallContext,
         source: &Context,
     ) -> anyhow::Result<ToolOutput> {
+        let level = next_level(ctx)?;
         send_title(ctx, &agent.id, "Fork", &task).await?;
 
         let files_accessed = ctx.with_metrics(|metrics| metrics.files_accessed.clone())?;
@@ -386,7 +419,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
             .await?;
 
         let thread = start_thread(ctx, &agent.id, &task, true).await?;
-        let app = crate::ForgeApp::new(self.services.clone()).is_subagent(true);
+        let app = crate::ForgeApp::new(self.services.clone()).subagent_level(level);
         let output = match app
             .resume_prepared(conversation, agent.clone(), thread)
             .await
@@ -461,12 +494,26 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         }
     }
 
-    /// Checks whether a tool name refers to an agent, also when it is the
-    /// former name of the default agent.
-    pub async fn contains_tool(&self, tool_name: &ToolName) -> anyhow::Result<bool> {
-        let agent_tools = self.agent_definitions().await?;
-        let tool_name = ToolName::new(AgentId::new(tool_name));
-        Ok(agent_tools.iter().any(|tool| tool.name == tool_name))
+    /// Checks whether a tool name refers to an agent that the caller can call
+    /// or to a shared agent that it cannot call.
+    ///
+    /// # Arguments
+    ///
+    /// * `caller` - The agent that calls the tool
+    /// * `tool_name` - The name of the tool
+    ///
+    /// # Errors
+    ///
+    /// Fails when the agents cannot be read.
+    pub async fn contains_tool(
+        &self,
+        caller: &Agent,
+        tool_name: &ToolName,
+    ) -> anyhow::Result<bool> {
+        let name = AgentId::new(tool_name);
+        let mut agents = self.services.get_callable_agents(caller).await?;
+        agents.extend(self.services.get_agents().await?);
+        Ok(agents.iter().any(|agent| agent.name() == name.as_str()))
     }
 }
 
@@ -1390,6 +1437,153 @@ mod tests {
 
             let expected = (vec![id], vec!["look"], 2);
             assert_eq!(actual, expected);
+        }
+    }
+
+    /// Returns both ways in which an agent calls the helper.
+    fn helper_calls(session: Option<&ConversationId>) -> [Reply; 2] {
+        let mut arguments = json!({"tasks": ["look"]});
+        if let Some(id) = session {
+            arguments["session_id"] = json!(id.to_string());
+        }
+        let direct = arguments.clone();
+        arguments["agent_id"] = json!("helper");
+        [call("task", arguments), call("helper", direct)]
+    }
+
+    #[tokio::test]
+    async fn test_agent_outside_the_list_cannot_be_called() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let mut main = agent(AgentId::WISSETTY).agents(vec![AgentId::SAGE]);
+        main.tools
+            .get_or_insert_default()
+            .push(ToolName::new("helper"));
+        let agents = vec![main, agent(AgentId::SAGE), agent(AgentId::new("helper"))];
+
+        for session in [None, Some(&conversation.id)] {
+            for start in helper_calls(session) {
+                let fixture = TestServices::new(
+                    services()
+                        .agents(agents.clone())
+                        .conversation(conversation.clone())
+                        .replies("main prompt", [start, answer("done")]),
+                );
+
+                let (_, results) = run(&fixture, None).await;
+                let text = results[0].output.joined_text().unwrap();
+                let error = Error::AgentNotCallable {
+                    name: "helper".to_string(),
+                    available: "sage".to_string(),
+                };
+                let actual = (
+                    results[0].is_error(),
+                    text.contains(&error.to_string()),
+                    fixture.saved_count(),
+                );
+
+                let expected = (true, true, 2);
+                assert_eq!(actual, expected, "{text}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_private_agent_replaces_the_shared_one_for_its_parent() {
+        let private = Agent::private_id(&AgentId::WISSETTY, &AgentId::new("helper"));
+        let mut main = agent(AgentId::WISSETTY).agents(Vec::<AgentId>::new());
+        main.tools
+            .get_or_insert_default()
+            .push(ToolName::new("helper"));
+        let agents = vec![
+            main,
+            agent(AgentId::new("helper")),
+            agent(private.clone()).parent(AgentId::WISSETTY),
+        ];
+
+        for start in helper_calls(None) {
+            let fixture = TestServices::new(
+                services()
+                    .agents(agents.clone())
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("look", [answer("found")]),
+            );
+
+            let (_, results) = run(&fixture, None).await;
+            let sessions = results[0].output.session_ids();
+            let actual = fixture.saved(&sessions[0]).metrics.subagent;
+
+            let expected = Some(private.clone());
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn test_session_is_continued_only_by_its_agent() {
+        let owners = [None, Some("helper"), Some("other")];
+
+        let mut actual = Vec::new();
+        for owner in owners {
+            let mut conversation = Conversation::generate().title("test".to_string());
+            conversation.metrics.subagent = owner.map(AgentId::new);
+            let id = conversation.id;
+            for start in helper_calls(Some(&id)) {
+                let fixture = TestServices::new(
+                    services_with_agent_tool()
+                        .conversation(conversation.clone())
+                        .replies("main prompt", [start, answer("done")])
+                        .replies("look", [answer("found")]),
+                );
+                let (_, results) = run(&fixture, None).await;
+                let error = Error::SessionOfOtherAgent { id }.to_string();
+                let text = results[0].output.joined_text().unwrap();
+                actual.push((results[0].is_error(), text.contains(&error)));
+            }
+        }
+
+        let (runs, refused) = ((false, false), (true, true));
+        let expected = vec![runs, runs, runs, runs, refused, refused];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_agents_are_nested_at_most_three_levels_deep() {
+        let first = [task("helper", &["level one"]), fork(&["level one"])];
+
+        for start in first {
+            let fixture = TestServices::new(
+                services()
+                    .config(config().fork_subagent(true))
+                    .replies("main prompt", [start, answer("done")])
+                    .replies("level one", [task("helper", &["level two"]), answer("1")])
+                    .replies("level two", [task("helper", &["level three"]), answer("2")])
+                    .replies(
+                        "level three",
+                        [task("helper", &["level four"]), answer("3")],
+                    ),
+            );
+
+            let (_, results) = run(&fixture, None).await;
+            let requests = fixture.requests();
+            let last = requests
+                .iter()
+                .flat_map(|request| &request.messages)
+                .filter_map(|message| match &message.message {
+                    ContextMessage::Tool(result) if result.is_error() => {
+                        result.output.joined_text()
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            let error = Error::TooManyLevels { limit: 3 }.to_string();
+            let actual = (
+                results[0].is_error(),
+                last.len(),
+                last.iter().all(|text| text.contains(&error)),
+                fixture.saved_count(),
+            );
+
+            let expected = (false, 1, true, 4);
+            assert_eq!(actual, expected, "{last:?}");
         }
     }
 

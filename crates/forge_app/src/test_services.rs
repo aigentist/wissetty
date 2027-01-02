@@ -759,7 +759,12 @@ impl AgentRegistry for Parts {
     }
 
     async fn get_agents(&self) -> anyhow::Result<Vec<Agent>> {
-        Ok(self.agents.clone())
+        let agents = self.agents.iter().filter(|agent| agent.parent.is_none());
+        Ok(agents.cloned().collect())
+    }
+
+    async fn get_callable_agents(&self, agent: &Agent) -> anyhow::Result<Vec<Agent>> {
+        Ok(agent.callable_agents(self.agents.clone()))
     }
 
     async fn get_agent_infos(&self) -> anyhow::Result<Vec<AgentInfo>> {

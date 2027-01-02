@@ -85,6 +85,14 @@ impl<R: AgentRepository + EnvironmentInfra<Config = forge_config::ForgeConfig>>
         Ok(agents_map)
     }
 
+    /// Returns the agents with the override, including those that only their
+    /// parent can call.
+    async fn all_agents(&self) -> anyhow::Result<Vec<Agent>> {
+        let agents = self.ensure_agents_loaded().await?;
+        self.with_override(agents.iter().map(|entry| entry.value().clone()).collect())
+            .await
+    }
+
     /// Applies the override to agents from the map.
     async fn with_override(&self, agents: Vec<Agent>) -> anyhow::Result<Vec<Agent>> {
         let agent_override = self.agent_override.read().await.clone();
@@ -129,9 +137,13 @@ impl<R: AgentRepository + EnvironmentInfra<Config = forge_config::ForgeConfig> +
     }
 
     async fn get_agents(&self) -> anyhow::Result<Vec<Agent>> {
-        let agents = self.ensure_agents_loaded().await?;
-        self.with_override(agents.iter().map(|entry| entry.value().clone()).collect())
-            .await
+        let mut agents = self.all_agents().await?;
+        agents.retain(|agent| agent.parent.is_none());
+        Ok(agents)
+    }
+
+    async fn get_callable_agents(&self, agent: &Agent) -> anyhow::Result<Vec<Agent>> {
+        Ok(agent.callable_agents(self.all_agents().await?))
     }
 
     async fn get_agent_infos(&self) -> anyhow::Result<Vec<AgentInfo>> {
@@ -186,6 +198,10 @@ mod tests {
         Agent::new(AgentId::new(id), ProviderId::ANTHROPIC, ModelId::new(model))
     }
 
+    fn private_agent(model: &str) -> Agent {
+        agent("active/helper", model).parent(AgentId::new("active"))
+    }
+
     #[async_trait::async_trait]
     impl AgentRepository for MockRepository {
         async fn get_agents(&self) -> anyhow::Result<Vec<Agent>> {
@@ -193,6 +209,7 @@ mod tests {
                 agent("active", "own"),
                 agent("other", "own"),
                 agent("plain", "default"),
+                private_agent("default"),
             ])
         }
 
@@ -248,6 +265,46 @@ mod tests {
             assert_eq!(single.as_ref(), Some(agent));
         }
         agents
+    }
+
+    #[tokio::test]
+    async fn test_private_agent_is_found_only_by_its_parent_and_its_full_id() {
+        let fixture = ForgeAgentRegistryService::new(Arc::new(MockRepository));
+        let model = (ProviderId::ANTHROPIC, ModelId::new("chosen"));
+        fixture
+            .set_agent_override(AgentOverride::default().model(model))
+            .await;
+        let callable = async |id: &str| {
+            let agents = fixture.get_callable_agents(&agent(id, "own")).await;
+            let mut agents = agents.unwrap();
+            agents.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+            agents
+        };
+
+        let actual = (
+            agents(&fixture).await,
+            callable("other").await,
+            callable("active").await,
+            fixture
+                .get_agent(&AgentId::new("active/helper"))
+                .await
+                .unwrap(),
+        );
+
+        let shared = vec![
+            agent("active", "own"),
+            agent("other", "own"),
+            agent("plain", "chosen"),
+        ];
+        let mut with_private = shared.clone();
+        with_private.insert(1, private_agent("chosen"));
+        let expected = (
+            shared.clone(),
+            shared,
+            with_private,
+            Some(private_agent("chosen")),
+        );
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

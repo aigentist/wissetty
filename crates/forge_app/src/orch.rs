@@ -31,7 +31,7 @@ pub struct Orchestrator<S> {
     error_tracker: ToolErrorTracker,
     hook: Arc<Hook>,
     config: forge_config::ForgeConfig,
-    is_subagent: bool,
+    subagent_level: u8,
     messages: Option<MessageQueue>,
     thread: Option<AgentThread>,
     detaches_commands: bool,
@@ -54,7 +54,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
             models: Default::default(),
             error_tracker: Default::default(),
             hook: Arc::new(Hook::default()),
-            is_subagent: false,
+            subagent_level: 0,
             messages: None,
             thread: None,
             detaches_commands: false,
@@ -287,12 +287,12 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         let max_requests_per_turn = self.agent.max_requests_per_turn;
         let tool_context = ToolCallContext::new(self.conversation.metrics.clone())
             .sender(self.sender.clone())
-            .can_ask(self.config.ask_user && !self.is_subagent)
-            .can_use_worktree(self.config.agent_worktree && !self.is_subagent)
+            .can_ask(self.config.ask_user && self.subagent_level == 0)
+            .can_use_worktree(self.config.agent_worktree && self.subagent_level == 0)
             .for_conversation(self.conversation.id)
             .messages(self.messages.clone())
             .for_thread(self.thread)
-            .is_subagent(self.is_subagent)
+            .subagent_level(self.subagent_level)
             .detaches_commands(self.detaches_commands);
 
         while !should_yield {
@@ -316,7 +316,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
 
             // Only the main conversation can be forked
             let can_fork = self.config.fork_subagent
-                && !self.is_subagent
+                && self.subagent_level == 0
                 && context.initiator.as_deref() != Some("agent");
             let tool_context = tool_context
                 .clone()
@@ -661,7 +661,7 @@ impl<S: AgentService + EnvironmentInfra<Config = forge_config::ForgeConfig>> Orc
         answer: &str,
         continuations: usize,
     ) -> anyhow::Result<Option<String>> {
-        if self.is_subagent {
+        if self.subagent_level > 0 {
             return Ok(None);
         }
         let outcome = self

@@ -185,7 +185,7 @@ impl Runner {
                     .on_request(compaction_handler.and(DoomLoopDetector::default()))
                     .on_end(PendingTodosHandler::new()),
             ))
-            .is_subagent(setup.is_subagent)
+            .subagent_level(setup.subagent_level)
             .messages(services.messages.clone())
             .sender(tx);
 

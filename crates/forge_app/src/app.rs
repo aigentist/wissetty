@@ -63,7 +63,7 @@ pub(crate) fn build_template_config(config: &ForgeConfig) -> forge_domain::Templ
 pub struct ForgeApp<S> {
     services: Arc<S>,
     tool_registry: ToolRegistry<S>,
-    is_subagent: bool,
+    subagent_level: u8,
 }
 
 impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeApp<S> {
@@ -72,14 +72,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         Self {
             tool_registry: ToolRegistry::new(services.clone()),
             services,
-            is_subagent: false,
+            subagent_level: 0,
         }
     }
 
-    /// Marks that an agent sends the prompt and not the user. The hooks for
-    /// the prompt of the user and for the end of the turn do not run then.
-    pub fn is_subagent(mut self, is_subagent: bool) -> Self {
-        self.is_subagent = is_subagent;
+    /// Sets how many agents are above the one that runs. With 0 the user sends
+    /// the prompt. Otherwise an agent does, and the hooks for the prompt of the
+    /// user and for the end of the turn do not run.
+    pub fn subagent_level(mut self, level: u8) -> Self {
+        self.subagent_level = level;
         self
     }
 
@@ -99,7 +100,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .ok_or_else(|| forge_domain::Error::ConversationNotFound(chat.conversation_id))?;
 
         // Before anything is saved or sent, because a hook can block the prompt
-        let mut warnings = if self.is_subagent {
+        let mut warnings = if self.subagent_level > 0 {
             Vec::new()
         } else {
             submit_prompt(&*services, &conversation, agent_id.clone(), &mut chat.event).await?
@@ -124,6 +125,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .services
             .get_agent(&agent_id)
             .await?
+            .filter(|agent| self.subagent_level > 0 || agent.parent.is_none())
             .ok_or(crate::Error::AgentNotFound(agent_id.clone()))?
             .apply_config(&forge_config);
 
@@ -141,11 +143,14 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let agent = agent.compaction_threshold(selected_model);
 
         // Get system and mcp tool definitions and resolve them for the agent
-        let all_tool_definitions = self.tool_registry.list(selected_model.cloned()).await?;
+        let all_tool_definitions = self
+            .tool_registry
+            .list(&agent, selected_model.cloned())
+            .await?;
         let tool_resolver = ToolResolver::new(all_tool_definitions);
         let mut tool_definitions: Vec<ToolDefinition> =
             tool_resolver.resolve(&agent).into_iter().cloned().collect();
-        if self.is_subagent {
+        if self.subagent_level > 0 {
             let main_only = [ToolKind::AskUser.name(), ToolKind::Worktree.name()];
             tool_definitions.retain(|tool| !main_only.contains(&tool.name));
         }
@@ -297,7 +302,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         .tool_definitions(tool_definitions)
         .models(models)
         .hook(Arc::new(hook))
-        .is_subagent(self.is_subagent)
+        .subagent_level(self.subagent_level)
         .messages(messages)
         .thread(thread)
         .detaches_commands(detaches_commands);
@@ -463,8 +468,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         Ok((agent, models))
     }
 
-    pub async fn list_tools(&self) -> Result<ToolsOverview> {
-        self.tool_registry.tools_overview().await
+    /// Returns all tools by their origin, as an agent gets them.
+    ///
+    /// # Arguments
+    /// * `agent_id` - The agent, or nothing for the active one
+    ///
+    /// # Errors
+    /// Returns an error if the tools, agents or settings can't be read.
+    pub async fn list_tools(&self, agent_id: Option<AgentId>) -> Result<ToolsOverview> {
+        self.tool_registry.tools_overview(agent_id).await
     }
 
     /// Gets available models for the default provider with automatic credential
@@ -646,7 +658,7 @@ mod tests {
 
     /// Checks that a file added after the first prompt does not change what
     /// the second request repeats.
-    async fn check_start_of_next_request(is_subagent: bool) {
+    async fn check_start_of_next_request(subagent_level: u8) {
         let conversation = Conversation::generate().title("test".to_string());
         let parts = services(&conversation)
             .replies("first", [answer("one")])
@@ -656,7 +668,7 @@ mod tests {
 
         for prompt in ["first", "second"] {
             ForgeApp::new(Arc::new(fixture.clone()))
-                .is_subagent(is_subagent)
+                .subagent_level(subagent_level)
                 .chat(
                     AgentId::WISSETTY,
                     ChatRequest::new(Event::new(prompt), conversation.id),
@@ -678,13 +690,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_user_cannot_start_a_private_agent() {
+        let conversation = Conversation::generate().title("test".to_string());
+        let parent = AgentId::new("review");
+        let id = Agent::private_id(&parent, &AgentId::new("helper"));
+        let agent = Agent::new(
+            id.clone(),
+            ProviderId::ANTHROPIC,
+            ModelId::new("test-model"),
+        )
+        .parent(parent);
+        let fixture = TestServices::new(services(&conversation).agents(vec![agent]));
+
+        let actual = ForgeApp::new(Arc::new(fixture))
+            .chat(
+                id.clone(),
+                ChatRequest::new(Event::new("first"), conversation.id),
+            )
+            .await
+            .err()
+            .map(|error| error.to_string());
+
+        let expected = Some(crate::Error::AgentNotFound(id).to_string());
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_new_file_keeps_the_start_of_the_next_request() {
-        check_start_of_next_request(false).await;
+        check_start_of_next_request(0).await;
     }
 
     #[tokio::test]
     async fn test_new_file_keeps_the_start_of_the_next_request_of_a_subagent() {
-        check_start_of_next_request(true).await;
+        check_start_of_next_request(1).await;
     }
 
     #[tokio::test]

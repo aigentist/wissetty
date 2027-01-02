@@ -641,8 +641,19 @@ pub trait AgentRegistry: Send + Sync {
     /// Set the active agent ID
     async fn set_active_agent_id(&self, agent_id: AgentId) -> anyhow::Result<()>;
 
-    /// Get all agents from the registry store
+    /// Get all shared agents from the registry store. Agents that only their
+    /// parent can call are left out.
     async fn get_agents(&self) -> anyhow::Result<Vec<forge_domain::Agent>>;
+
+    /// Get the agents that an agent can call, including its private ones
+    ///
+    /// # Arguments
+    ///
+    /// * `agent` - The agent that calls the others
+    async fn get_callable_agents(
+        &self,
+        agent: &forge_domain::Agent,
+    ) -> anyhow::Result<Vec<forge_domain::Agent>>;
 
     /// Get lightweight metadata for all agents without requiring a configured
     /// provider or model
@@ -665,7 +676,7 @@ pub trait AgentRegistry: Send + Sync {
         builtin: bool,
     ) -> anyhow::Result<Option<String>>;
 
-    /// Get agent by ID (from registry store)
+    /// Get agent by ID (from registry store), also a private one by its full ID
     async fn get_agent(&self, agent_id: &AgentId) -> anyhow::Result<Option<forge_domain::Agent>>;
 
     /// Reload agents by invalidating the cache
@@ -1274,6 +1285,13 @@ impl<I: Services> AgentRegistry for I {
 
     async fn get_agents(&self) -> anyhow::Result<Vec<forge_domain::Agent>> {
         self.agent_registry().get_agents().await
+    }
+
+    async fn get_callable_agents(
+        &self,
+        agent: &forge_domain::Agent,
+    ) -> anyhow::Result<Vec<forge_domain::Agent>> {
+        self.agent_registry().get_callable_agents(agent).await
     }
 
     async fn get_agent_infos(&self) -> anyhow::Result<Vec<forge_domain::AgentInfo>> {

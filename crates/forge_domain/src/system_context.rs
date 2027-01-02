@@ -167,8 +167,8 @@ pub struct SystemContext {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extensions: Option<Extension>,
 
-    /// List of available agents for task delegation
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// List of available agents for task delegation. An empty list is kept,
+    /// because the templates are strict about missing values.
     pub agents: Vec<Agent>,
 
     /// Template configuration for tool descriptions

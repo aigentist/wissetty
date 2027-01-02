@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::path::PathBuf;
 
 use derive_more::derive::Display;
 use derive_setters::Setters;
@@ -8,8 +9,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use strum_macros::{Display as StrumDisplay, EnumString};
 
 use crate::{
-    Compact, Error, EventContext, MaxTokens, Model, ModelId, ProviderId, Result, SystemContext,
-    Temperature, Template, ToolDefinition, ToolName, TopK, TopP,
+    Compact, Error, EventContext, MaxTokens, Model, ModelId, ProviderId, Result, Skill,
+    SystemContext, Temperature, Template, ToolDefinition, ToolName, TopK, TopP,
 };
 
 /// Identifier the default agent had before the rename. Saved conversations,
@@ -184,6 +185,18 @@ pub struct Agent {
 
     /// Maximum number of requests that can be made in a single turn
     pub max_requests_per_turn: Option<usize>,
+
+    /// Names of the shared skills that the agent can use, or nothing for all
+    pub skills: Option<Vec<String>>,
+
+    /// Shared agents that the agent can call, or nothing for all
+    pub agents: Option<Vec<AgentId>>,
+
+    /// The only agent that can call this one, or nothing for a shared agent
+    pub parent: Option<AgentId>,
+
+    /// Directory with the skills that only this agent can use
+    pub skills_dir: Option<PathBuf>,
 }
 
 /// Lightweight metadata about an agent, used for listing without requiring a
@@ -225,7 +238,82 @@ impl Agent {
             max_tool_failure_per_turn: Default::default(),
             max_requests_per_turn: Default::default(),
             path: Default::default(),
+            skills: Default::default(),
+            agents: Default::default(),
+            parent: Default::default(),
+            skills_dir: Default::default(),
         }
+    }
+
+    /// Returns the ID of an agent that only its parent can call. It contains
+    /// the parent, so that agents of different parents can have the same name.
+    ///
+    /// # Arguments
+    ///
+    /// * `parent` - The agent that the private agent belongs to
+    /// * `name` - Name by which the parent calls it
+    pub fn private_id(parent: &AgentId, name: &AgentId) -> AgentId {
+        AgentId::new(format!("{parent}/{name}"))
+    }
+
+    /// Returns the name by which other agents call this agent. It differs from
+    /// the ID only for a private agent.
+    pub fn name(&self) -> &str {
+        let id = self.id.as_str();
+        self.parent
+            .as_ref()
+            .and_then(|parent| id.strip_prefix(parent.as_str())?.strip_prefix('/'))
+            .unwrap_or(id)
+    }
+
+    /// Selects the agents that this agent can call: its private agents, and
+    /// the shared ones that its field `agents` allows. A private agent hides a
+    /// shared one of the same name.
+    ///
+    /// # Arguments
+    ///
+    /// * `agents` - All agents, including the private ones of every agent
+    pub fn callable_agents(&self, agents: Vec<Agent>) -> Vec<Agent> {
+        let (own, others): (Vec<_>, Vec<_>) = agents
+            .into_iter()
+            .partition(|agent| agent.parent.as_ref() == Some(&self.id));
+        let shared = others
+            .into_iter()
+            .filter(|agent| {
+                agent.parent.is_none()
+                    && self
+                        .agents
+                        .as_ref()
+                        .is_none_or(|allowed| allowed.contains(&agent.id))
+                    && !own.iter().any(|own| own.name() == agent.name())
+            })
+            .collect::<Vec<_>>();
+        own.into_iter().chain(shared).collect()
+    }
+
+    /// Selects the skills that this agent can use: its own ones, and the
+    /// shared ones that its field `skills` allows. An own skill replaces a
+    /// shared one of the same name.
+    ///
+    /// # Arguments
+    ///
+    /// * `shared` - The skills that all agents share
+    /// * `own` - The skills from the directory of this agent
+    pub fn available_skills(&self, shared: Vec<Skill>, own: Vec<Skill>) -> Vec<Skill> {
+        let mut skills = shared
+            .into_iter()
+            .filter(|skill| {
+                self.skills
+                    .as_ref()
+                    .is_none_or(|allowed| allowed.contains(&skill.name))
+                    && !own.iter().any(|own| own.name == skill.name)
+            })
+            .collect::<Vec<_>>();
+        if !own.is_empty() {
+            skills.extend(own);
+            skills.sort_by(|a, b| a.name.cmp(&b.name));
+        }
+        skills
     }
 
     /// Creates a ToolDefinition from this agent
@@ -237,7 +325,7 @@ impl Agent {
         if self.description.is_none() || self.description.as_ref().is_none_or(|d| d.is_empty()) {
             return Err(Error::MissingAgentDescription(self.id.clone()));
         }
-        Ok(ToolDefinition::new(self.id.as_str().to_string())
+        Ok(ToolDefinition::new(self.name().to_string())
             .description(self.description.clone().unwrap()))
     }
 
@@ -294,8 +382,8 @@ impl Agent {
 
 impl From<Agent> for ToolDefinition {
     fn from(value: Agent) -> Self {
+        let name = ToolName::new(value.name());
         let description = value.description.unwrap_or_default();
-        let name = ToolName::new(value.id);
         ToolDefinition {
             name,
             description,
@@ -324,6 +412,98 @@ mod tests {
             supports_reasoning_off: false,
             input_modalities: vec![InputModality::Text],
         }
+    }
+
+    fn agent_fixture(id: &str) -> Agent {
+        Agent::new(id, ProviderId::OPENAI, ModelId::new("model"))
+    }
+
+    fn private_fixture(parent: &str, name: &str) -> Agent {
+        let parent = AgentId::new(parent);
+        let id = Agent::private_id(&parent, &AgentId::new(name));
+        Agent::new(id, ProviderId::OPENAI, ModelId::new("model")).parent(parent)
+    }
+
+    #[test]
+    fn test_callable_agents_follow_the_field_and_the_parent() {
+        let fixture = vec![
+            agent_fixture("sage"),
+            agent_fixture("tester"),
+            private_fixture("review", "tester"),
+            private_fixture("review", "reviewer"),
+            private_fixture("code", "helper"),
+        ];
+        let callable = |agent: Agent| {
+            agent
+                .callable_agents(fixture.clone())
+                .into_iter()
+                .map(|agent| (agent.id.to_string(), agent.name().to_string()))
+                .collect::<Vec<_>>()
+        };
+
+        let actual = [
+            callable(agent_fixture("plan")),
+            callable(agent_fixture("plan").agents(Vec::<AgentId>::new())),
+            callable(agent_fixture("plan").agents(vec![AgentId::SAGE])),
+            callable(agent_fixture("review")),
+            callable(agent_fixture("review").agents(Vec::<AgentId>::new())),
+            callable(private_fixture("review", "reviewer")),
+        ];
+
+        let pairs = |pairs: &[(&str, &str)]| {
+            pairs
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect::<Vec<_>>()
+        };
+        let own = [("review/tester", "tester"), ("review/reviewer", "reviewer")];
+        let expected = [
+            pairs(&[("sage", "sage"), ("tester", "tester")]),
+            pairs(&[]),
+            pairs(&[("sage", "sage")]),
+            pairs(&[own[0], own[1], ("sage", "sage")]),
+            pairs(&own),
+            pairs(&[("sage", "sage"), ("tester", "tester")]),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_available_skills_follow_the_field_and_the_own_directory() {
+        let skill = |name: &str, prompt: &str| Skill::new(name, prompt, "");
+        let shared = vec![skill("lint", "shared"), skill("security", "shared")];
+        let own = vec![skill("security", "own"), skill("audit", "own")];
+        let fixture = agent_fixture("review");
+
+        let actual = [
+            fixture.available_skills(shared.clone(), vec![]),
+            fixture
+                .clone()
+                .skills(Vec::<String>::new())
+                .available_skills(shared.clone(), vec![]),
+            fixture
+                .clone()
+                .skills(vec!["lint".to_string()])
+                .available_skills(shared.clone(), vec![]),
+            fixture.available_skills(shared.clone(), own.clone()),
+            fixture
+                .clone()
+                .skills(Vec::<String>::new())
+                .available_skills(shared.clone(), own),
+        ];
+
+        let expected = [
+            shared.clone(),
+            vec![],
+            vec![skill("lint", "shared")],
+            vec![
+                skill("audit", "own"),
+                skill("lint", "shared"),
+                skill("security", "own"),
+            ],
+            vec![skill("audit", "own"), skill("security", "own")],
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

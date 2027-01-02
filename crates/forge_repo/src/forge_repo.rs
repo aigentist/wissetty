@@ -467,6 +467,10 @@ where
         self.infra.list_directory_entries(directory).await
     }
 
+    async fn list_subdirectories(&self, directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
+        self.infra.list_subdirectories(directory).await
+    }
+
     async fn read_directory_files(
         &self,
         directory: &Path,
@@ -607,8 +611,14 @@ where
 }
 
 #[async_trait::async_trait]
-impl<F: FileInfoInfra + EnvironmentInfra<Config = ForgeConfig> + DirectoryReaderInfra + Send + Sync>
-    AgentRepository for ForgeRepo<F>
+impl<
+    F: FileInfoInfra
+        + FileReaderInfra
+        + EnvironmentInfra<Config = ForgeConfig>
+        + DirectoryReaderInfra
+        + Send
+        + Sync,
+> AgentRepository for ForgeRepo<F>
 {
     async fn get_agents(&self) -> anyhow::Result<Vec<forge_domain::Agent>> {
         self.agent_repository.get_agents().await

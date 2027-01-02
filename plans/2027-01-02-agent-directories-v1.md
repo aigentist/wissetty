@@ -12,16 +12,16 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 
 ## Status
 
-- Done: nothing yet
-- Next: task 1
+- Done: tasks 1 to 4, 6 and 7
+- Next: task 5
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Add the data to the domain.
+- [x] 1. Add the data to the domain.
   - `AgentDefinition` (`crates/forge_repo/src/agent_definition.rs`) and `Agent` (`crates/forge_domain/src/agent.rs:126`) get `skills: Option<Vec<String>>` and `agents: Option<Vec<AgentId>>`. `Agent` also gets `parent: Option<AgentId>` and `skills_dir: Option<PathBuf>`, set by the loader and never read from front matter.
   - Test: parsing a file without the fields, with `[]` and with a list.
-- [ ] 2. Load directories in `crates/forge_repo/src/agent.rs:60`. Depends on 1.
+- [x] 2. Load directories in `crates/forge_repo/src/agent.rs:60`. Depends on 1.
   - Each source gives two batches to the loop in line 72: the single files (`init_agent_dir`, line 121), then the directories with `AGENT.md`. So a directory, valid or not, wins over a file with the same ID. An `AGENT.md` that cannot be read is invalid, not skipped.
   - `DirectoryReaderInfra` (`crates/forge_app/src/infra.rs:424`) gets a method that lists subdirectories without the Git ignore rules, because single files are read that way too. It also finds the own skills in task 5.
   - The private agents stay attached to their definition until `resolve_agent_conflicts` (line 159) is done, and become a flat list only then. So a replacement replaces everything.
@@ -29,12 +29,12 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - The `id` in `AGENT.md` must be the name of the directory, otherwise the file is invalid. An invalid one removes earlier definitions with the directory's name; `InvalidDefinition::name()` would return `AGENT`, so the loader passes the name itself.
   - An invalid private agent is reported and left out, and removes nothing else.
   - Tests with `load_project` (line 469): precedence between the sources and within one, replacement as a whole in both directions, invalid `AGENT.md` next to a valid file of the same name, invalid private agent, directory ignored by Git.
-- [ ] 3. Keep private agents out of the shared lists. Depends on 2.
+- [x] 3. Keep private agents out of the shared lists. Depends on 2.
   - `get_agents`, `get_agent_infos` and `get_agent_source` of `crates/forge_services/src/agent_registry.rs:131` return shared agents only. `get_agent` still finds a private one by its internal ID.
   - A new registry method returns the agents that a given agent can call: its own ones, then the shared ones that `agents` allows. An own agent hides a shared one of the same name.
   - A conversation that the user starts with a private agent ends with the existing `AgentNotFound` error.
   - Test: lists, lookup and callable agents for no field, `[]`, a list and a hidden name.
-- [ ] 4. Use the callable agents everywhere. Depends on 3.
+- [x] 4. Use the callable agents everywhere. Depends on 3.
   - `ToolRegistry::overview` (`crates/forge_app/src/tool_registry.rs:589`) takes the agent and uses them for the description of `task` and for the agent tools. The model sees the short name of a private agent. The `tools` that the description prints for an agent leave out the names of its private agents.
   - `call_inner` (line 333) resolves the name for the calling agent before it looks at a session, for `task` and for an agent called as a tool. A name outside the list gives a new error that names the available agents. Forks keep their own check.
   - Remove the cache `tool_agents` (`crates/forge_app/src/agent_executor.rs:246`): it is the same for all agents.
@@ -45,10 +45,10 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - `SkillRepository` (`crates/forge_domain/src/repo.rs:173`) gets a method that loads the skills of one directory, with the reading part of `load_skills_from_dir`.
   - `SkillFetchService` (`crates/forge_app/src/services.rs:756`) takes the agent in `list_skills` and `fetch_skill`. Shared skills are filtered by `skills`, and own ones replace shared ones of the same name. Callers: `system_prompt.rs:113` and `tool_executor.rs:532`.
   - Tests: list and fetch for no field, `[]`, a list and an own skill; a skill outside the list gives the existing "not found" error; the prompts of two agents differ.
-- [ ] 6. Bind a subagent session to its agent. Depends on 4.
+- [x] 6. Bind a subagent session to its agent. Depends on 4.
   - `Metrics` (`crates/forge_domain/src/session_metrics.rs`) and its record (`crates/forge_repo/src/conversation/conversation_record.rs:936`) get an optional agent ID, like `worktree`. `AgentExecutor::execute` (`agent_executor.rs:275`) sets the internal ID for a new session and refuses to resume it with another agent. A session without the value resumes as before.
   - Tests: same agent, other agent, old record without the value, save and load.
-- [ ] 7. Limit the nesting to 3 levels below the main agent. Depends on 4.
+- [x] 7. Limit the nesting to 3 levels below the main agent. Depends on 4.
   - Replace `is_subagent: bool` in `ForgeApp` (`crates/forge_app/src/app.rs:66`), the orchestrator and `ToolCallContext` with a level; `execute` and `fork` start the next level and return an error beyond 3. The level belongs to the run, not to the session, and does not change the tool list.
   - Tests: level 3 runs, level 4 is refused, a fork counts.
 - [ ] 8. Document it. Depends on 2 to 7.
