@@ -118,6 +118,10 @@ function _wissetty_action_permissions { _wissetty_exec list, permission }
 function _wissetty_action_permissions_edit { _wissetty_exec permission, edit }
 function _wissetty_action_permissions_remove { _wissetty_exec permission, remove }
 function _wissetty_action_experiments { _wissetty_exec experiments }
+function _wissetty_action_restricted([string]$Text) {
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    _wissetty_exec (@('restricted') + $words)
+}
 function _wissetty_switch_conversation([string]$Id) {
     if ($ConversationId -and $ConversationId -cne $Id) { $script:PreviousConversationId = $ConversationId }
     $script:ConversationId = $Id
@@ -724,6 +728,7 @@ function _wissetty_dispatch([string]$Line) {
         '^(mcp-toggle)$' { _wissetty_action_mcp_toggle }
         '^(worktree)$' { _wissetty_action_worktree $text }
         '^(experiments)$' { _wissetty_action_experiments }
+        '^(restricted)$' { _wissetty_action_restricted $text }
         '^(edit|ed)$' { _wissetty_action_editor $text }
         '^(commit)$' { _wissetty_action_commit $text }
         '^(commit-preview)$' { _wissetty_action_commit_preview $text }

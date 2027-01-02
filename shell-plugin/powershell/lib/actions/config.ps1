@@ -92,3 +92,8 @@ function _wissetty_action_permissions { _wissetty_exec list, permission }
 function _wissetty_action_permissions_edit { _wissetty_exec permission, edit }
 function _wissetty_action_permissions_remove { _wissetty_exec permission, remove }
 function _wissetty_action_experiments { _wissetty_exec experiments }
+
+function _wissetty_action_restricted([string]$Text) {
+    $words = @($Text -split '\s+' | Where-Object { $_ })
+    _wissetty_exec (@('restricted') + $words)
+}

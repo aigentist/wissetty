@@ -42,7 +42,7 @@ use crate::agent_panel::AgentPanel;
 use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
     Cli, CmdCommand, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
-    PermissionCommand, SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
+    PermissionCommand, SelectCommand, ShellCommandGroup, Switch, TopLevelCommand, WorktreeCommand,
 };
 use crate::clipboard::CopyOutcome;
 use crate::command_lines::CommandLines;
@@ -1244,6 +1244,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
             TopLevelCommand::Experiments => {
                 self.on_experiments().await?;
+                return Ok(());
+            }
+            TopLevelCommand::Restricted { state } => {
+                self.on_restricted(state, false).await?;
                 return Ok(());
             }
             // The agent and the editor setup run before this interface starts
@@ -2606,6 +2610,54 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
     }
 
+    /// Turns restricted mode on or off, or toggles it without a state. It is
+    /// saved and applies from the next tool call. Only a session can keep it
+    /// when an environment variable says something else.
+    async fn on_restricted(
+        &mut self,
+        state: Option<Switch>,
+        is_session: bool,
+    ) -> anyhow::Result<()> {
+        let on = state.map_or(!self.config.restricted, |state| state == Switch::On);
+        self.api
+            .update_config(vec![ConfigOperation::SetRestricted(on)])
+            .await?;
+        self.config.restricted = on;
+
+        let from_env = ConfigReader::default()
+            .read_defaults()
+            .read_env()
+            .build()?
+            .restricted;
+        let variable = ConfigReader::setting_env_var("restricted").filter(|_| from_env != on);
+        let other = if from_env { "on" } else { "off" };
+        if let Some(name) = variable.as_ref().filter(|_| !is_session) {
+            self.writeln_title(TitleFormat::warning(format!(
+                "Restricted mode stays {other} here, because {name} takes precedence. Your choice is saved and applies where the variable is not set."
+            )))?;
+            return Ok(());
+        }
+
+        if on {
+            let env = self.api.environment();
+            self.writeln_title(TitleFormat::info(format!(
+                "Restricted mode is on. {} decides what is allowed; without that file, the agent may only read without asking.",
+                format_path_for_display(&env, &env.permissions_path())
+            )))?;
+        } else {
+            self.writeln_title(TitleFormat::warning(
+                "Restricted mode is off. The agent no longer asks before it changes files or runs commands.",
+            ))?;
+        }
+
+        if let Some(name) = variable {
+            self.writeln_title(TitleFormat::info(format!(
+                "This applies to this session. At the next start, {name} turns it {other} again."
+            )))?;
+        }
+        Ok(())
+    }
+
     /// Lists files and directories in the current workspace.
     ///
     /// Uses the same `Walker::max_all()` configuration as the REPL file picker
@@ -3474,6 +3526,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
             AppCommand::Experiments => {
                 self.on_experiments().await?;
+            }
+            AppCommand::Restricted { state } => {
+                self.on_restricted(state, true).await?;
             }
             AppCommand::ConfigEdit => {
                 self.on_config_edit().await?;

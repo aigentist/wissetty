@@ -219,6 +219,9 @@ _wissetty_dispatch() {
         experiments)
             _wissetty_action_experiments
         ;;
+        restricted)
+            _wissetty_action_restricted "$input_text"
+        ;;
         edit|ed)
             _wissetty_action_editor "$input_text"
         ;;

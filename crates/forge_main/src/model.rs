@@ -9,7 +9,7 @@ use forge_domain::{AgentId, ConversationId, Experiment, UserCommand};
 use strum::{EnumProperty as _, IntoEnumIterator};
 use strum_macros::{EnumIter, EnumProperty};
 
-use crate::cli::WorktreeCommand;
+use crate::cli::{Switch, WorktreeCommand};
 use crate::info::Info;
 
 /// Starts the description of every custom command, and only of those.
@@ -231,6 +231,7 @@ impl ForgeCommandManager {
                 | "hooks"
                 | "hooks-edit"
                 | "experiments"
+                | "restricted"
                 | "edit"
                 | "ed"
                 | "commit-preview"
@@ -444,8 +445,11 @@ impl ForgeCommandManager {
                     ));
                 }
 
-                // Handle custom workflow commands
-                if let Some(command) = self.find(command_name) {
+                // Handle custom workflow commands. A wrong value must not
+                // start one that is named like the switch of a safeguard.
+                if command_name != "restricted"
+                    && let Some(command) = self.find(command_name)
+                {
                     if command.is_custom() {
                         let text = trimmed.strip_prefix(first).unwrap_or_default();
                         let prompt = command.value.unwrap_or_default();
@@ -649,6 +653,16 @@ pub enum AppCommand {
     /// This can be triggered with the '/experiments' command.
     #[strum(props(usage = "Turn experimental features on or off"))]
     Experiments,
+
+    /// Turn restricted mode on or off, for this session and the next ones.
+    /// This can be triggered with the '/restricted' command.
+    #[strum(props(
+        usage = "Turn restricted mode on or off, in which the agent asks first. Format: :restricted [on|off]"
+    ))]
+    Restricted {
+        /// The new state (optional — toggles if absent)
+        state: Option<Switch>,
+    },
 
     /// Open an external editor to write a prompt.
     /// This can be triggered with the '/edit' command (alias: ed).
@@ -965,6 +979,7 @@ impl AppCommand {
             AppCommand::McpToggle => "mcp-toggle",
             AppCommand::Worktree { .. } => "worktree",
             AppCommand::Experiments => "experiments",
+            AppCommand::Restricted { .. } => "restricted",
             AppCommand::Edit { .. } => "edit",
             AppCommand::CommitPreview => "commit-preview",
             AppCommand::Suggest { .. } => "suggest",
@@ -2194,6 +2209,29 @@ mod tests {
         let actual = fixture.parse("/mcp").unwrap();
 
         let expected = AppCommand::Custom(UserCommand::new("mcp", Template::new("Do it"), vec![]));
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_custom_command_does_not_shadow_restricted() {
+        let fixture = ForgeCommandManager::default();
+        fixture.register_all(vec![forge_domain::Command {
+            name: "restricted".to_string(),
+            description: "Mine".to_string(),
+            prompt: Some("Do it".to_string()),
+        }]);
+
+        let actual = (
+            ["/restricted", ":restricted on", "/restricted off"]
+                .map(|line| fixture.parse(line).unwrap()),
+            [":restricted foo", "/restricted on off"].map(|line| fixture.parse(line).is_err()),
+        );
+
+        let expected = (
+            [None, Some(Switch::On), Some(Switch::Off)]
+                .map(|state| AppCommand::Restricted { state }),
+            [true, true],
+        );
         assert_eq!(actual, expected);
     }
 

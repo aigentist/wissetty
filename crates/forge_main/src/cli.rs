@@ -187,6 +187,12 @@ pub enum TopLevelCommand {
     /// Show the experimental features and turn them on or off.
     Experiments,
 
+    /// Turn restricted mode on or off, in which the agent asks first.
+    Restricted {
+        /// The new state. Without it, the command switches to the other one.
+        state: Option<Switch>,
+    },
+
     /// Run as the agent of an editor over the Agent Client Protocol
     /// (experimental).
     Acp(AcpCommandGroup),
@@ -808,6 +814,15 @@ pub enum WorktreeCommand {
     Leave,
     /// Remove the worktree and keep its branch.
     Remove,
+}
+
+/// State that a command sets explicitly instead of toggling it.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Turn it on.
+    On,
+    /// Turn it off.
+    Off,
 }
 
 /// Command group for conversation management.

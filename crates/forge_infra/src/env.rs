@@ -140,12 +140,21 @@ impl EnvironmentInfra for ForgeEnvironmentInfra {
 
         debug!(?ops, "applying app config operations");
 
+        let restricted = ops.iter().rev().find_map(|op| match op {
+            ConfigOperation::SetRestricted(on) => Some(*on),
+            _ => None,
+        });
         for op in ops {
             apply_config_op(&mut fc, op);
         }
 
         fc.write()?;
         debug!("written config file");
+
+        // Only now, so the session keeps its state when saving fails
+        if let Some(on) = restricted {
+            ConfigReader::choose_restricted(on);
+        }
 
         // Reset cache so next get_config() re-reads the updated values from
         // disk
@@ -244,9 +253,15 @@ mod tests {
 
     #[test]
     fn test_apply_config_op_set_restricted() {
-        let mut actual = ForgeConfig::default();
-        apply_config_op(&mut actual, ConfigOperation::SetRestricted(true));
-        let expected = ForgeConfig::default().restricted(true);
+        let mut fixture = ForgeConfig::default().ask_user(true);
+
+        apply_config_op(&mut fixture, ConfigOperation::SetRestricted(true));
+        let on = fixture.clone();
+        apply_config_op(&mut fixture, ConfigOperation::SetRestricted(false));
+
+        let actual = [on, fixture];
+        let expected = [true, false]
+            .map(|restricted| ForgeConfig::default().ask_user(true).restricted(restricted));
         assert_eq!(actual, expected);
     }
 

@@ -415,6 +415,7 @@ impl ForgeConfig {
             .read_defaults()
             .read_global()
             .read_env()
+            .read_choice()
             .build()
     }
 

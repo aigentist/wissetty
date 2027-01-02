@@ -104,6 +104,7 @@ function _wissetty_dispatch([string]$Line) {
         '^(mcp-toggle)$' { _wissetty_action_mcp_toggle }
         '^(worktree)$' { _wissetty_action_worktree $text }
         '^(experiments)$' { _wissetty_action_experiments }
+        '^(restricted)$' { _wissetty_action_restricted $text }
         '^(edit|ed)$' { _wissetty_action_editor $text }
         '^(commit)$' { _wissetty_action_commit $text }
         '^(commit-preview)$' { _wissetty_action_commit_preview $text }

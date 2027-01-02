@@ -31,7 +31,8 @@ pub enum ConfigOperation {
     SetReasoningEffort(Effort),
     /// Turn an experiment on (`true`) or off (`false`).
     SetExperiment(Experiment, bool),
-    /// Turn restricted mode on (`true`) or off (`false`).
+    /// Turn restricted mode on (`true`) or off (`false`). In this process it
+    /// also takes precedence over the environment variables.
     SetRestricted(bool),
 }
 
