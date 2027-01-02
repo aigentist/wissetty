@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use forge_app::UserInfra;
-use forge_select::{ForgeWidget, Screen, TerminalUser};
+use forge_domain::{PermissionQuestion, PolicyPermission};
+use forge_select::{ForgeWidget, ProgramStatus, QuestionKind, Screen, TerminalUser};
+use strum::IntoEnumIterator;
 use tokio::sync::Mutex;
 
 pub struct ForgeInquire {
@@ -23,7 +25,7 @@ impl ForgeInquire {
         Self { active: Default::default() }
     }
 
-    async fn prompt<T, F>(&self, f: F) -> Result<Option<T>>
+    async fn prompt<T, F>(&self, kind: QuestionKind, f: F) -> Result<Option<T>>
     where
         F: FnOnce() -> Result<Option<T>> + Send + 'static,
         T: Send + 'static,
@@ -35,9 +37,29 @@ impl ForgeInquire {
             // cancelled, the prompt stays on the screen until it is answered.
             let _guards = (terminal_user, active);
             let _question = Screen::shared().open_question();
+            let _status = ProgramStatus::shared().open_question(kind);
             f()
         })
         .await?
+    }
+
+    async fn select<T: Clone + std::fmt::Display + Send + 'static>(
+        &self,
+        kind: QuestionKind,
+        message: &str,
+        options: Vec<T>,
+    ) -> Result<Option<T>> {
+        if options.is_empty() {
+            return Ok(None);
+        }
+
+        let message = message.to_string();
+        self.prompt(kind, move || {
+            ForgeWidget::select(&message, options)
+                .with_preview_if_cut()
+                .prompt()
+        })
+        .await
     }
 }
 
@@ -52,8 +74,10 @@ impl UserInfra for ForgeInquire {
 
     async fn prompt_question(&self, question: &str) -> Result<Option<String>> {
         let question = question.to_string();
-        self.prompt(move || ForgeWidget::input(&question).allow_empty(true).prompt())
-            .await
+        self.prompt(QuestionKind::Question, move || {
+            ForgeWidget::input(&question).allow_empty(true).prompt()
+        })
+        .await
     }
 
     async fn select_one<T: Clone + std::fmt::Display + Send + 'static>(
@@ -61,17 +85,16 @@ impl UserInfra for ForgeInquire {
         message: &str,
         options: Vec<T>,
     ) -> Result<Option<T>> {
-        if options.is_empty() {
-            return Ok(None);
-        }
+        self.select(QuestionKind::Question, message, options).await
+    }
 
-        let message = message.to_string();
-        self.prompt(move || {
-            ForgeWidget::select(&message, options)
-                .with_preview_if_cut()
-                .prompt()
-        })
-        .await
+    async fn confirm_permission(
+        &self,
+        question: PermissionQuestion,
+    ) -> Result<Option<PolicyPermission>> {
+        let options = PolicyPermission::iter().collect();
+        self.select(QuestionKind::Permission, &question.message, options)
+            .await
     }
 
     async fn select_one_with_details<T: Clone + std::fmt::Display + Send + 'static>(
@@ -83,7 +106,8 @@ impl UserInfra for ForgeInquire {
         let message = message.to_string();
         let details = details.to_string();
         let last = options.len().saturating_sub(1);
-        self.prompt(move || {
+        // Only hooks and MCP files ask this way whether they are trusted
+        self.prompt(QuestionKind::Permission, move || {
             ForgeWidget::select(&message, options)
                 .with_details(details)
                 .with_starting_cursor(last)
@@ -102,7 +126,7 @@ impl UserInfra for ForgeInquire {
         }
 
         let message = message.to_string();
-        self.prompt(move || {
+        self.prompt(QuestionKind::Question, move || {
             ForgeWidget::multi_select(&message, options)
                 .with_preview_if_cut()
                 .prompt()
@@ -140,8 +164,8 @@ mod tests {
         let events = Arc::new(StdMutex::new(Vec::new()));
 
         let (first, second) = tokio::join!(
-            fixture.prompt(prompt_fixture(&events, "first")),
-            fixture.prompt(prompt_fixture(&events, "second")),
+            fixture.prompt(QuestionKind::Question, prompt_fixture(&events, "first")),
+            fixture.prompt(QuestionKind::Question, prompt_fixture(&events, "second")),
         );
         first.unwrap();
         second.unwrap();
@@ -161,7 +185,7 @@ mod tests {
         let fixture = ForgeInquire::new();
 
         let actual = fixture
-            .prompt(|| {
+            .prompt(QuestionKind::Question, || {
                 let mut output = String::new();
                 Screen::shared().draw_spinner(
                     false,
@@ -184,12 +208,12 @@ mod tests {
 
         let first = tokio::time::timeout(
             Duration::from_millis(10),
-            fixture.prompt(prompt_fixture(&events, "first")),
+            fixture.prompt(QuestionKind::Question, prompt_fixture(&events, "first")),
         )
         .await;
         assert!(first.is_err());
         fixture
-            .prompt(prompt_fixture(&events, "second"))
+            .prompt(QuestionKind::Question, prompt_fixture(&events, "second"))
             .await
             .unwrap();
 

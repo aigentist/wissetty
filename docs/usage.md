@@ -178,6 +178,24 @@ While the agent works, a line below the waiting animation shows what it uses, al
 - At 100% the compaction runs before the next request. It can still wait, if it would free too little.
 - In a narrow terminal parts are left out, first the directory, the branch, the model, the average per agent and the speed, last the subagents. Unknown values are left out too.
 
+## Status in the terminal
+
+Some terminals can show what the program in each tab or pane is doing. Wissetty tells them the state of its turn with the [Program Status Protocol](https://www.superlogical.com/rex/docs/1.0/build/program-status), so you see which session waits for you:
+
+| State | Meaning |
+| --- | --- |
+| `working` | The agent works |
+| `blocked` | It waits for a permission or for the answer to a question |
+| `done` | The turn has ended |
+| `error` | The turn has failed |
+| `idle` | You have interrupted the turn |
+
+When you close the interactive mode or the line for follow-up prompts, the state is removed. After `:` in the shell or `wissetty -p`, `done` or `error` stays.
+
+- Kitty 0.50 and tmux 3.9 support it. Ghostty 1.4 accepts the states, but shows nothing yet. Kitty shows them in the tab title with `{tab.program_status}` in `tab_title_template`.
+- There is nothing to turn on. Wissetty asks the terminal before the first turn and sends nothing else if it does not answer. If you have already typed something by then, it asks before the next turn.
+- It does not work on Windows, and not when the output goes through a pipe. Commands without a turn, such as `wissetty commit`, have no state.
+
 ## Attach files and images
 
 Write `@[path]` in a prompt to include a file. Paths are relative to the current directory or absolute:
