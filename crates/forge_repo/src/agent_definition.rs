@@ -136,21 +136,30 @@ pub(crate) struct AgentDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_requests_per_turn: Option<usize>,
 
-    /// Names of the shared skills that the agent can use. Without this field
-    /// it can use all of them.
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Names of the shared skills that the agent can use, from [`AgentLimits`]
+    #[serde(skip)]
     pub skills: Option<Vec<String>>,
 
-    /// IDs of the agents that the agent can call. Without this field it can
-    /// call all of them.
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// IDs of the agents that the agent can call, from [`AgentLimits`]
+    #[serde(skip)]
     pub agents: Option<Vec<AgentId>>,
 
     /// Directory with the skills of this agent
     #[serde(skip)]
     pub skills_dir: Option<PathBuf>,
+}
+
+/// Fields of an agent file that only the experiment `agent_environments` reads,
+/// so that without it even invalid values are ignored like unknown fields
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct AgentLimits {
+    /// Names of the shared skills that the agent can use. Without this field
+    /// it can use all of them.
+    pub skills: Option<Vec<String>>,
+
+    /// IDs of the agents that the agent can call. Without this field it can
+    /// call all of them.
+    pub agents: Option<Vec<AgentId>>,
 }
 
 impl AgentDefinition {

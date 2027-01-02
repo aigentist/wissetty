@@ -166,15 +166,13 @@ Keeps the task list of the session. `todo_write` takes `todos`, a list of `{cont
 
 Hands work to another agent, which runs in its own context and returns its result. Parameters: `tasks`, a list of task descriptions that run in parallel, `agent_id`, the agent to use, and `session_id` to continue a previous session of that agent.
 
-The result of each task ends with the `session_id` of the agent that did it. With this ID the calling agent can send a follow-up question or a correction to an agent that already knows the topic, instead of starting a new one. This also works in your next prompts of the same conversation, after a [compaction](usage.md#manage-conversations) and for agents that were started by other agents: each agent continues the ones it started itself. An agent can continue a session only with the `agent_id` that it was started with. Sessions from versions before 1.4.0 have no such limit, and you can continue any session yourself with any agent. A session works on one task at a time. A second task for it, or an ID in a wrong format, gives the calling agent an error. An agent that failed or was interrupted does not give its ID.
+The result of each task ends with the `session_id` of the agent that did it. With this ID the calling agent can send a follow-up question or a correction to an agent that already knows the topic, instead of starting a new one. This also works in your next prompts of the same conversation, after a [compaction](usage.md#manage-conversations) and for agents that were started by other agents: each agent continues the ones it started itself. A session works on one task at a time. A second task for it, or an ID in a wrong format, gives the calling agent an error. An agent that failed or was interrupted does not give its ID.
 
 When some of the tasks fail, the agent still gets the results of the others, and for each failed task an error with its cause. It can then repeat only the failed ones. Wissetty does not repeat them itself.
 
-Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool, which takes `tasks` and `session_id` like `task`. The field [`agents`](customization.md#limit-the-skills-and-agents) limits both ways to certain agents. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
+Which agents an agent can call is decided by its `tools` field: the [ID of another agent](customization.md#define-an-agent) listed there becomes a tool, which takes `tasks` and `session_id` like `task`. The built-in `wissetty` agent receives `task` when [`subagents = true`](configuration.md#agent-behaviour) in the configuration.
 
-An agent that was called can call others, at most 3 levels below the main agent. A call beyond that gives the calling agent an error.
-
-With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far. A fork counts as a level too.
+With the experimental [forks](experimental/forks.md), `task` can also start agents that know the conversation so far. The experimental [agent environments](experimental/agent-environments.md) limit which agents an agent can call and how deep they can be nested.
 
 ### Tools of MCP servers
 

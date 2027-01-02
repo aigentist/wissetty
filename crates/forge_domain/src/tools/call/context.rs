@@ -9,7 +9,8 @@ use crate::{
     normalize_tool_name,
 };
 
-/// How deep subagents can be nested below the main agent
+/// How deep subagents can be nested below the main agent with the experiment
+/// `agent_environments`
 pub const MAX_SUBAGENT_LEVEL: u8 = 3;
 
 /// Provides additional context for tool calls.
@@ -91,12 +92,9 @@ impl ToolCallContext {
         is_main_detached || self.detached_thread().is_some()
     }
 
-    /// Returns the level of an agent that this one starts, or nothing when it
-    /// would be nested deeper than [`MAX_SUBAGENT_LEVEL`].
-    pub fn next_subagent_level(&self) -> Option<u8> {
-        self.subagent_level
-            .checked_add(1)
-            .filter(|level| *level <= MAX_SUBAGENT_LEVEL)
+    /// Returns the level of an agent that this one starts.
+    pub fn next_subagent_level(&self) -> u8 {
+        self.subagent_level.saturating_add(1)
     }
 
     /// Returns whether the agent can create and remove its worktree.

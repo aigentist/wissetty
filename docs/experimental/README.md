@@ -24,6 +24,7 @@ Each experiment has its own page with its setting, examples and limits.
 | [Images from the clipboard](paste-image.md) | Alt+V attaches the image of the clipboard to your message | `paste_image` |
 | [Follow-up prompts](follow-up.md) | After a prompt with `:.` you write the next one until you press ESC | `follow_up` |
 | [Summary by the model](model-summary.md) | `/compact` also asks the model for decisions, findings and the next step | `model_summary` |
+| [Agent environments](agent-environments.md) | Agents have their own skills and call only the agents you choose | `agent_environments` |
 
 ## Turn an experiment on or off
 
@@ -43,6 +44,7 @@ Experiments ❯
 ▌ [off]       Images from the clipboard       Alt+V attaches the image of the clipboard to your message
 ▌ [off]       Follow-up prompts               After a prompt with ":." you write the next one until you press ESC
 ▌ [off]       Summary by the model            /compact also asks the model for decisions, findings and the next step
+▌ [off]       Agent environments              Agents have their own skills and call only the agents you choose
 ▌ [built in]  MCP commands                    Always on since 1.4.0
 ```
 

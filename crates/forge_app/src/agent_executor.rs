@@ -239,16 +239,6 @@ fn is_tool_event(message: &ChatResponse) -> bool {
     }
 }
 
-/// Returns the level of an agent that the caller starts.
-///
-/// # Errors
-///
-/// Fails with [`Error::TooManyLevels`] when it would be nested too deep.
-fn next_level(ctx: &ToolCallContext) -> Result<u8, Error> {
-    ctx.next_subagent_level()
-        .ok_or(Error::TooManyLevels { limit: MAX_SUBAGENT_LEVEL })
-}
-
 #[derive(Clone)]
 pub struct AgentExecutor<S> {
     services: Arc<S>,
@@ -257,6 +247,20 @@ pub struct AgentExecutor<S> {
 impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentExecutor<S> {
     pub fn new(services: Arc<S>) -> Self {
         Self { services }
+    }
+
+    /// Returns the level of an agent that the caller starts.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`Error::TooManyLevels`] when it would be nested too deep,
+    /// which only the experiment `agent_environments` limits.
+    fn next_level(&self, ctx: &ToolCallContext) -> anyhow::Result<u8> {
+        let level = ctx.next_subagent_level();
+        if level > MAX_SUBAGENT_LEVEL && self.services.get_config()?.agent_environments {
+            return Err(Error::TooManyLevels { limit: MAX_SUBAGENT_LEVEL }.into());
+        }
+        Ok(level)
     }
 
     /// Finds the agent that another agent calls by this name, also when it is
@@ -270,10 +274,14 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     /// # Errors
     ///
     /// Fails when the agents cannot be read, and with
-    /// [`Error::AgentNotCallable`] when the caller has no such agent.
+    /// [`Error::AgentNotCallable`] when the caller has no such agent. Only the
+    /// experiment `agent_environments` checks this before the start.
     pub async fn callable_agent(&self, caller: &Agent, name: &str) -> anyhow::Result<AgentId> {
-        let agents = caller.callable_agents(self.services.get_agents().await?);
         let wanted = AgentId::new(name);
+        if !self.services.get_config()?.agent_environments {
+            return Ok(wanted);
+        }
+        let agents = caller.callable_agents(self.services.get_agents().await?);
         if agents.iter().any(|agent| agent.id == wanted) {
             return Ok(wanted);
         }
@@ -304,11 +312,12 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         ctx: &ToolCallContext,
         conversation_id: Option<ConversationId>,
     ) -> anyhow::Result<ToolOutput> {
-        let level = next_level(ctx)?;
+        let level = self.next_level(ctx)?;
         send_title(ctx, &agent_id, "Agent", &task).await?;
 
         let id = conversation_id.unwrap_or_else(ConversationId::generate);
         let _running = RunningSession::start(id)?;
+        let binds_sessions = self.services.get_config()?.agent_environments;
         // The subagent works where its caller works
         let worktree = ctx.active_worktree()?;
         // Reuse existing conversation if provided, otherwise create a new one
@@ -321,7 +330,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
                 .ok_or(Error::ConversationNotFound { id: conversation_id })?;
             ensure_resumable(&conversation)?;
             let agent = conversation.metrics.subagent.as_ref();
-            if agent.is_some_and(|agent| *agent != agent_id) {
+            if binds_sessions && agent.is_some_and(|agent| *agent != agent_id) {
                 return Err(Error::SessionOfOtherAgent { id: conversation_id }.into());
             }
             self.services
@@ -340,7 +349,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
                 .title(task.clone())
                 .context(context.clone());
             conversation.metrics.worktree = worktree;
-            conversation.metrics.subagent = Some(agent_id.clone());
+            conversation.metrics.subagent = binds_sessions.then(|| agent_id.clone());
             self.services
                 .conversation_service()
                 .upsert_conversation(conversation.clone())
@@ -409,7 +418,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         ctx: &ToolCallContext,
         source: &Context,
     ) -> anyhow::Result<ToolOutput> {
-        let level = next_level(ctx)?;
+        let level = self.next_level(ctx)?;
         send_title(ctx, &agent.id, "Fork", &task).await?;
 
         let files_accessed = ctx.with_metrics(|metrics| metrics.files_accessed.clone())?;
@@ -606,6 +615,10 @@ mod tests {
             .max_stdout_prefix_lines(10usize)
             .max_stdout_suffix_lines(10usize)
             .max_stdout_line_chars(100usize)
+    }
+
+    fn config_with_environments() -> ForgeConfig {
+        config().agent_environments(true)
     }
 
     /// Services with a main agent, a helper, and an agent that cannot start.
@@ -1461,6 +1474,7 @@ mod tests {
             for start in helper_calls(session) {
                 let fixture = TestServices::new(
                     services()
+                        .config(config_with_environments())
                         .agents(agents.clone())
                         .conversation(conversation.clone())
                         .replies("main prompt", [start, answer("done")]),
@@ -1485,73 +1499,115 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn test_unknown_agent_saves_no_session_with_the_experiment() {
+        let fixture = TestServices::new(
+            services()
+                .config(config_with_environments())
+                .replies("main prompt", [task("helpr", &["look"]), answer("done")]),
+        );
+
+        let (_, results) = run(&fixture, None).await;
+        let actual = (results[0].is_error(), fixture.saved_count());
+
+        let expected = (true, 1);
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
     async fn test_session_is_continued_only_by_its_agent() {
         let owners = [None, Some("helper"), Some("other")];
 
         let mut actual = Vec::new();
-        for owner in owners {
-            let mut conversation = Conversation::generate().title("test".to_string());
-            conversation.metrics.subagent = owner.map(AgentId::new);
-            let id = conversation.id;
-            for start in helper_calls(Some(&id)) {
-                let fixture = TestServices::new(
-                    services_with_agent_tool()
-                        .conversation(conversation.clone())
-                        .replies("main prompt", [start, answer("done")])
-                        .replies("look", [answer("found")]),
-                );
-                let (_, results) = run(&fixture, None).await;
-                let error = Error::SessionOfOtherAgent { id }.to_string();
-                let text = results[0].output.joined_text().unwrap();
-                actual.push((results[0].is_error(), text.contains(&error)));
+        for config in [config_with_environments(), config()] {
+            for owner in owners {
+                let mut conversation = Conversation::generate().title("test".to_string());
+                conversation.metrics.subagent = owner.map(AgentId::new);
+                let id = conversation.id;
+                for start in helper_calls(Some(&id)) {
+                    let fixture = TestServices::new(
+                        services_with_agent_tool()
+                            .config(config.clone())
+                            .conversation(conversation.clone())
+                            .replies("main prompt", [start, answer("done")])
+                            .replies("look", [answer("found")]),
+                    );
+                    let (_, results) = run(&fixture, None).await;
+                    let error = Error::SessionOfOtherAgent { id }.to_string();
+                    let text = results[0].output.joined_text().unwrap();
+                    actual.push((results[0].is_error(), text.contains(&error)));
+                }
             }
         }
 
         let (runs, refused) = ((false, false), (true, true));
-        let expected = vec![runs, runs, runs, runs, refused, refused];
+        let with = [runs, runs, runs, runs, refused, refused];
+        let without = [runs; 6];
+        let expected = [with, without].concat();
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_session_records_its_agent_only_with_the_experiment() {
+        let mut actual = Vec::new();
+        for config in [config_with_environments(), config()] {
+            let fixture = TestServices::new(
+                services()
+                    .config(config)
+                    .replies("main prompt", [task("helper", &["look"]), answer("done")])
+                    .replies("look", [answer("found")]),
+            );
+            let (_, results) = run(&fixture, None).await;
+            let id = results[0].output.session_ids()[0];
+            let session = fixture.find_conversation(&id).await.unwrap().unwrap();
+            actual.push(session.metrics.subagent);
+        }
+
+        let expected = vec![Some(AgentId::new("helper")), None];
         assert_eq!(actual, expected);
     }
 
     #[tokio::test]
     async fn test_agents_are_nested_at_most_three_levels_deep() {
         let first = [task("helper", &["level one"]), fork(&["level one"])];
+        let error = Error::TooManyLevels { limit: 3 }.to_string();
 
-        for start in first {
-            let fixture = TestServices::new(
-                services()
-                    .config(config().fork_subagent(true))
-                    .replies("main prompt", [start, answer("done")])
-                    .replies("level one", [task("helper", &["level two"]), answer("1")])
-                    .replies("level two", [task("helper", &["level three"]), answer("2")])
-                    .replies(
-                        "level three",
-                        [task("helper", &["level four"]), answer("3")],
-                    ),
-            );
+        let mut actual = Vec::new();
+        for config in [config_with_environments(), config()] {
+            for start in first.clone() {
+                let fixture = TestServices::new(
+                    services()
+                        .config(config.clone())
+                        .replies("main prompt", [start, answer("done")])
+                        .replies("level one", [task("helper", &["level two"]), answer("1")])
+                        .replies("level two", [task("helper", &["level three"]), answer("2")])
+                        .replies(
+                            "level three",
+                            [task("helper", &["level four"]), answer("3")],
+                        )
+                        .replies("level four", [answer("4")]),
+                );
 
-            let (_, results) = run(&fixture, None).await;
-            let requests = fixture.requests();
-            let last = requests
-                .iter()
-                .flat_map(|request| &request.messages)
-                .filter_map(|message| match &message.message {
-                    ContextMessage::Tool(result) if result.is_error() => {
-                        result.output.joined_text()
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>();
-            let error = Error::TooManyLevels { limit: 3 }.to_string();
-            let actual = (
-                results[0].is_error(),
-                last.len(),
-                last.iter().all(|text| text.contains(&error)),
-                fixture.saved_count(),
-            );
-
-            let expected = (false, 1, true, 4);
-            assert_eq!(actual, expected, "{last:?}");
+                let (_, results) = run(&fixture, None).await;
+                let errors = fixture
+                    .requests()
+                    .iter()
+                    .flat_map(|request| &request.messages)
+                    .filter_map(|message| match &message.message {
+                        ContextMessage::Tool(result) if result.is_error() => {
+                            result.output.joined_text()
+                        }
+                        _ => None,
+                    })
+                    .map(|text| text.contains(&error))
+                    .collect::<Vec<_>>();
+                actual.push((results[0].is_error(), errors, fixture.saved_count()));
+            }
         }
+
+        let limited = (false, vec![true], 4);
+        let unlimited = (false, vec![], 5);
+        let expected = vec![limited.clone(), limited, unlimited.clone(), unlimited];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test]

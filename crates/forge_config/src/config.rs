@@ -382,6 +382,13 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub model_summary: bool,
 
+    /// Experimental: whether an agent can have a directory with its own skills
+    /// and limits for the skills it uses and the agents it calls. Agents then
+    /// also continue only their own sessions and are nested at most 3 levels
+    /// deep. Defaults to `false`.
+    #[serde(default)]
+    pub agent_environments: bool,
+
     /// Whether the wissetty agent has the `task` tool to delegate work to
     /// other agents. It never has the `sage` tool, with either value.
     #[serde(default)]
@@ -431,6 +438,7 @@ impl ForgeConfig {
             Experiment::PasteImage => self.paste_image,
             Experiment::FollowUp => self.follow_up,
             Experiment::ModelSummary => self.model_summary,
+            Experiment::AgentEnvironments => self.agent_environments,
         }
     }
 
@@ -453,6 +461,7 @@ impl ForgeConfig {
             Experiment::PasteImage => self.paste_image = on,
             Experiment::FollowUp => self.follow_up = on,
             Experiment::ModelSummary => self.model_summary = on,
+            Experiment::AgentEnvironments => self.agent_environments = on,
         }
     }
 

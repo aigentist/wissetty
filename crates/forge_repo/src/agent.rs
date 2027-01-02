@@ -10,7 +10,7 @@ use forge_domain::{AgentId, InvalidDefinition, ModelId, ProviderId, Template, To
 use gray_matter::Matter;
 use gray_matter::engine::YAML;
 
-use crate::agent_definition::AgentDefinition;
+use crate::agent_definition::{AgentDefinition, AgentLimits};
 
 /// Name of the definition in the directory of an agent
 const AGENT_FILE: &str = "AGENT.md";
@@ -148,9 +148,7 @@ impl<
         let mut agents = Vec::new();
         let mut invalid = Vec::new();
         for (path, content) in files {
-            let agent = parse_agent_file(&content)
-                .and_then(|agent| apply_subagent_tool_config(agent, &config));
-            match agent {
+            match parse_definition(&content, &config) {
                 Ok(mut agent) => {
                     // Store the file path
                     agent.path = Some(path.display().to_string());
@@ -168,10 +166,15 @@ impl<
         Ok(AgentBatch { agents, invalid, hidden })
     }
 
-    /// Load the agents that have a directory of their own below `dir`. A
-    /// directory without `AGENT.md` is no agent.
+    /// Load the agents that have a directory of their own below `dir`, which
+    /// needs the experiment `agent_environments`. A directory without
+    /// `AGENT.md` is no agent.
     async fn init_agent_subdirs(&self, dir: &Path) -> anyhow::Result<AgentBatch> {
         let mut batch = AgentBatch::default();
+        let config = self.infra.get_config()?;
+        if !config.agent_environments {
+            return Ok(batch);
+        }
         for agent_dir in self.infra.list_subdirectories(dir).await? {
             let path = agent_dir.join(AGENT_FILE);
             let Some(name) = agent_dir.file_name().and_then(|name| name.to_str()) else {
@@ -183,7 +186,10 @@ impl<
             }
 
             let id = AgentId::new(name);
-            match self.load_agent_subdir(&agent_dir, &path, &id).await {
+            match self
+                .load_agent_subdir(&agent_dir, &path, &id, &config)
+                .await
+            {
                 Ok(agent) => batch.agents.push(agent),
                 Err(error) => {
                     batch.invalid.push(InvalidDefinition::new(path, &error));
@@ -200,8 +206,9 @@ impl<
         agent_dir: &Path,
         path: &Path,
         id: &AgentId,
+        config: &ForgeConfig,
     ) -> anyhow::Result<AgentDefinition> {
-        let agent = parse_agent_file(&self.infra.read_utf8(path).await?)?;
+        let agent = parse_definition(&self.infra.read_utf8(path).await?, config)?;
         // An invalid file can only be matched by the name of its directory, so
         // a valid one has to use the same name
         anyhow::ensure!(
@@ -209,11 +216,9 @@ impl<
             "The id '{}' is not the name of the directory '{id}'",
             agent.id
         );
-        Ok(
-            apply_subagent_tool_config(agent, &self.infra.get_config()?)?
-                .path(path.display().to_string())
-                .skills_dir(agent_dir.join("skills")),
-        )
+        Ok(agent
+            .path(path.display().to_string())
+            .skills_dir(agent_dir.join("skills")))
     }
 }
 
@@ -255,7 +260,7 @@ where
     let mut agents = vec![];
 
     for (name, content) in contents {
-        let agent = apply_subagent_tool_config(parse_agent_file(content.as_ref())?, config)
+        let agent = parse_definition(content.as_ref(), config)
             .with_context(|| format!("Failed to parse agent: {}", name.as_ref()))?;
 
         agents.push(agent);
@@ -287,6 +292,20 @@ fn apply_subagent_tool_config(
     }
 
     Ok(agent)
+}
+
+/// Parse the definition of an agent and apply the configuration to it
+fn parse_definition(content: &str, config: &ForgeConfig) -> Result<AgentDefinition> {
+    let mut agent = parse_agent_file(content)?;
+    if config.agent_environments {
+        let limits = Matter::<YAML>::new()
+            .parse::<AgentLimits>(content)?
+            .data
+            .unwrap_or_default();
+        agent.skills = limits.skills;
+        agent.agents = limits.agents;
+    }
+    apply_subagent_tool_config(agent, config)
 }
 
 /// Parse raw content into an AgentDefinition with YAML frontmatter
@@ -724,6 +743,7 @@ Body keeps {{tool_names.read}} untouched.
     /// paths of its invalid files.
     async fn load_directories(
         files: &[(&str, &str)],
+        config: ForgeConfig,
     ) -> (tempfile::TempDir, Vec<AgentDefinition>, Vec<String>) {
         let cwd = tempfile::tempdir().unwrap();
         std::fs::create_dir(cwd.path().join(".git")).unwrap();
@@ -735,7 +755,7 @@ Body keeps {{tool_names.read}} untouched.
         }
         let infra = Arc::new(forge_infra::ForgeInfra::new(
             cwd.path().to_path_buf(),
-            config(),
+            config,
         ));
 
         let (mut agents, invalid) = ForgeAgentRepository::new(infra)
@@ -750,6 +770,10 @@ Body keeps {{tool_names.read}} untouched.
             .map(|path| path.display().to_string())
             .collect();
         (cwd, agents, invalid)
+    }
+
+    fn config_with_environments() -> ForgeConfig {
+        ForgeConfig { agent_environments: true, ..config() }
     }
 
     /// The ID of an agent, its title and whether it has a directory for skills
@@ -772,7 +796,7 @@ Body keeps {{tool_names.read}} untouched.
 
     #[tokio::test]
     async fn test_agent_directory_has_its_own_skills() {
-        let (cwd, agents, invalid) = load_directories(&[
+        let files = [
             (
                 ".wissetty/agents/c1-a/AGENT.md",
                 "---\nid: c1-a\nskills: [shared]\nagents: []\n---\nPrompt",
@@ -780,8 +804,8 @@ Body keeps {{tool_names.read}} untouched.
             // All agents are on one level
             (".wissetty/agents/c1-a/agents/c1-b.md", OTHER),
             (".wissetty/agents/c1-no-agent/README.md", "Text"),
-        ])
-        .await;
+        ];
+        let (cwd, agents, invalid) = load_directories(&files, config_with_environments()).await;
 
         let session = (ProviderId::OPENAI, ModelId::new("model"));
         let actual: Vec<_> = agents
@@ -830,7 +854,7 @@ Body keeps {{tool_names.read}} untouched.
             ),
         ];
 
-        let (_cwd, agents, invalid) = load_directories(&fixture).await;
+        let (_cwd, agents, invalid) = load_directories(&fixture, config_with_environments()).await;
         let actual = (summary(&agents), invalid);
 
         let expected = (
@@ -857,7 +881,7 @@ Body keeps {{tool_names.read}} untouched.
             ),
         ];
 
-        let (_cwd, agents, invalid) = load_directories(&fixture).await;
+        let (_cwd, agents, invalid) = load_directories(&fixture, config_with_environments()).await;
         let actual = (summary(&agents), invalid);
 
         let expected = (
@@ -879,7 +903,7 @@ Body keeps {{tool_names.read}} untouched.
         std::os::unix::fs::symlink("missing.md", agents.join("sage/AGENT.md")).unwrap();
         let infra = Arc::new(forge_infra::ForgeInfra::new(
             fixture.path().to_path_buf(),
-            config(),
+            config_with_environments(),
         ));
 
         let (loaded, invalid) = ForgeAgentRepository::new(infra)
@@ -899,20 +923,62 @@ Body keeps {{tool_names.read}} untouched.
         assert_eq!(actual, expected);
     }
 
+    #[tokio::test]
+    async fn test_without_the_experiment_directories_and_limits_are_ignored() {
+        let fixture = [
+            (
+                ".wissetty/agents/c1-a.md",
+                "---\nid: c1-a\nskills: []\nagents: []\n---\nPrompt",
+            ),
+            (
+                ".wissetty/agents/c1-a/AGENT.md",
+                "---\nid: c1-a\ntitle: Directory\n---\nPrompt",
+            ),
+            // Values that the experiment would refuse
+            (
+                ".wissetty/agents/c1-b.md",
+                "---\nid: c1-b\nskills: lint\nagents: 3\n---\nPrompt",
+            ),
+            (".wissetty/agents/c1-c/AGENT.md", BROKEN),
+        ];
+
+        let off = ForgeConfig { agent_environments: false, ..config() };
+        let (_cwd, agents, invalid) = load_directories(&fixture, off).await;
+        let limits = agents
+            .iter()
+            .map(|agent| (agent.skills.clone(), agent.agents.clone()))
+            .collect::<Vec<_>>();
+        let actual = (summary(&agents), limits, invalid);
+
+        let expected = (
+            vec![("c1-a", None, false), ("c1-b", None, false)],
+            vec![(None, None), (None, None)],
+            vec![],
+        );
+        assert_eq!(actual, expected);
+    }
+
     #[test]
     fn test_parse_allowed_skills_and_agents() {
-        let fixture = ["", "skills: []\nagents: []\n", "skills: [a]\nagents: [b]\n"];
+        let fixture = [
+            "",
+            "skills: []\nagents: []\n",
+            "skills: [a]\nagents: [b]\n",
+            "skills: a\n",
+        ];
 
         let actual = fixture.map(|fields| {
             let content = format!("---\nid: test\n{fields}---\nPrompt");
-            let agent = parse_agent_file(&content).unwrap();
-            (agent.skills, agent.agents)
+            parse_definition(&content, &config_with_environments())
+                .ok()
+                .map(|agent| (agent.skills, agent.agents))
         });
 
         let expected = [
-            (None, None),
-            (Some(vec![]), Some(vec![])),
-            (Some(vec!["a".to_string()]), Some(vec![AgentId::new("b")])),
+            Some((None, None)),
+            Some((Some(vec![]), Some(vec![]))),
+            Some((Some(vec!["a".to_string()]), Some(vec![AgentId::new("b")]))),
+            None,
         ];
         assert_eq!(actual, expected);
     }
