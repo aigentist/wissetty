@@ -184,7 +184,9 @@ pub trait CommandInfra: Send + Sync {
     /// * `working_dir` - The directory in which the command runs
     /// * `display` - How the output is printed
     /// * `env_vars` - Names of additional environment variables
-    /// * `started` - Is told when the wait is over and the command starts
+    /// * `started` - Is told when the wait is over and the command starts. If
+    ///   the time limit that it gets is over when the returned future is
+    ///   dropped, the processes that the command started end with it.
     ///
     /// # Errors
     ///
@@ -195,7 +197,7 @@ pub trait CommandInfra: Send + Sync {
         working_dir: PathBuf,
         display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<CommandOutput>;
 
     /// execute the shell command on present stdio.

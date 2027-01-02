@@ -6,7 +6,7 @@ use nix::errno::Errno;
 use nix::sys::signal::{
     SaFlags, SigAction, SigHandler, SigSet, SigmaskHow, Signal, killpg, sigaction,
 };
-use nix::unistd::{getpgrp, tcgetpgrp, tcsetpgrp};
+use nix::unistd::{Pid, getpgrp, tcgetpgrp, tcsetpgrp};
 use tokio::task::JoinHandle;
 
 /// How long stopped shells wait before they may try again.
@@ -88,13 +88,32 @@ impl TerminalGuard {
         if killpg(owner, None) != Err(Errno::ESRCH) {
             return;
         }
+        take_terminal(&self.terminal);
+    }
+}
 
-        // The system would stop a background job that does this
-        let blocked = SigSet::from(Signal::SIGTTOU);
-        if let Ok(mask) = blocked.thread_swap_mask(SigmaskHow::SIG_BLOCK) {
-            let _ = tcsetpgrp(&self.terminal, getpgrp());
-            let _ = mask.thread_set_mask();
-        }
+/// Makes this program the foreground job of the terminal.
+fn take_terminal(terminal: &File) {
+    // The system would stop a background job that does this
+    let blocked = SigSet::from(Signal::SIGTTOU);
+    if let Ok(mask) = blocked.thread_swap_mask(SigmaskHow::SIG_BLOCK) {
+        let _ = tcsetpgrp(terminal, getpgrp());
+        let _ = mask.thread_set_mask();
+    }
+}
+
+/// Takes the terminal back if one of the given process groups has it. Killed
+/// processes still count as existing until they are reaped, so
+/// [`TerminalGuard`] alone would leave them the terminal.
+///
+/// # Arguments
+/// * `groups` - The process groups of killed processes
+pub(crate) fn take_terminal_from(groups: &[Pid]) {
+    let Ok(terminal) = File::open("/dev/tty") else {
+        return;
+    };
+    if tcgetpgrp(&terminal).is_ok_and(|owner| owner != getpgrp() && groups.contains(&owner)) {
+        take_terminal(&terminal);
     }
 }
 

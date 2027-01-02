@@ -593,6 +593,26 @@ fn test_time_limit_ends_a_command_without_the_terminal() {
 }
 
 #[test]
+fn test_time_limit_ends_the_programs_of_a_command() {
+    let settings = "message_while_working = false\ntool_timeout_secs = 2";
+    let Some(fixture) = Terminal::new(Mode::Bash, settings).unwrap() else {
+        return;
+    };
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    script.push(shell("(sleep 300 & echo $! > process; wait) | cat"));
+    script.push(Reply::Text("Finished the work"));
+    drop(script);
+    let process = fixture.wait_for_file("process");
+
+    fixture.wait_for_text("Finished the work");
+
+    fixture.wait_until("the end of the program", || !is_running(&process));
+    fixture.check_the_end();
+}
+
+#[test]
 fn test_footer_returns_after_the_question_about_the_permission() {
     let settings = format!("{DURING_COMMAND}\nrestricted = true");
     let Some(fixture) = Terminal::new(Mode::Bash, &settings).unwrap() else {
