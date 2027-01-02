@@ -25,7 +25,7 @@ Cause: the first Markdown output asks the terminal for its colors. `terminal-col
   - nothing typed: light, nothing left
   - `next` typed during the turn, without and with Enter: light, text left
   - `next` typed before the start: dark, text left
-  - a line typed before the start with `--follow-up`, which is then the next prompt: the first answer is dark, the second light
+  - `next` typed before the start with `--follow-up`, and a new prompt when the follow-up line appears: the first answer is dark, the second light. The mode drops `next` before it shows that line, as today
 - [ ] 2. In `detect_theme_mode` (`crates/forge_markdown_stream/src/utils.rs:28`), return the cached mode if there is one. Otherwise, on Unix, ask and cache only if the terminal is connected to a standard stream, this program is its foreground job, and no typed text waits. In all other cases, also when one of these checks fails, return dark without caching it, so that a later call checks again.
   - The first two conditions come before any change of the terminal. Otherwise the system would stop a background job, also one with all streams redirected, because `terminal-trx` then opens `/dev/tty`.
   - The check for typed text turns off the line mode with `terminal-trx`, because the system does not count a line without Enter before that, reads the count with `FIONREAD`, and restores the mode. `terminal-trx` is the crate that `terminal-colorsaurus` uses, so both take the same terminal. It is already in `Cargo.lock`.
