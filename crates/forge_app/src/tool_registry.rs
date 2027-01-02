@@ -463,11 +463,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                 .execute(agent, tool_input, context, started);
             let output = call_with_timeout(&tool_name, limit, has_started, call).await?;
             Ok(ToolRun::Executed(output))
-        } else if self
-            .agent_executor
-            .contains_tool(agent, &input.name)
-            .await?
-        {
+        } else if self.agent_executor.contains_tool(&input.name).await? {
             // Handle agent delegation tool calls
             let executor = self.agent_executor.clone();
             let agent_id = executor.callable_agent(agent, input.name.as_str()).await?;
@@ -609,26 +605,6 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         self.overview(McpWait::All, agent.as_ref(), model).await
     }
 
-    /// Returns agents as the description of the `task` tool shows them to
-    /// their caller: with the name that it uses, and without the names of
-    /// their own private agents, which it cannot call.
-    async fn described_agents(&self, agents: Vec<Agent>) -> anyhow::Result<Vec<Agent>> {
-        let mut described = Vec::with_capacity(agents.len());
-        for mut agent in agents {
-            let callable = self.services.get_callable_agents(&agent).await?;
-            if let Some(tools) = &mut agent.tools {
-                tools.retain(|tool| {
-                    !callable.iter().any(|other| {
-                        other.parent.as_ref() == Some(&agent.id) && other.name() == tool.as_str()
-                    })
-                });
-            }
-            agent.id = AgentId::new(agent.name());
-            described.push(agent);
-        }
-        Ok(described)
-    }
-
     async fn overview(
         &self,
         wait: McpWait,
@@ -636,10 +612,10 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
         model: Option<Model>,
     ) -> anyhow::Result<ToolsOverview> {
         let mcp_tools = self.services.get_mcp_servers(wait).await?;
-        let mut agents = match caller {
-            Some(caller) => self.services.get_callable_agents(caller).await?,
-            None => self.services.get_agents().await?,
-        };
+        let mut agents = self.services.get_agents().await?;
+        if let Some(caller) = caller {
+            agents = caller.callable_agents(agents);
+        }
         let agent_tools = agents
             .iter()
             .cloned()
@@ -661,7 +637,6 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ToolReg
                     || named.is_some_and(|named| named.contains(&agent.id))
             });
         }
-        let agents = self.described_agents(agents).await?;
 
         let template_config = build_template_config(&config);
 
@@ -1560,16 +1535,11 @@ mod tests {
     #[tokio::test]
     async fn test_agents_see_only_the_agents_that_they_can_call() {
         let agent = |id: &str| agent_with_model(id, "test-model");
-        let review = agent("review")
-            .agents(vec![AgentId::SAGE])
-            .tools(vec![ToolName::new("read"), ToolName::new("helper")]);
-        let helper = Agent::private_id(&review.id, &AgentId::new("helper"));
-        let helper = agent(helper.as_str()).parent(review.id.clone());
+        let review = agent("review").agents(vec![AgentId::SAGE]);
         let planner = agent("planner");
         let closed = agent("closed").agents(Vec::<AgentId>::new());
         let agents = vec![
             review.clone(),
-            helper.clone(),
             planner.clone(),
             closed.clone(),
             agent("sage"),
@@ -1581,7 +1551,7 @@ mod tests {
         )));
 
         let mut actual = Vec::new();
-        for caller in [&review, &helper, &planner, &closed] {
+        for caller in [&review, &planner, &closed] {
             let tools = fixture.list(caller, None).await.unwrap();
             let description = tools
                 .iter()
@@ -1593,14 +1563,10 @@ mod tests {
                 .filter(|line| line.contains("**"))
                 .map(str::to_string)
                 .collect::<Vec<_>>();
-            // `helper` is a name that only `review` itself can use
-            assert!(!description.contains("Tools: read, helper"));
             let called = tools
                 .iter()
                 .map(|tool| tool.name.to_string())
-                .filter(|name| {
-                    ["review", "helper", "planner", "closed", "sage"].contains(&name.as_str())
-                })
+                .filter(|name| ["review", "planner", "closed", "sage"].contains(&name.as_str()))
                 .collect::<Vec<_>>();
             actual.push((described, called));
         }
@@ -1612,17 +1578,13 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         // `sage` is turned off in the description, unless the agent names it
-        let shared = (
+        let all = (
             list(&["- **closed**", "- **planner**", "- **review**"]),
             list(&["review", "planner", "closed", "sage"]),
         );
         let expected = vec![
-            (
-                list(&["- **helper**", "- **sage**"]),
-                list(&["helper", "sage"]),
-            ),
-            shared.clone(),
-            shared,
+            (list(&["- **sage**"]), list(&["sage"])),
+            all,
             (vec![], vec![]),
         ];
         assert_eq!(actual, expected);

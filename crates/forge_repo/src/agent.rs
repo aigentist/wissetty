@@ -6,7 +6,7 @@ use forge_app::{
     AgentRepository, DirectoryReaderInfra, EnvironmentInfra, FileInfoInfra, FileReaderInfra,
 };
 use forge_config::ForgeConfig;
-use forge_domain::{Agent, AgentId, InvalidDefinition, ModelId, ProviderId, Template, ToolName};
+use forge_domain::{AgentId, InvalidDefinition, ModelId, ProviderId, Template, ToolName};
 use gray_matter::Matter;
 use gray_matter::engine::YAML;
 
@@ -45,8 +45,8 @@ const AGENT_FILE: &str = "AGENT.md";
 ///
 /// ## Agents with their own directory
 /// Each of these directories can also contain `<id>/AGENT.md`, with the skills
-/// and agents of this agent beside it. It replaces a file with the same ID in
-/// the same directory, and everything of a definition with lower precedence.
+/// of this agent beside it. It replaces a file with the same ID in the same
+/// directory, and everything of a definition with lower precedence.
 pub struct ForgeAgentRepository<I> {
     infra: Arc<I>,
 }
@@ -88,7 +88,7 @@ impl<
         ] {
             // The directories come second, so that they replace single files
             for batch in [
-                self.init_agent_dir(&dir, None).await?,
+                self.init_agent_dir(&dir).await?,
                 self.init_agent_subdirs(&dir).await?,
             ] {
                 agents.retain(|agent| !batch.hidden.contains(&agent.id));
@@ -131,36 +131,25 @@ impl<
     }
 
     /// Load the agents of one directory, together with the files that could not
-    /// be parsed. With a `parent` they are agents that only this one can call.
-    async fn init_agent_dir(
-        &self,
-        dir: &Path,
-        parent: Option<&AgentId>,
-    ) -> anyhow::Result<AgentBatch> {
+    /// be parsed
+    async fn init_agent_dir(&self, dir: &Path) -> anyhow::Result<AgentBatch> {
         let config = self.infra.get_config()?;
         if !self.infra.exists(dir).await? {
             return Ok(Default::default());
         }
 
         // Use DirectoryReaderInfra to read all .md files in parallel
-        let mut files = self
+        let files = self
             .infra
             .read_directory_files(dir, Some("*.md"))
             .await
             .with_context(|| format!("Failed to read agents from: {}", dir.display()))?;
 
-        files.sort();
-
         let mut agents = Vec::new();
         let mut invalid = Vec::new();
         for (path, content) in files {
-            let agent = parse_agent_file(&content).and_then(|mut agent| {
-                if let Some(parent) = parent {
-                    agent.id = Agent::private_id(parent, &agent.id);
-                    agent.parent = Some(parent.clone());
-                }
-                apply_subagent_tool_config(agent, &config)
-            });
+            let agent = parse_agent_file(&content)
+                .and_then(|agent| apply_subagent_tool_config(agent, &config));
             match agent {
                 Ok(mut agent) => {
                     // Store the file path
@@ -194,14 +183,7 @@ impl<
 
             let id = AgentId::new(name);
             match self.load_agent_subdir(&agent_dir, &path, &id).await {
-                Ok(mut agent) => {
-                    let private = self
-                        .init_agent_dir(&agent_dir.join("agents"), Some(&id))
-                        .await?;
-                    agent.private_agents = private.agents;
-                    batch.invalid.extend(private.invalid);
-                    batch.agents.push(agent);
-                }
+                Ok(agent) => batch.agents.push(agent),
                 Err(error) => {
                     batch.invalid.push(InvalidDefinition::new(path, &error));
                     batch.hidden.push(id);
@@ -338,10 +320,6 @@ impl<
 
         Ok(agent_defs
             .into_iter()
-            .flat_map(|mut def| {
-                let private = std::mem::take(&mut def.private_agents);
-                std::iter::once(def).chain(private)
-            })
             .map(|def| {
                 def.into_agent(
                     ProviderId::from(session.provider_id.clone()),
@@ -773,33 +751,33 @@ Body keeps {{tool_names.read}} untouched.
         (cwd, agents, invalid)
     }
 
-    /// The ID of an agent, its title and the IDs of its private agents
-    type Loaded<'a> = (&'a str, Option<&'a str>, Vec<&'a str>);
+    /// The ID of an agent, its title and whether it has a directory for skills
+    type Loaded<'a> = (&'a str, Option<&'a str>, bool);
 
     fn summary(agents: &[AgentDefinition]) -> Vec<Loaded<'_>> {
         agents
             .iter()
             .map(|agent| {
-                let private = agent.private_agents.iter();
                 (
                     agent.id.as_str(),
                     agent.title.as_deref(),
-                    private.map(|agent| agent.id.as_str()).collect(),
+                    agent.skills_dir.is_some(),
                 )
             })
             .collect()
     }
 
-    const HELPER: &str = "---\nid: helper\n---\nPrompt";
+    const OTHER: &str = "---\nid: c1-b\n---\nPrompt";
 
     #[tokio::test]
-    async fn test_agent_directory_has_its_own_skills_and_agents() {
+    async fn test_agent_directory_has_its_own_skills() {
         let (cwd, agents, invalid) = load_directories(&[
             (
                 ".wissetty/agents/c1-a/AGENT.md",
                 "---\nid: c1-a\nskills: [shared]\nagents: []\n---\nPrompt",
             ),
-            (".wissetty/agents/c1-a/agents/helper.md", HELPER),
+            // All agents are on one level
+            (".wissetty/agents/c1-a/agents/c1-b.md", OTHER),
             (".wissetty/agents/c1-no-agent/README.md", "Text"),
         ])
         .await;
@@ -807,16 +785,12 @@ Body keeps {{tool_names.read}} untouched.
         let session = (ProviderId::OPENAI, ModelId::new("model"));
         let actual: Vec<_> = agents
             .into_iter()
-            .flat_map(|mut agent| {
-                let private = std::mem::take(&mut agent.private_agents);
-                std::iter::once(agent).chain(private)
-            })
             .map(|agent| agent.into_agent(session.0.clone(), session.1.clone()))
             .collect();
 
         let dir = cwd.path().join(".wissetty/agents/c1-a");
         let fixture = |id: &str, file: &str| {
-            Agent::new(id, session.0.clone(), session.1.clone())
+            forge_domain::Agent::new(id, session.0.clone(), session.1.clone())
                 .system_prompt(Template::new("Prompt"))
                 .path(dir.join(file).display().to_string())
         };
@@ -825,7 +799,6 @@ Body keeps {{tool_names.read}} untouched.
                 .skills(vec!["shared".to_string()])
                 .agents(Vec::<AgentId>::new())
                 .skills_dir(dir.join("skills")),
-            fixture("c1-a/helper", "agents/helper.md").parent(AgentId::new("c1-a")),
         ];
         assert_eq!((actual, invalid), (expected, vec![]));
     }
@@ -837,7 +810,6 @@ Body keeps {{tool_names.read}} untouched.
                 ".forge/agents/c1-a/AGENT.md",
                 "---\nid: c1-a\ntitle: Low\n---\nPrompt",
             ),
-            (".forge/agents/c1-a/agents/helper.md", HELPER),
             (".wissetty/agents/c1-a.md", "---\nid: c1-a\n---\nPrompt"),
             (
                 ".forge/agents/c1-b.md",
@@ -847,7 +819,6 @@ Body keeps {{tool_names.read}} untouched.
                 ".wissetty/agents/c1-b/AGENT.md",
                 "---\nid: c1-b\n---\nPrompt",
             ),
-            (".wissetty/agents/c1-b/agents/helper.md", HELPER),
             (
                 ".wissetty/agents/c1-c.md",
                 "---\nid: c1-c\ntitle: File\n---\nPrompt",
@@ -863,9 +834,9 @@ Body keeps {{tool_names.read}} untouched.
 
         let expected = (
             vec![
-                ("c1-a", None, vec![]),
-                ("c1-b", None, vec!["c1-b/helper"]),
-                ("c1-c", Some("Directory"), vec![]),
+                ("c1-a", None, false),
+                ("c1-b", None, true),
+                ("c1-c", Some("Directory"), true),
             ],
             vec![],
         );
@@ -878,7 +849,6 @@ Body keeps {{tool_names.read}} untouched.
             (".forge/agents/c1-a.md", "---\nid: c1-a\n---\nPrompt"),
             (".wissetty/agents/c1-a.md", "---\nid: c1-a\n---\nPrompt"),
             (".wissetty/agents/c1-a/AGENT.md", BROKEN),
-            (".wissetty/agents/c1-a/agents/helper.md", HELPER),
             (".forge/agents/c1-b.md", "---\nid: c1-b\n---\nPrompt"),
             (
                 ".wissetty/agents/c1-b/AGENT.md",
@@ -896,55 +866,6 @@ Body keeps {{tool_names.read}} untouched.
                 ".wissetty/agents/c1-b/AGENT.md".to_string(),
             ],
         );
-        assert_eq!(actual, expected);
-    }
-
-    #[tokio::test]
-    async fn test_invalid_private_agent_is_only_left_out() {
-        let fixture = [
-            (
-                ".wissetty/agents/c1-a/AGENT.md",
-                "---\nid: c1-a\n---\nPrompt",
-            ),
-            (".wissetty/agents/c1-a/agents/helper.md", HELPER),
-            (".wissetty/agents/c1-a/agents/c1-b.md", BROKEN),
-            (".wissetty/agents/c1-b.md", "---\nid: c1-b\n---\nPrompt"),
-        ];
-
-        let (_cwd, agents, invalid) = load_directories(&fixture).await;
-        let actual = (summary(&agents), invalid);
-
-        let expected = (
-            vec![("c1-a", None, vec!["c1-a/helper"]), ("c1-b", None, vec![])],
-            vec![".wissetty/agents/c1-a/agents/c1-b.md".to_string()],
-        );
-        assert_eq!(actual, expected);
-    }
-
-    #[tokio::test]
-    async fn test_private_agent_named_like_the_main_agent_keeps_its_tools() {
-        let fixture = [
-            (
-                ".wissetty/agents/c1-a/AGENT.md",
-                "---\nid: c1-a\n---\nPrompt",
-            ),
-            (
-                ".wissetty/agents/c1-a/agents/wissetty.md",
-                "---\nid: wissetty\ntools: [read, sage]\n---\nPrompt",
-            ),
-        ];
-
-        let (_cwd, agents, _) = load_directories(&fixture).await;
-        let actual: Vec<_> = agents
-            .into_iter()
-            .flat_map(|agent| agent.private_agents)
-            .map(|agent| (agent.id, agent.tools))
-            .collect();
-
-        let expected = vec![(
-            AgentId::new("c1-a/wissetty"),
-            Some(vec![ToolName::new("read"), ToolName::new("sage")]),
-        )];
         assert_eq!(actual, expected);
     }
 

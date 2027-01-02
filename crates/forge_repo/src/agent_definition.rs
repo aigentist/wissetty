@@ -142,24 +142,15 @@ pub(crate) struct AgentDefinition {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skills: Option<Vec<String>>,
 
-    /// IDs of the shared agents that the agent can call. Without this field it
-    /// can call all of them.
+    /// IDs of the agents that the agent can call. Without this field it can
+    /// call all of them.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agents: Option<Vec<AgentId>>,
 
-    /// The agent that this private agent belongs to
-    #[serde(skip)]
-    pub parent: Option<AgentId>,
-
     /// Directory with the skills of this agent
     #[serde(skip)]
     pub skills_dir: Option<PathBuf>,
-
-    /// Agents that only this agent can call. They stay here until conflicts
-    /// are resolved, so that they are replaced together with it.
-    #[serde(skip)]
-    pub private_agents: Vec<AgentDefinition>,
 }
 
 impl AgentDefinition {
@@ -195,7 +186,6 @@ impl AgentDefinition {
             path: self.path,
             skills: self.skills,
             agents: self.agents,
-            parent: self.parent,
             skills_dir: self.skills_dir,
         }
     }

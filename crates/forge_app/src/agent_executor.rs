@@ -272,12 +272,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
     /// Fails when the agents cannot be read, and with
     /// [`Error::AgentNotCallable`] when the caller has no such agent.
     pub async fn callable_agent(&self, caller: &Agent, name: &str) -> anyhow::Result<AgentId> {
-        let agents = self.services.get_callable_agents(caller).await?;
+        let agents = caller.callable_agents(self.services.get_agents().await?);
         let wanted = AgentId::new(name);
-        if let Some(agent) = agents.iter().find(|agent| agent.name() == wanted.as_str()) {
-            return Ok(agent.id.clone());
+        if agents.iter().any(|agent| agent.id == wanted) {
+            return Ok(wanted);
         }
-        let mut available = agents.iter().map(Agent::name).collect::<Vec<_>>();
+        let mut available = agents
+            .iter()
+            .map(|agent| agent.id.as_str())
+            .collect::<Vec<_>>();
         available.sort_unstable();
         let available = available.join(", ");
         Err(Error::AgentNotCallable { name: name.to_string(), available }.into())
@@ -494,26 +497,20 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> AgentEx
         }
     }
 
-    /// Checks whether a tool name refers to an agent that the caller can call
-    /// or to a shared agent that it cannot call.
+    /// Checks whether a tool name refers to an agent, also to one that the
+    /// caller cannot call.
     ///
     /// # Arguments
     ///
-    /// * `caller` - The agent that calls the tool
     /// * `tool_name` - The name of the tool
     ///
     /// # Errors
     ///
     /// Fails when the agents cannot be read.
-    pub async fn contains_tool(
-        &self,
-        caller: &Agent,
-        tool_name: &ToolName,
-    ) -> anyhow::Result<bool> {
-        let name = AgentId::new(tool_name);
-        let mut agents = self.services.get_callable_agents(caller).await?;
-        agents.extend(self.services.get_agents().await?);
-        Ok(agents.iter().any(|agent| agent.name() == name.as_str()))
+    pub async fn contains_tool(&self, tool_name: &ToolName) -> anyhow::Result<bool> {
+        let id = AgentId::new(tool_name);
+        let agents = self.services.get_agents().await?;
+        Ok(agents.iter().any(|agent| agent.id == id))
     }
 }
 
@@ -1484,36 +1481,6 @@ mod tests {
                 let expected = (true, true, 2);
                 assert_eq!(actual, expected, "{text}");
             }
-        }
-    }
-
-    #[tokio::test]
-    async fn test_private_agent_replaces_the_shared_one_for_its_parent() {
-        let private = Agent::private_id(&AgentId::WISSETTY, &AgentId::new("helper"));
-        let mut main = agent(AgentId::WISSETTY).agents(Vec::<AgentId>::new());
-        main.tools
-            .get_or_insert_default()
-            .push(ToolName::new("helper"));
-        let agents = vec![
-            main,
-            agent(AgentId::new("helper")),
-            agent(private.clone()).parent(AgentId::WISSETTY),
-        ];
-
-        for start in helper_calls(None) {
-            let fixture = TestServices::new(
-                services()
-                    .agents(agents.clone())
-                    .replies("main prompt", [start, answer("done")])
-                    .replies("look", [answer("found")]),
-            );
-
-            let (_, results) = run(&fixture, None).await;
-            let sessions = results[0].output.session_ids();
-            let actual = fixture.saved(&sessions[0]).metrics.subagent;
-
-            let expected = Some(private.clone());
-            assert_eq!(actual, expected);
         }
     }
 

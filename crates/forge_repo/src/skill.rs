@@ -98,7 +98,7 @@ impl<I: DirectoryReaderInfra + FileInfoInfra + EnvironmentInfra + FileReaderInfr
             .await
             .with_context(|| format!("Failed to list directory: {}", directory.display()))?;
         let skills = self
-            .read_skills(subdirs)
+            .read_skills(subdirs, true)
             .await
             .into_iter()
             .map(|skill| render_skill(skill, &env, directory))
@@ -164,11 +164,12 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeS
             .collect();
         sort_paths(&mut subdirs);
 
-        Ok(self.read_skills(subdirs).await)
+        Ok(self.read_skills(subdirs, false).await)
     }
 
-    /// Reads SKILL.md from each of the given directories if it exists
-    async fn read_skills(&self, subdirs: Vec<PathBuf>) -> Vec<Skill> {
+    /// Reads SKILL.md from each of the given directories if it exists. The
+    /// resources contain files that Git ignores only with `include_ignored`.
+    async fn read_skills(&self, subdirs: Vec<PathBuf>, include_ignored: bool) -> Vec<Skill> {
         // Read all directories in parallel
         let futures = subdirs.into_iter().map(|subdir| {
             let infra = Arc::clone(&self.infra);
@@ -189,7 +190,9 @@ impl<I: FileInfoInfra + EnvironmentInfra + FileReaderInfra + WalkerInfra> ForgeS
 
                             // Get all resource files in the skill directory
                             // recursively
-                            let walker = Walker::unlimited().cwd(subdir.clone());
+                            let walker = Walker::unlimited()
+                                .cwd(subdir.clone())
+                                .include_ignored(include_ignored);
                             let mut resources = infra
                                 .walk(walker)
                                 .await

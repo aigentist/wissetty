@@ -125,7 +125,6 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .services
             .get_agent(&agent_id)
             .await?
-            .filter(|agent| self.subagent_level > 0 || agent.parent.is_none())
             .ok_or(crate::Error::AgentNotFound(agent_id.clone()))?
             .apply_config(&forge_config);
 
@@ -686,32 +685,6 @@ mod tests {
         let actual = (tools, texts);
 
         assert!(expected.1.iter().any(|text| text.contains("old.rs")));
-        assert_eq!(actual, expected);
-    }
-
-    #[tokio::test]
-    async fn test_user_cannot_start_a_private_agent() {
-        let conversation = Conversation::generate().title("test".to_string());
-        let parent = AgentId::new("review");
-        let id = Agent::private_id(&parent, &AgentId::new("helper"));
-        let agent = Agent::new(
-            id.clone(),
-            ProviderId::ANTHROPIC,
-            ModelId::new("test-model"),
-        )
-        .parent(parent);
-        let fixture = TestServices::new(services(&conversation).agents(vec![agent]));
-
-        let actual = ForgeApp::new(Arc::new(fixture))
-            .chat(
-                id.clone(),
-                ChatRequest::new(Event::new("first"), conversation.id),
-            )
-            .await
-            .err()
-            .map(|error| error.to_string());
-
-        let expected = Some(crate::Error::AgentNotFound(id).to_string());
         assert_eq!(actual, expected);
     }
 

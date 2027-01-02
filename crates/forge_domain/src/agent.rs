@@ -189,11 +189,8 @@ pub struct Agent {
     /// Names of the shared skills that the agent can use, or nothing for all
     pub skills: Option<Vec<String>>,
 
-    /// Shared agents that the agent can call, or nothing for all
+    /// Agents that the agent can call, or nothing for all
     pub agents: Option<Vec<AgentId>>,
-
-    /// The only agent that can call this one, or nothing for a shared agent
-    pub parent: Option<AgentId>,
 
     /// Directory with the skills that only this agent can use
     pub skills_dir: Option<PathBuf>,
@@ -240,55 +237,21 @@ impl Agent {
             path: Default::default(),
             skills: Default::default(),
             agents: Default::default(),
-            parent: Default::default(),
             skills_dir: Default::default(),
         }
     }
 
-    /// Returns the ID of an agent that only its parent can call. It contains
-    /// the parent, so that agents of different parents can have the same name.
+    /// Selects the agents that this agent can call, as its field `agents`
+    /// allows.
     ///
     /// # Arguments
     ///
-    /// * `parent` - The agent that the private agent belongs to
-    /// * `name` - Name by which the parent calls it
-    pub fn private_id(parent: &AgentId, name: &AgentId) -> AgentId {
-        AgentId::new(format!("{parent}/{name}"))
-    }
-
-    /// Returns the name by which other agents call this agent. It differs from
-    /// the ID only for a private agent.
-    pub fn name(&self) -> &str {
-        let id = self.id.as_str();
-        self.parent
-            .as_ref()
-            .and_then(|parent| id.strip_prefix(parent.as_str())?.strip_prefix('/'))
-            .unwrap_or(id)
-    }
-
-    /// Selects the agents that this agent can call: its private agents, and
-    /// the shared ones that its field `agents` allows. A private agent hides a
-    /// shared one of the same name.
-    ///
-    /// # Arguments
-    ///
-    /// * `agents` - All agents, including the private ones of every agent
-    pub fn callable_agents(&self, agents: Vec<Agent>) -> Vec<Agent> {
-        let (own, others): (Vec<_>, Vec<_>) = agents
-            .into_iter()
-            .partition(|agent| agent.parent.as_ref() == Some(&self.id));
-        let shared = others
-            .into_iter()
-            .filter(|agent| {
-                agent.parent.is_none()
-                    && self
-                        .agents
-                        .as_ref()
-                        .is_none_or(|allowed| allowed.contains(&agent.id))
-                    && !own.iter().any(|own| own.name() == agent.name())
-            })
-            .collect::<Vec<_>>();
-        own.into_iter().chain(shared).collect()
+    /// * `agents` - All agents
+    pub fn callable_agents(&self, mut agents: Vec<Agent>) -> Vec<Agent> {
+        if let Some(allowed) = &self.agents {
+            agents.retain(|agent| allowed.contains(&agent.id));
+        }
+        agents
     }
 
     /// Selects the skills that this agent can use: its own ones, and the
@@ -325,7 +288,7 @@ impl Agent {
         if self.description.is_none() || self.description.as_ref().is_none_or(|d| d.is_empty()) {
             return Err(Error::MissingAgentDescription(self.id.clone()));
         }
-        Ok(ToolDefinition::new(self.name().to_string())
+        Ok(ToolDefinition::new(self.id.as_str().to_string())
             .description(self.description.clone().unwrap()))
     }
 
@@ -382,8 +345,8 @@ impl Agent {
 
 impl From<Agent> for ToolDefinition {
     fn from(value: Agent) -> Self {
-        let name = ToolName::new(value.name());
         let description = value.description.unwrap_or_default();
+        let name = ToolName::new(value.id);
         ToolDefinition {
             name,
             description,
@@ -418,53 +381,23 @@ mod tests {
         Agent::new(id, ProviderId::OPENAI, ModelId::new("model"))
     }
 
-    fn private_fixture(parent: &str, name: &str) -> Agent {
-        let parent = AgentId::new(parent);
-        let id = Agent::private_id(&parent, &AgentId::new(name));
-        Agent::new(id, ProviderId::OPENAI, ModelId::new("model")).parent(parent)
-    }
-
     #[test]
-    fn test_callable_agents_follow_the_field_and_the_parent() {
-        let fixture = vec![
-            agent_fixture("sage"),
-            agent_fixture("tester"),
-            private_fixture("review", "tester"),
-            private_fixture("review", "reviewer"),
-            private_fixture("code", "helper"),
-        ];
-        let callable = |agent: Agent| {
-            agent
-                .callable_agents(fixture.clone())
-                .into_iter()
-                .map(|agent| (agent.id.to_string(), agent.name().to_string()))
-                .collect::<Vec<_>>()
-        };
+    fn test_callable_agents_follow_the_field() {
+        let agents = vec![agent_fixture("sage"), agent_fixture("tester")];
+        let fixture = agent_fixture("plan");
 
         let actual = [
-            callable(agent_fixture("plan")),
-            callable(agent_fixture("plan").agents(Vec::<AgentId>::new())),
-            callable(agent_fixture("plan").agents(vec![AgentId::SAGE])),
-            callable(agent_fixture("review")),
-            callable(agent_fixture("review").agents(Vec::<AgentId>::new())),
-            callable(private_fixture("review", "reviewer")),
+            fixture.callable_agents(agents.clone()),
+            fixture
+                .clone()
+                .agents(Vec::<AgentId>::new())
+                .callable_agents(agents.clone()),
+            fixture
+                .agents(vec![AgentId::SAGE, AgentId::new("unknown")])
+                .callable_agents(agents.clone()),
         ];
 
-        let pairs = |pairs: &[(&str, &str)]| {
-            pairs
-                .iter()
-                .map(|(id, name)| (id.to_string(), name.to_string()))
-                .collect::<Vec<_>>()
-        };
-        let own = [("review/tester", "tester"), ("review/reviewer", "reviewer")];
-        let expected = [
-            pairs(&[("sage", "sage"), ("tester", "tester")]),
-            pairs(&[]),
-            pairs(&[("sage", "sage")]),
-            pairs(&[own[0], own[1], ("sage", "sage")]),
-            pairs(&own),
-            pairs(&[("sage", "sage"), ("tester", "tester")]),
-        ];
+        let expected = [agents, vec![], vec![agent_fixture("sage")]];
         assert_eq!(actual, expected);
     }
 
