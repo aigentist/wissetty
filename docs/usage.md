@@ -39,7 +39,7 @@ To write to the agent while it works, turn on the experiment [messages while the
 | Key | Action |
 | --- | --- |
 | Tab | Complete a command, or choose a file after `@` |
-| Alt+Enter | Insert a new line |
+| Alt+Enter | Insert a new line. [Shift+Enter](#shiftenter-for-a-new-line) needs a setting of the terminal. |
 | Alt+V | Attach the [image of the clipboard](experimental/paste-image.md) (experimental) |
 | Ctrl+K | Clear the screen |
 | Ctrl+C | Stop the current answer. At the prompt it does not close Wissetty. |
@@ -91,6 +91,24 @@ Your [custom commands](customization.md#create-and-run-a-custom-command) are ava
 `--sandbox <name>` needs a Git repository. It creates a worktree and a branch with that name next to the repository, or uses them if they exist, and starts there. This keeps the agent's changes apart from your working copy. It does not restrict what the agent can access.
 
 To keep the session where it is and give only the agent a worktree, try the experimental [worktree for the agent](experimental/agent-worktree.md).
+
+### Shift+Enter for a new line
+
+Alt+Enter inserts a new line without any setup. Many terminals, and tmux, pass Shift+Enter on as a plain Enter. Wissetty cannot tell the two apart then, so it sends the message. Let the terminal send Shift+Enter as Alt+Enter instead. In Kitty:
+
+1. Add this line to `~/.config/kitty/kitty.conf`. When you work over SSH, use the file on the computer where the Kitty window is open, not on the server.
+
+   ```
+   map shift+enter send_text all \e\r
+   ```
+
+2. Press Ctrl+Shift+F5 in Kitty to load the file, or Ctrl+Cmd+, on macOS. You do not need to restart tmux or Wissetty.
+
+Now both keys insert a new line, and Enter still sends the message.
+
+- This also works inside tmux. The tmux option `extended-keys` does not help in Kitty and is not needed.
+- It applies to every program in Kitty. A program with its own function for Shift+Enter gets Alt+Enter instead.
+- To check it, run `cat` and press Shift+Enter. `^[` appears when Kitty has loaded the mapping, only an empty line when it has not. Leave with Ctrl+C.
 
 ### Open a file from the output
 
