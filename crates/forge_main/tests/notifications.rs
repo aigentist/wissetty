@@ -19,8 +19,10 @@ use scripted_provider::{Provider, Reply};
 use serde_json::{Value, json};
 
 const TIME_LIMIT: Duration = Duration::from_secs(30);
-/// Longer than the shortest turn whose end is reported
-const LONG_TURN: Duration = Duration::from_secs(11);
+/// Longer than the shortest turn whose end is reported. It also covers the
+/// start of the program and the second in which it waits for the status
+/// protocol, because this terminal does not answer.
+const LONG_TURN: Duration = Duration::from_secs(13);
 const BELL: &str = "\x07";
 const ENTER: &str = "\r";
 /// Turns on bracketed paste when a text field opens. Its question is on the

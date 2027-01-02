@@ -672,7 +672,7 @@ mod tests {
             _working_dir: PathBuf,
             _display: forge_domain::OutputDisplay,
             _env_vars: Option<Vec<String>>,
-            _started: Option<tokio::sync::oneshot::Sender<()>>,
+            _started: Option<tokio::sync::oneshot::Sender<forge_domain::TimeLimit>>,
         ) -> anyhow::Result<CommandOutput> {
             unimplemented!()
         }

@@ -265,7 +265,7 @@ impl CommandInfra for ForgeInfra {
         working_dir: PathBuf,
         display: forge_domain::OutputDisplay,
         env_vars: Option<Vec<String>>,
-        started: Option<tokio::sync::oneshot::Sender<()>>,
+        started: Option<tokio::sync::oneshot::Sender<forge_domain::TimeLimit>>,
     ) -> anyhow::Result<CommandOutput> {
         match self.interaction {
             Interaction::Terminal => {
@@ -276,7 +276,7 @@ impl CommandInfra for ForgeInfra {
             Interaction::Client { .. } => {
                 // Such a command waits for no other one
                 if let Some(started) = started {
-                    let _ = started.send(());
+                    let _ = started.send(forge_domain::TimeLimit::default());
                 }
                 // Nobody receives the live output, so the command never waits
                 let (output, _) = tokio::sync::mpsc::channel(1);

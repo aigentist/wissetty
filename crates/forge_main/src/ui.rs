@@ -28,6 +28,7 @@ use forge_domain::{
     UserCommand, WorktreeLosses, WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
+use forge_markdown_stream::detect_theme_mode;
 use forge_select::{ForgeWidget, Notification, ProgramStatus, QuestionKind, SelectRow};
 use forge_spinner::SpinnerManager;
 use forge_walker::Walker;
@@ -5208,6 +5209,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.show_attached_images(prompt)?;
             }
         }
+        // Before the key listener too, and before the user types during the
+        // turn. It waits only a short time, and a late answer would disturb the
+        // query for images, so it comes last.
+        detect_theme_mode();
         let mut status = self.status_line().await;
         self.spinner.set_status(status.parts());
         let mut has_agent_view = false;

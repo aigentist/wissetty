@@ -714,7 +714,7 @@ impl ShellService for Parts {
         _env_vars: Option<Vec<String>>,
         description: Option<String>,
         sender: Option<Sender<String>>,
-        started: Option<oneshot::Sender<()>>,
+        started: Option<oneshot::Sender<TimeLimit>>,
     ) -> anyhow::Result<ShellOutput> {
         let mut exit_code = Some(1);
         let mut stdout = self.pieces.concat();
@@ -734,7 +734,7 @@ impl ShellService for Parts {
             self.has_sender.lock().unwrap().push(sender.is_some());
             sleep(self.command_wait).await;
             if let Some(started) = started {
-                let _ = started.send(());
+                let _ = started.send(TimeLimit::default());
             }
             sleep(self.command_time).await;
             if let Some(sender) = sender {

@@ -7,14 +7,13 @@ license.workspace = true
 
 [dependencies]
 derive_setters.workspace = true
-
+forge_markdown_stream.workspace = true
 
 similar.workspace = true
 console.workspace = true
 regex.workspace = true
 termimad.workspace = true
 syntect.workspace = true
-terminal-colorsaurus = "1.0.3"
 two-face = "0.5.1"
 
 [dev-dependencies]

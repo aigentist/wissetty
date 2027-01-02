@@ -1652,3 +1652,53 @@ async fn test_changed_agent_leaves_out_the_earlier_reasoning() {
     ];
     assert_eq!(actual, expected);
 }
+
+/// Runs a turn with these answers and returns the number of requests and the
+/// error of the turn.
+async fn run_cut_off_turn(answers: Vec<ChatCompletionMessage>) -> (usize, Option<String>) {
+    let mut ctx = TestContext::default().mock_assistant_responses(answers);
+    let error = ctx.run("Hi").await.err().map(|error| error.to_string());
+    (ctx.output.requests.len(), error)
+}
+
+fn fixture_cut_off(text: &str) -> ChatCompletionMessage {
+    ChatCompletionMessage::assistant(Content::full(text)).finish_reason(FinishReason::Length)
+}
+
+#[tokio::test]
+async fn test_empty_cut_off_answer_ends_the_turn() {
+    let fixture = vec![fixture_cut_off("")];
+    let actual = run_cut_off_turn(fixture).await;
+    let expected = (
+        1,
+        Some(forge_domain::Error::TokenLimitWithoutAnswer.to_string()),
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_second_cut_off_answer_with_only_reasoning_ends_the_turn() {
+    let fixture = vec![
+        fixture_cut_off("").reasoning(Content::full("Thinking")),
+        fixture_cut_off("").reasoning(Content::full("Thinking")),
+    ];
+    let actual = run_cut_off_turn(fixture).await;
+    let expected = (
+        2,
+        Some(forge_domain::Error::TokenLimitWithoutAnswer.to_string()),
+    );
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn test_cut_off_answers_continue() {
+    let fixture = vec![
+        fixture_cut_off("").reasoning(Content::full("Thinking")),
+        fixture_cut_off("First part"),
+        fixture_cut_off("").reasoning(Content::full("Thinking")),
+        ChatCompletionMessage::assistant(Content::full("Done")).finish_reason(FinishReason::Stop),
+    ];
+    let actual = run_cut_off_turn(fixture).await;
+    let expected = (4, None);
+    assert_eq!(actual, expected);
+}

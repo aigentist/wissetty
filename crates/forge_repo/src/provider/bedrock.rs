@@ -282,8 +282,11 @@ impl BedrockProvider {
         let stream = futures::stream::unfold(output.stream, |mut event_stream| async move {
             match event_stream.recv().await {
                 Ok(Some(event)) => {
-                    let message = event.into_domain();
-                    Some((Ok(message), event_stream))
+                    let message = match broken_answer_error(&event) {
+                        Some(error) => Err(error),
+                        None => Ok(event.into_domain()),
+                    };
+                    Some((message, event_stream))
                 }
                 Ok(None) => None, // End of stream
                 Err(stream_error) => {
@@ -326,12 +329,38 @@ impl BedrockProvider {
     }
 }
 
+/// Returns a retryable error when the event says that the model produced a
+/// broken answer. A new attempt can succeed.
+fn broken_answer_error(
+    event: &aws_sdk_bedrockruntime::types::ConverseStreamOutput,
+) -> Option<anyhow::Error> {
+    use aws_sdk_bedrockruntime::types::{ConverseStreamOutput, StopReason};
+
+    match event {
+        ConverseStreamOutput::MessageStop(stop)
+            if matches!(
+                stop.stop_reason,
+                StopReason::MalformedModelOutput | StopReason::MalformedToolUse
+            ) =>
+        {
+            Some(
+                forge_domain::Error::Retryable(anyhow::anyhow!(
+                    "Bedrock returned a broken answer (stop reason {})",
+                    stop.stop_reason.as_str()
+                ))
+                .into(),
+            )
+        }
+        _ => None,
+    }
+}
+
 /// Converts Bedrock stream events to ChatCompletionMessage
 impl IntoDomain for aws_sdk_bedrockruntime::types::ConverseStreamOutput {
     type Domain = forge_domain::ChatCompletionMessage;
 
     fn into_domain(self) -> Self::Domain {
-        use aws_sdk_bedrockruntime::types::ConverseStreamOutput;
+        use aws_sdk_bedrockruntime::types::{ConverseStreamOutput, StopReason};
         use forge_domain::{
             ChatCompletionMessage, Content, FinishReason, ToolCallId, ToolCallPart, ToolName,
         };
@@ -434,13 +463,23 @@ impl IntoDomain for aws_sdk_bedrockruntime::types::ConverseStreamOutput {
             ConverseStreamOutput::MessageStop(stop) => {
                 // Message stop contains finish reason
                 let finish_reason = match &stop.stop_reason {
-                    aws_sdk_bedrockruntime::types::StopReason::EndTurn => FinishReason::Stop,
-                    aws_sdk_bedrockruntime::types::StopReason::MaxTokens => FinishReason::Length,
-                    aws_sdk_bedrockruntime::types::StopReason::ToolUse => FinishReason::ToolCalls,
-                    aws_sdk_bedrockruntime::types::StopReason::ContentFiltered => {
+                    StopReason::EndTurn | StopReason::StopSequence => FinishReason::Stop,
+                    StopReason::MaxTokens | StopReason::ModelContextWindowExceeded => {
+                        FinishReason::Length
+                    }
+                    StopReason::ToolUse => FinishReason::ToolCalls,
+                    StopReason::ContentFiltered | StopReason::GuardrailIntervened => {
                         FinishReason::ContentFilter
                     }
-                    _ => FinishReason::Stop,
+                    reason => {
+                        // Without a finish reason the agent would send the
+                        // request again
+                        tracing::warn!(
+                            reason = reason.as_str(),
+                            "Unknown stop reason of Bedrock, treated as a normal end"
+                        );
+                        FinishReason::Stop
+                    }
                 };
 
                 ChatCompletionMessage::assistant(Content::part(""))
@@ -1739,6 +1778,69 @@ mod tests {
         let expected = ChatCompletionMessage::assistant(Content::part(""))
             .finish_reason_opt(Some(FinishReason::ToolCalls));
 
+        assert_eq!(actual, expected);
+    }
+
+    fn fixture_message_stop(reason: &str) -> aws_sdk_bedrockruntime::types::ConverseStreamOutput {
+        aws_sdk_bedrockruntime::types::ConverseStreamOutput::MessageStop(
+            aws_sdk_bedrockruntime::types::MessageStopEvent::builder()
+                .stop_reason(reason.into())
+                .build()
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn test_into_domain_message_stop_reasons() {
+        use forge_domain::FinishReason;
+
+        let fixture = [
+            "stop_sequence",
+            "max_tokens",
+            "model_context_window_exceeded",
+            "content_filtered",
+            "guardrail_intervened",
+            "new_reason",
+        ];
+
+        let actual = fixture.map(|reason| fixture_message_stop(reason).into_domain().finish_reason);
+
+        let expected = [
+            Some(FinishReason::Stop),
+            Some(FinishReason::Length),
+            Some(FinishReason::Length),
+            Some(FinishReason::ContentFilter),
+            Some(FinishReason::ContentFilter),
+            Some(FinishReason::Stop),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_broken_answers_are_retryable_errors() {
+        let fixture = ["malformed_model_output", "malformed_tool_use", "end_turn"];
+
+        let actual = fixture.map(|reason| {
+            broken_answer_error(&fixture_message_stop(reason)).map(|error| {
+                let is_retryable = matches!(
+                    error.downcast_ref::<forge_domain::Error>(),
+                    Some(forge_domain::Error::Retryable(_))
+                );
+                (is_retryable, error.to_string())
+            })
+        });
+
+        let expected = [
+            Some((
+                true,
+                "Bedrock returned a broken answer (stop reason malformed_model_output)".to_string(),
+            )),
+            Some((
+                true,
+                "Bedrock returned a broken answer (stop reason malformed_tool_use)".to_string(),
+            )),
+            None,
+        ];
         assert_eq!(actual, expected);
     }
 

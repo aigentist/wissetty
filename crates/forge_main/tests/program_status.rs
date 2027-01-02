@@ -33,8 +33,7 @@ const CURSOR_QUERY: &str = "\x1b[6n";
 const CHEVRON: &str = "\u{f013e}";
 /// Text in the empty line for the next prompt
 const FOLLOW_UP_HINT: &str = "ESC - end";
-/// Arguments that fail before the turn. Nothing reads typed text then: the
-/// query for the colors of an answer would.
+/// Arguments that fail before the turn
 const FAILING: [&str; 4] = ["-p", "Hi", "--conversation", "missing.json"];
 /// Ends the output of the program
 const END: &str = "<end of the output>";

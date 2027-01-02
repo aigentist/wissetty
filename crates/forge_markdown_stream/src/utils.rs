@@ -22,20 +22,59 @@ const THEME_DETECT_TIMEOUT: Duration = Duration::from_millis(100);
 /// Process-wide cache for the detected terminal theme mode.
 static THEME_MODE: OnceLock<ThemeMode> = OnceLock::new();
 
-/// Detects the terminal theme mode (dark or light), querying the terminal at
-/// most once per process lifetime. Subsequent calls return the cached result.
+/// Detects the terminal theme mode (dark or light). The terminal is asked at
+/// most once per process lifetime, and later calls return the cached result.
+///
 /// Falls back to dark mode if the terminal does not respond within the timeout.
+/// While the terminal cannot be asked without harm, for example because typed
+/// text waits in it, the result is dark mode too, but a later call tries again.
 pub fn detect_theme_mode() -> ThemeMode {
-    *THEME_MODE.get_or_init(|| {
-        use terminal_colorsaurus::{QueryOptions, ThemeMode as ColorsaurusThemeMode, theme_mode};
+    if let Some(mode) = THEME_MODE.get() {
+        return *mode;
+    }
+    #[cfg(unix)]
+    if !can_ask_terminal().unwrap_or(false) {
+        return ThemeMode::Dark;
+    }
+    *THEME_MODE.get_or_init(ask_terminal)
+}
 
-        let mut opts = QueryOptions::default();
-        opts.timeout = THEME_DETECT_TIMEOUT;
-        match theme_mode(opts) {
-            Ok(ColorsaurusThemeMode::Light) => ThemeMode::Light,
-            Ok(ColorsaurusThemeMode::Dark) | Err(_) => ThemeMode::Dark,
-        }
-    })
+fn ask_terminal() -> ThemeMode {
+    use terminal_colorsaurus::{QueryOptions, ThemeMode as ColorsaurusThemeMode, theme_mode};
+
+    let mut opts = QueryOptions::default();
+    opts.timeout = THEME_DETECT_TIMEOUT;
+    match theme_mode(opts) {
+        Ok(ColorsaurusThemeMode::Light) => ThemeMode::Light,
+        Ok(ColorsaurusThemeMode::Dark) | Err(_) => ThemeMode::Dark,
+    }
+}
+
+/// Returns whether a query loses no typed text. The answer of the terminal
+/// follows that text in the same input, so reading it would drop the text.
+#[cfg(unix)]
+fn can_ask_terminal() -> std::io::Result<bool> {
+    use std::os::fd::AsRawFd;
+
+    use nix::libc;
+    use nix::unistd::{getpgrp, tcgetpgrp};
+
+    // The same terminal as the one of the query
+    let mut terminal = terminal_trx::terminal()?;
+    // The system stops a background job that changes the terminal
+    if !terminal.has_connected_stdio_stream() || tcgetpgrp(&terminal)? != getpgrp() {
+        return Ok(false);
+    }
+    let mut terminal = terminal.lock();
+    // Otherwise a line without Enter is not counted
+    let terminal = terminal.enable_raw_mode()?;
+    let mut count: libc::c_int = 0;
+    // SAFETY: The call only writes to `count`, which lives longer
+    let result = unsafe { libc::ioctl(terminal.as_raw_fd(), libc::FIONREAD, &mut count) };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(count == 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

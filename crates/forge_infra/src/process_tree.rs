@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::task::Poll;
 
 use anyhow::Context;
+use forge_domain::TimeLimit;
 use tokio::process::{Child, Command};
 
 /// Ends a command together with all processes it started when it is dropped,
@@ -50,6 +51,126 @@ impl Drop for ProcessTreeGuard {
     }
 }
 
+/// Ends a command in the terminal together with all processes it started when
+/// it is dropped after the time limit, unless the command has already ended.
+/// The command is in the process group of this program, so its processes are
+/// found through their parents.
+pub(crate) struct TimeLimitGuard {
+    pid: Option<u32>,
+    time_limit: TimeLimit,
+}
+
+impl TimeLimitGuard {
+    /// Creates the guard of a command.
+    ///
+    /// # Arguments
+    /// * `pid` - The process id of the command, if it still runs.
+    /// * `time_limit` - Tells whether the time limit is over.
+    pub(crate) fn new(pid: Option<u32>, time_limit: TimeLimit) -> Self {
+        Self { pid, time_limit }
+    }
+
+    /// Marks the command as ended, so that nothing is killed any more.
+    pub(crate) fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for TimeLimitGuard {
+    fn drop(&mut self) {
+        let Some(pid) = self.pid.filter(|_| self.time_limit.is_over()) else {
+            return;
+        };
+
+        #[cfg(unix)]
+        if let Ok(pid) = i32::try_from(pid) {
+            kill_descendants(nix::unistd::Pid::from_raw(pid));
+        }
+
+        #[cfg(windows)]
+        drop(ProcessTreeGuard::new(Some(pid)));
+    }
+}
+
+/// Kills a process and all its descendants. They are stopped first, because the
+/// children of a killed process get another parent and could not be found any
+/// more. If one of them had the terminal, this program takes it back.
+#[cfg(unix)]
+fn kill_descendants(root: nix::unistd::Pid) {
+    use nix::sys::signal::{Signal, kill};
+
+    let _ = kill(root, Signal::SIGSTOP);
+    let mut stopped = std::collections::BTreeSet::from([root]);
+    loop {
+        let found: Vec<_> = parent_ids()
+            .into_iter()
+            .filter(|(pid, parent)| stopped.contains(parent) && !stopped.contains(pid))
+            .map(|(pid, _)| pid)
+            .collect();
+        if found.is_empty() {
+            break;
+        }
+        for pid in found {
+            let _ = kill(pid, Signal::SIGSTOP);
+            stopped.insert(pid);
+        }
+    }
+    let groups: Vec<_> = stopped
+        .iter()
+        .filter_map(|pid| nix::unistd::getpgid(Some(*pid)).ok())
+        .collect();
+    for pid in stopped {
+        let _ = kill(pid, Signal::SIGKILL);
+    }
+    crate::terminal_guard::take_terminal_from(&groups);
+}
+
+/// Returns the ids of all processes, each with the id of its parent, or nothing
+/// if they cannot be read.
+#[cfg(unix)]
+fn parent_ids() -> Vec<(nix::unistd::Pid, nix::unistd::Pid)> {
+    use nix::unistd::Pid;
+
+    if cfg!(target_os = "linux") {
+        return process_ids()
+            .into_iter()
+            .filter_map(|pid| {
+                let stat = std::fs::read(format!("/proc/{pid}/stat")).ok()?;
+                let stat = bstr::ByteSlice::to_str_lossy(stat.as_slice());
+                // The name of the program can contain spaces and parentheses
+                let (_, fields) = stat.rsplit_once(')')?;
+                let parent = fields.split_whitespace().nth(1)?.parse().ok()?;
+                Some((pid, Pid::from_raw(parent)))
+            })
+            .collect();
+    }
+    list_processes(&["-o", "pid=", "-o", "ppid="])
+        .lines()
+        .filter_map(|line| {
+            let mut ids = line.split_whitespace().map(|id| id.parse().ok());
+            let (pid, parent) = (ids.next()??, ids.next()??);
+            Some((Pid::from_raw(pid), Pid::from_raw(parent)))
+        })
+        .collect()
+}
+
+/// Returns the output of `ps` for all processes, or nothing if it fails.
+///
+/// # Arguments
+/// * `columns` - The options that choose the columns.
+#[cfg(unix)]
+fn list_processes(columns: &[&str]) -> String {
+    std::process::Command::new("ps")
+        .arg("-A")
+        .args(columns)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .and_then(|output| String::from_utf8(output.stdout).ok())
+        .unwrap_or_default()
+}
+
 /// Kills the process group of a command. If the command leads a session, also
 /// kills the other groups in it, such as those that `timeout` creates.
 #[cfg(unix)]
@@ -91,14 +212,7 @@ fn process_ids() -> Vec<nix::unistd::Pid> {
             .filter_map(|entry| entry.file_name().into_string().ok())
             .collect()
     } else {
-        std::process::Command::new("ps")
-            .args(["-A", "-o", "pid="])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()
-            .and_then(|output| String::from_utf8(output.stdout).ok())
-            .unwrap_or_default()
+        list_processes(&["-o", "pid="])
             .split_whitespace()
             .map(String::from)
             .collect()
