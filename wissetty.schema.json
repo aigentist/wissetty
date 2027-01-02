@@ -416,6 +416,11 @@
       "type": "boolean",
       "default": false
     },
+    "model_summary": {
+      "description": "Experimental: whether a manual compaction also asks the model of the\nagent for notes about decisions, findings and the next step, which the\nsummary then contains. Defaults to `false`.",
+      "type": "boolean",
+      "default": false
+    },
     "subagents": {
       "description": "Whether the wissetty agent has the `task` tool to delegate work to\nother agents. It never has the `sage` tool, with either value.",
       "type": "boolean",

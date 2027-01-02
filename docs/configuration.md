@@ -155,7 +155,7 @@ It lets every program in a visible pane send any control sequence to the termina
 
 ### `[compact]`: shorten long conversations
 
-Wissetty builds the summary itself from the messages and tool calls, without another model request.
+Wissetty builds the summary itself from the messages and tool calls, without another model request. With the experiment [Summary by the model](experimental/model-summary.md), `/compact` also asks the model.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -173,7 +173,7 @@ Wissetty builds the summary itself from the messages and tool calls, without ano
 - With a `token_threshold` of a few thousand tokens or less, the summary has room for only a few entries.
 - For `token_threshold`, the tokens that the provider counted for the last answer apply, with the system prompt and the tool definitions, plus an estimate of the newer messages. Without a count of the provider, all messages are estimated.
 - The limits are checked before each request to the model, when the results of the last tool calls are already part of the conversation.
-- An automatic compaction summarises the share of `eviction_window`. If the context would still not be below `token_threshold`, it summarises more old messages, until it is or until only protected messages are left: those of `retention_window` and those that the model has not answered yet, such as new tool results. `/compact` uses only `retention_window`.
+- An automatic compaction summarises the share of `eviction_window`. If the context would still not be below `token_threshold`, it summarises more old messages, until it is or until only protected messages are left: those of `retention_window` and those that the model has not answered yet, such as new tool results. `/compact` keeps only the messages of `retention_window`, and with the experiment [Summary by the model](experimental/model-summary.md) also those without an answer.
 - A tool call always stays together with its results, so a few more messages can be kept.
 - When a limit is reached, Wissetty compacts only if this lowers the number of tokens, messages or turns by at least a tenth of that limit. Otherwise it waits until the conversation has grown, so that a compaction does not follow after every answer.
 - The conversation can still grow beyond `token_threshold`: with a very large `retention_window`, system prompt or first prompt, or when the results of one step are very large. New messages are only estimated until the next answer, so a request can also be somewhat larger than the limit.

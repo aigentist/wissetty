@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use chrono::Local;
 use forge_config::ForgeConfig;
 use forge_domain::*;
@@ -11,12 +11,14 @@ use url::Url;
 use crate::apply_tunable_parameters::ApplyTunableParameters;
 use crate::changed_files::ChangedFiles;
 use crate::command_hooks::{hook_warnings, submit_prompt};
+use crate::compact::{Compaction, Compactor};
 use crate::dto::ToolsOverview;
 use crate::hooks::{
     CompactionHandler, DoomLoopDetector, PendingTodosHandler, TitleGenerationHandler,
     TracingHandler,
 };
 use crate::init_conversation_metrics::InitConversationMetrics;
+use crate::model_summary::{ModelNotes, SummaryWriter};
 use crate::orch::Orchestrator;
 use crate::provider_models::AllProviderModels;
 use crate::services::{AgentRegistry, CustomInstructionsService, ProviderAuthService};
@@ -333,13 +335,15 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
     /// Compacts the context of the main agent for the given conversation and
     /// persists it. Returns metrics about the compaction (original vs.
     /// compacted tokens and messages).
+    ///
+    /// # Errors
+    /// Returns an error if the conversation cannot be read or saved, or if it
+    /// changed while the model wrote its part of the summary.
     pub async fn compact_conversation(
         &self,
         active_agent_id: AgentId,
         conversation_id: &ConversationId,
     ) -> Result<CompactionResult> {
-        use crate::compact::Compactor;
-
         // Get the conversation
         let mut conversation = self
             .services
@@ -366,13 +370,32 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             return Ok(CompactionResult::from_contexts(&context, &context));
         };
 
-        // Get compact config from the agent
-        let compact = agent.apply_config(&forge_config).compact;
+        let agent = agent.apply_config(&forge_config);
 
         // Apply compaction using the Compactor
         let environment = working_environment(self.services.get_environment(), &conversation);
-        let compaction = Compactor::new(compact, environment).compact(context.clone(), true)?;
-        let result = CompactionResult::from_contexts(&context, &compaction.context);
+        let mut missing_notes = None;
+        let compaction = if forge_config.model_summary {
+            let (compaction, failure) = self
+                .compact_with_model(agent, environment, &context, &forge_config)
+                .await?;
+            missing_notes = failure;
+
+            // The request takes long enough for a change by another process
+            conversation = self
+                .services
+                .find_conversation(conversation_id)
+                .await?
+                .filter(|current| current.context.as_ref() == Some(&context))
+                .context(
+                    "The conversation changed during the compaction. Nothing was compacted.",
+                )?;
+            compaction
+        } else {
+            Compactor::new(agent.compact, environment).compact(context.clone(), true)?
+        };
+        let mut result = CompactionResult::from_contexts(&context, &compaction.context);
+        result.missing_notes = missing_notes;
 
         // Update the conversation with the compacted context
         conversation.context = Some(compaction.context);
@@ -383,6 +406,61 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
             .await?;
 
         Ok(result)
+    }
+
+    /// Compacts a context with a summary that also has notes of the model of
+    /// the agent. Without them the summary has only the facts, and the reason
+    /// is returned too. Nothing is sent if there is nothing to summarize.
+    async fn compact_with_model(
+        &self,
+        agent: Agent,
+        environment: Environment,
+        context: &Context,
+        config: &ForgeConfig,
+    ) -> Result<(Compaction, Option<String>)> {
+        let unwritten =
+            Compactor::new(agent.compact.clone(), environment.clone()).compact_answered(context)?;
+        if unwritten.replaced.is_empty() {
+            return Ok((unwritten, None));
+        }
+
+        let (agent, notes) = match self.prepare_model(&agent).await {
+            Ok((agent, models)) => {
+                let retry = config.retry.clone().unwrap_or_default();
+                let notes = SummaryWriter::new(self.services.clone())
+                    .write(&agent, &models, context.clone(), &retry)
+                    .await;
+                (agent, notes)
+            }
+            Err(error) => {
+                tracing::warn!(?error, "The model for the summary is not available");
+                let reason = format!("the model is not available: {error:#}");
+                (agent, ModelNotes::default().failure(reason))
+            }
+        };
+
+        let failure = notes.failure.clone();
+        let compaction = Compactor::new(agent.compact, environment)
+            .model_notes(notes)
+            .compact_answered(context)?;
+        Ok((compaction, failure))
+    }
+
+    /// Returns the agent with the compaction limit for its model, and the
+    /// models of its provider. The login of the provider is refreshed.
+    async fn prepare_model(&self, agent: &Agent) -> Result<(Agent, Vec<Model>)> {
+        let provider = AgentProviderResolver::new(self.services.clone())
+            .get_provider(Some(agent.id.clone()))
+            .await?;
+        let provider = self
+            .services
+            .provider_auth_service()
+            .refresh_provider_credential(provider)
+            .await?;
+        let models = self.services.models(provider).await?;
+        let selected_model = models.iter().find(|model| model.id == agent.model);
+        let agent = agent.clone().compaction_threshold(selected_model);
+        Ok((agent, models))
     }
 
     pub async fn list_tools(&self) -> Result<ToolsOverview> {
@@ -496,7 +574,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::test_services::{Parts, Reply, TestServices};
+    use crate::test_services::{OFFLINE_PROVIDER, Parts, Reply, TestServices};
 
     fn answer(text: &str) -> Reply {
         Ok(vec![
@@ -659,6 +737,120 @@ mod tests {
         let count = result.original_messages + 1 - result.compacted_messages;
         let expected = context.messages[1..=count].to_vec();
         assert!(count > 1);
+        assert_eq!(actual, expected);
+    }
+
+    /// Returns a saved conversation whose first answer can be summarized, and
+    /// services that ask the model for notes.
+    fn long_conversation() -> (Conversation, Parts) {
+        let context = (0..5).fold(Context::default(), |context, index| {
+            context
+                .add_message(ContextMessage::user(format!("Q{index}"), None))
+                .add_message(ContextMessage::assistant(
+                    format!("A{index}"),
+                    None,
+                    None,
+                    None,
+                ))
+        });
+        let conversation = Conversation::generate()
+            .title("test".to_string())
+            .context(context);
+        let parts = services(&conversation).config(ForgeConfig::default().model_summary(true));
+        (conversation, parts)
+    }
+
+    async fn compact(services: &TestServices, id: &ConversationId) -> Result<CompactionResult> {
+        ForgeApp::new(Arc::new(services.clone()))
+            .compact_conversation(AgentId::WISSETTY, id)
+            .await
+    }
+
+    /// Returns the notes in the summary of the saved conversation.
+    fn saved_notes(services: &TestServices, id: &ConversationId) -> Option<String> {
+        let messages = services.saved(id).context.unwrap_or_default().messages;
+        messages.iter().find_map(|entry| match &entry.message {
+            ContextMessage::Text(text) => text.summary.as_ref()?.notes.clone(),
+            _ => None,
+        })
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_keeps_a_title_from_another_process() {
+        let (conversation, parts) = long_conversation();
+        let renamed = conversation.clone().title("renamed".to_string());
+        let parts = parts
+            .saved_elsewhere(renamed)
+            .replies("about to be shortened", [answer("Chose SQLite")]);
+        let fixture = TestServices::new(parts);
+
+        let result = compact(&fixture, &conversation.id).await.unwrap();
+
+        let actual = (
+            fixture.saved(&conversation.id).title,
+            saved_notes(&fixture, &conversation.id),
+            result.missing_notes,
+        );
+        let expected = (
+            Some("renamed".to_string()),
+            Some("Chose SQLite".to_string()),
+            None,
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_keeps_messages_from_another_process() {
+        let (conversation, parts) = long_conversation();
+        let context = conversation.context.clone().unwrap();
+        let continued = conversation
+            .clone()
+            .context(context.add_message(ContextMessage::user("New", None)));
+        let parts = parts
+            .saved_elsewhere(continued.clone())
+            .replies("about to be shortened", [answer("Chose SQLite")]);
+        let fixture = TestServices::new(parts);
+
+        let result = compact(&fixture, &conversation.id).await;
+
+        let actual = fixture.saved(&conversation.id).context;
+        let expected = continued.context;
+        assert!(result.is_err());
+        assert_eq!(actual, expected);
+        assert!(fixture.replaced().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_works_without_the_provider() {
+        let (conversation, parts) = long_conversation();
+        let agent = Agent::new(AgentId::SAGE, OFFLINE_PROVIDER, ModelId::new("test-model"));
+        let fixture = TestServices::new(parts.agent(agent));
+
+        let result = ForgeApp::new(Arc::new(fixture.clone()))
+            .compact_conversation(AgentId::SAGE, &conversation.id)
+            .await
+            .unwrap();
+
+        let actual = (result.missing_notes, fixture.requests().len());
+        let expected = (
+            Some("the model is not available: The provider is offline".to_string()),
+            0,
+        );
+        assert_eq!(actual, expected);
+        assert!(!fixture.replaced().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_manual_compaction_sends_nothing_without_old_messages() {
+        let (conversation, parts) = long_conversation();
+        let context = Context::default().add_message(ContextMessage::user("Q", None));
+        let short = conversation.context(context);
+        let fixture = TestServices::new(parts.conversation(short.clone()));
+
+        let result = compact(&fixture, &short.id).await.unwrap();
+
+        let actual = (result.missing_notes, fixture.requests().len());
+        let expected = (None, 0);
         assert_eq!(actual, expected);
     }
 

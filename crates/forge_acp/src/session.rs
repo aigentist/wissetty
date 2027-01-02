@@ -225,11 +225,15 @@ impl<A: API> Session<A> {
 
 /// Tells the user how much shorter the conversation is.
 fn compacted(result: CompactionResult) -> Events {
-    let text = format!(
+    let mut text = format!(
         "Context size reduced by {:.1}% (tokens), {:.1}% (messages)",
         result.token_reduction_percentage(),
         result.message_reduction_percentage()
     );
+    if let Some(warning) = result.warning() {
+        text.push_str("\n\n");
+        text.push_str(&warning);
+    }
     MpscStream::spawn(|events| async move {
         let content = ChatResponseContent::Markdown { text, partial: false };
         let _ = events.send(Ok(content.into())).await;
@@ -238,6 +242,8 @@ fn compacted(result: CompactionResult) -> Events {
 
 #[cfg(test)]
 mod tests {
+    use forge_domain::ChatResponse;
+    use futures::StreamExt;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -246,6 +252,30 @@ mod tests {
         let (_, requests) = mpsc::channel(1);
         let id = ConversationId::generate();
         Session::new(id, (), requests, true, Options::default())
+    }
+
+    #[tokio::test]
+    async fn test_compaction_without_the_model_gives_the_reason() {
+        let fixture = CompactionResult::new(1000, 500, 20, 10).missing_notes("it is offline");
+
+        let actual: Vec<_> = compacted(fixture)
+            .filter_map(|event| async move {
+                match event.unwrap() {
+                    ChatResponse::TaskMessage {
+                        content: ChatResponseContent::Markdown { text, .. },
+                    } => Some(text),
+                    _ => None,
+                }
+            })
+            .collect()
+            .await;
+
+        let expected = vec![
+            "Context size reduced by 50.0% (tokens), 50.0% (messages)\n\n\
+             The summary was made without the model, because it is offline"
+                .to_string(),
+        ];
+        assert_eq!(actual, expected);
     }
 
     #[test]

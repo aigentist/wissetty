@@ -38,6 +38,7 @@ acp = false
 tool_layout = false
 paste_image = false
 follow_up = false
+model_summary = false
 currency_symbol = "$"
 currency_conversion_rate = 1.0
 subagents = true

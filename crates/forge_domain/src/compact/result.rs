@@ -1,3 +1,4 @@
+use derive_setters::Setters;
 use serde::{Deserialize, Serialize};
 
 use crate::Context;
@@ -5,7 +6,8 @@ use crate::Context;
 /// Contains metrics related to context compaction
 /// This struct provides information about the compaction operation
 /// such as the original and compacted token counts.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Setters)]
+#[setters(strip_option, into)]
 pub struct CompactionResult {
     /// Number of tokens in the original context
     pub original_tokens: usize,
@@ -15,6 +17,9 @@ pub struct CompactionResult {
     pub original_messages: usize,
     /// Number of messages after compaction
     pub compacted_messages: usize,
+    /// Why the summary has no new notes of the model, if they were asked for
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_notes: Option<String>,
 }
 
 impl CompactionResult {
@@ -30,6 +35,7 @@ impl CompactionResult {
             compacted_tokens,
             original_messages,
             compacted_messages,
+            missing_notes: None,
         }
     }
 
@@ -50,6 +56,14 @@ impl CompactionResult {
             original.messages.len(),
             compacted.messages.len(),
         )
+    }
+
+    /// Returns a text for the user if the notes of the model are missing.
+    pub fn warning(&self) -> Option<String> {
+        let reason = self.missing_notes.as_ref()?;
+        Some(format!(
+            "The summary was made without the model, because {reason}"
+        ))
     }
 
     /// Calculate the percentage reduction in tokens

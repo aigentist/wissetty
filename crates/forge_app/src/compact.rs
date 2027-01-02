@@ -5,6 +5,7 @@ use forge_domain::{
 use tracing::info;
 
 use crate::TemplateEngine;
+use crate::model_summary::ModelNotes;
 use crate::transformers::{SummaryTransformer, limit_summary};
 
 /// Result of a compaction.
@@ -27,11 +28,22 @@ impl Compaction {
 pub struct Compactor {
     compact: Compact,
     environment: Environment,
+    model_notes: ModelNotes,
 }
 
 impl Compactor {
     pub fn new(compact: Compact, environment: Environment) -> Self {
-        Self { compact, environment }
+        Self { compact, environment, model_notes: ModelNotes::default() }
+    }
+
+    /// Adds what a model wrote about the conversation to the new summary.
+    ///
+    /// # Arguments
+    ///
+    /// * `model_notes` - The notes, and the usage of their request
+    pub(crate) fn model_notes(mut self, model_notes: ModelNotes) -> Self {
+        self.model_notes = model_notes;
+        self
     }
 
     /// Applies the standard compaction transformer pipeline to a context
@@ -56,7 +68,10 @@ impl Compactor {
     fn render(context_summary: &ContextSummary) -> anyhow::Result<String> {
         TemplateEngine::default().render(
             "wissetty-partial-summary-frame.md",
-            &serde_json::json!({"messages": context_summary.messages}),
+            &serde_json::json!({
+                "messages": context_summary.messages,
+                "notes": context_summary.notes,
+            }),
         )
     }
 }
@@ -113,6 +128,25 @@ impl Compactor {
             }
             share = (share + Self::SHARE_STEP).min(1.0);
         }
+    }
+
+    /// Summarizes everything that neither the retention window protects nor
+    /// the model has not answered yet. The context stays unchanged if there is
+    /// nothing to summarize.
+    ///
+    /// # Arguments
+    ///
+    /// * `context` - The context to compact
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the summary cannot be rendered.
+    pub(crate) fn compact_answered(&self, context: &Context) -> anyhow::Result<Compaction> {
+        let retention = self
+            .compact
+            .retention_window
+            .unwrap_or(Compact::DEFAULT_RETENTION_WINDOW);
+        self.compact_share(context, 1.0, retention)
     }
 
     /// Summarizes at most a share of the context. The messages that the model
@@ -189,7 +223,10 @@ impl Compactor {
         let sequence_context = Context::default().messages(compaction_sequence.clone());
 
         // Generate context summary with tool call information
-        let context_summary = ContextSummary::from(&sequence_context);
+        let mut context_summary = ContextSummary::from(&sequence_context);
+        if let Some(text) = &self.model_notes.text {
+            context_summary.notes = Some(text.clone());
+        }
 
         // Apply transformers to reduce redundant operations and clean up
         let context_summary = self.transform(context_summary);
@@ -244,6 +281,7 @@ impl Compactor {
             .messages
             .iter_mut()
             .filter_map(|entry| entry.usage.take())
+            .chain(self.model_notes.usage)
             .reduce(|a, b| a.accumulate(&b));
 
         // Replace the range with the summary
@@ -282,7 +320,7 @@ impl Compactor {
 mod tests {
     use std::path::PathBuf;
 
-    use forge_domain::MessageEntry;
+    use forge_domain::{MessageEntry, TokenCount, Usage};
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -328,6 +366,124 @@ mod tests {
                 answer("R3").into(),
             ],
         ];
+        assert_eq!(actual, expected);
+    }
+
+    fn usage(total_tokens: usize) -> Usage {
+        Usage {
+            total_tokens: TokenCount::Actual(total_tokens),
+            ..Default::default()
+        }
+    }
+
+    /// Returns the summary of a context with its text and usage.
+    fn summary(context: &Context) -> (ContextSummary, String, Option<Usage>) {
+        context
+            .messages
+            .iter()
+            .find_map(|entry| match &**entry {
+                ContextMessage::Text(text) => {
+                    Some((text.summary.clone()?, text.content.clone(), entry.usage))
+                }
+                _ => None,
+            })
+            .expect("The context should have a summary")
+    }
+
+    #[test]
+    fn test_notes_of_the_model_are_part_of_the_summary() {
+        let notes = ModelNotes::default().text("Chose SQLite").usage(usage(5));
+        let compact = Compact::new().retention_window(0usize);
+        let compactor = Compactor::new(compact, test_environment()).model_notes(notes);
+        let answer = ContextMessage::assistant("R1", None, None, None);
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("M1", None))
+            .add_entry(MessageEntry::from(answer).usage(usage(100)));
+
+        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+
+        let (summary, text, actual) = summary(&compacted);
+        let expected = Some(usage(105));
+        assert_eq!(actual, expected);
+        assert_eq!(summary.notes.as_deref(), Some("Chose SQLite"));
+        assert!(text.contains("<notes>\nChose SQLite\n</notes>"), "{text}");
+        assert!(text.contains("R1"), "{text}");
+    }
+
+    #[test]
+    fn test_usage_of_a_refused_answer_counts() {
+        let notes = ModelNotes::default().usage(usage(5)).failure("too long");
+        let compact = Compact::new().retention_window(0usize);
+        let compactor = Compactor::new(compact, test_environment()).model_notes(notes);
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("M1", None))
+            .add_message(ContextMessage::assistant("R1", None, None, None));
+
+        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+
+        let (summary, text, actual) = summary(&compacted);
+        let expected = Some(usage(5));
+        assert_eq!(actual, expected);
+        assert_eq!(summary.notes, None);
+        assert!(!text.contains("Notes"), "{text}");
+    }
+
+    #[test]
+    fn test_later_compactions_keep_the_notes_and_shorten_the_facts() {
+        let limited = Compact::new()
+            .retention_window(0usize)
+            .token_threshold(4_000usize);
+        let notes = ModelNotes::default().text("Chose SQLite. ".repeat(100));
+        let first = Compactor::new(limited.clone(), test_environment())
+            .model_notes(notes.clone())
+            .compact_answered(
+                &Context::default()
+                    .add_message(ContextMessage::user("M1", None))
+                    .add_message(ContextMessage::assistant("R1", None, None, None)),
+            )
+            .unwrap()
+            .context;
+        let fixture = (0..50).fold(first, |context, index| {
+            context
+                .add_message(ContextMessage::user(
+                    format!("M{index} {}", "m".repeat(200)),
+                    None,
+                ))
+                .add_message(ContextMessage::assistant(
+                    format!("R{index} {}", "r".repeat(200)),
+                    None,
+                    None,
+                    None,
+                ))
+        });
+
+        let compacted = Compactor::new(limited.clone(), test_environment())
+            .compact(fixture, true)
+            .unwrap()
+            .context;
+
+        let (summary, text, _) = summary(&compacted);
+        let size = ContextMessage::user(text, None).token_count_approx();
+        assert_eq!(summary.notes, notes.text);
+        assert!(size <= limited.summary_limit(), "{size}");
+        assert!(!summary.messages.is_empty());
+    }
+
+    #[test]
+    fn test_attachment_without_an_answer_stays() {
+        let compact = Compact::new().retention_window(0usize);
+        let compactor = Compactor::new(compact, test_environment());
+        let file = TextMessage::new(Role::User, "attached file").droppable(true);
+        let fixture = Context::default()
+            .add_message(ContextMessage::user("M1", None))
+            .add_message(ContextMessage::assistant("R1", None, None, None))
+            .add_message(ContextMessage::user("M2", None))
+            .add_message(ContextMessage::Text(file));
+
+        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+
+        let actual = compacted.messages[compacted.messages.len() - 2..].to_vec();
+        let expected = fixture.messages[2..].to_vec();
         assert_eq!(actual, expected);
     }
 
@@ -605,7 +761,7 @@ mod tests {
             ),
         ];
 
-        let context_summary = ContextSummary { messages };
+        let context_summary = ContextSummary::new(messages);
         let data = serde_json::json!({"messages": context_summary.messages});
 
         let actual = render_template(&data);
@@ -660,7 +816,7 @@ mod tests {
             ),
         ];
 
-        let context_summary = ContextSummary { messages };
+        let context_summary = ContextSummary::new(messages);
         let data = serde_json::json!({"messages": context_summary.messages});
 
         let actual = render_template(&data);

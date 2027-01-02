@@ -1168,7 +1168,8 @@ mod tests {
                 SummaryMessage::content("Done"),
                 SummaryToolCall::shell("ls").is_success(Some(true)).into(),
             ],
-        )]);
+        )])
+        .notes("Chose SQLite");
         let fixture = Context::default().add_message(ContextMessage::Text(
             TextMessage::new(Role::User, "Summary").summary(summary),
         ));

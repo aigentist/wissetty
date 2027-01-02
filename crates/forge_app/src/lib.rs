@@ -19,11 +19,13 @@ mod http_client;
 mod infra;
 mod init_conversation_metrics;
 mod mcp_executor;
+mod model_summary;
 mod operation;
 mod orch;
 #[cfg(test)]
 mod orch_spec;
 mod provider_models;
+mod request;
 pub mod retry;
 mod services;
 mod set_conversation_id;
