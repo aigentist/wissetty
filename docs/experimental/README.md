@@ -16,7 +16,6 @@ Each experiment has its own page with its setting, examples and limits.
 | [Questions during the work](questions.md) | The agent asks you a question and continues with your answer | `ask_user` |
 | [Messages while the agent works](messages.md) | You write to the agent without stopping it | `message_while_working` |
 | [Messages during commands](messages-during-commands.md) | You also write while a command runs, which then has no terminal | `message_during_command` |
-| [MCP commands](mcp-commands.md) | Commands such as `:mcp` and `:mcp-login` for your MCP servers | `mcp_commands` |
 | [Worktree for the agent](agent-worktree.md) | The agent works in its own git worktree when you ask for it | `agent_worktree` |
 | [Images in the terminal](images.md) | Images of the conversation are shown in Kitty and Ghostty | `inline_images` |
 | [Agent view](agent-view.md) | You see each subagent in a row and can watch it work | `agent_view` |
@@ -32,19 +31,19 @@ Run `/experiments` in the interactive mode, `:experiments` at your shell prompt 
 
 ```text
 Experiments ❯
-▌ [on]   Forks                           Subagents that know the conversation so far
-▌ [off]  Questions during the work       The agent asks you a question and continues with your answer
-▌ [off]  Messages while the agent works  You write to the agent without stopping it
-▌ [off]  Messages during commands        You also write while a command runs, which then has no terminal
-▌ [off]  MCP commands                    Commands such as mcp and mcp-login for your MCP servers
-▌ [off]  Worktree for the agent          The agent works in its own git worktree when you ask for it
-▌ [off]  Images in the terminal          Images of the conversation are shown in Kitty and Ghostty
-▌ [off]  Agent view                      You see each subagent in a row and can watch it work
-▌ [off]  Agent for editors               You use Wissetty in the chat of an editor that supports ACP
-▌ [off]  Tool layout                     Clear headers for tools and agents, with their output below
-▌ [off]  Images from the clipboard       Alt+V attaches the image of the clipboard to your message
-▌ [off]  Follow-up prompts               After a prompt with ":." you write the next one until you press ESC
-▌ [off]  Summary by the model            /compact also asks the model for decisions, findings and the next step
+▌ [on]        Forks                           Subagents that know the conversation so far
+▌ [off]       Questions during the work       The agent asks you a question and continues with your answer
+▌ [off]       Messages while the agent works  You write to the agent without stopping it
+▌ [off]       Messages during commands        You also write while a command runs, which then has no terminal
+▌ [off]       Worktree for the agent          The agent works in its own git worktree when you ask for it
+▌ [off]       Images in the terminal          Images of the conversation are shown in Kitty and Ghostty
+▌ [off]       Agent view                      You see each subagent in a row and can watch it work
+▌ [off]       Agent for editors               You use Wissetty in the chat of an editor that supports ACP
+▌ [off]       Tool layout                     Clear headers for tools and agents, with their output below
+▌ [off]       Images from the clipboard       Alt+V attaches the image of the clipboard to your message
+▌ [off]       Follow-up prompts               After a prompt with ":." you write the next one until you press ESC
+▌ [off]       Summary by the model            /compact also asks the model for decisions, findings and the next step
+▌ [built in]  MCP commands                    Always on since 1.4.0
 ```
 
 `Enter` switches the selected experiment and saves the change in your [configuration file](../configuration.md#find-your-configuration) at once. The list stays open until you press `Esc`. In the interactive mode the change applies from your next message. Other sessions that are already running keep their state until you restart them.

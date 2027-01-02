@@ -2,15 +2,6 @@
 
 # MCP server action handlers
 
-# The MCP commands are an experiment. Tells whether the name is one of them and
-# the program does not list it, because the experiment is off.
-function _forge_mcp_is_off() {
-    [[ "$1" == mcp || "$1" == mcp-* ]] || return 1
-    # The setting may have changed since the list was loaded
-    _WISSETTY_COMMANDS=""
-    ! _forge_get_commands | grep -qE "^$1 +COMMAND"
-}
-
 # Runs an `mcp` command on a server picked from a list. The remaining arguments
 # go to the picker.
 function _forge_mcp_with_server() {

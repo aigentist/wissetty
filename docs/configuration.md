@@ -85,7 +85,6 @@ max_attempts = 5
 | `ask_user` | `false` | [Experimental](experimental/README.md): let the agent [ask you a question](experimental/questions.md) during its work and continue with the answer |
 | `message_while_working` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages.md) while it works |
 | `message_during_command` | `false` | [Experimental](experimental/README.md): [write to the agent](experimental/messages-during-commands.md) also while a command runs; needs `message_while_working` |
-| `mcp_commands` | `false` | [Experimental](experimental/README.md): [commands for your MCP servers](experimental/mcp-commands.md) such as `:mcp` and `:mcp-login` |
 | `agent_worktree` | `false` | [Experimental](experimental/README.md): let the agent work in [its own git worktree](experimental/agent-worktree.md) when you ask for it |
 | `inline_images` | `false` | [Experimental](experimental/README.md): show the [images of the conversation](experimental/images.md) in Kitty and Ghostty |
 | `agent_view` | `false` | [Experimental](experimental/README.md): a row and a [live view](experimental/agent-view.md) for each subagent |
@@ -231,7 +230,7 @@ These settings exist only as variables:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `WISSETTY_CONFIG` | see above | Data directory |
-| `WISSETTY_EDITOR` | `$EDITOR`, then `nano`, on Windows `notepad.exe` | Editor for prompts, the configuration file, hooks, permission rules and, as an [experiment](experimental/mcp-commands.md), MCP servers |
+| `WISSETTY_EDITOR` | `$EDITOR`, then `nano`, on Windows `notepad.exe` | Editor for prompts, the configuration file, hooks, permission rules and [MCP servers](mcp.md#manage-servers-with-commands) |
 | `WISSETTY_BANNER` | Wissetty logo | Text shown instead of the logo at the start |
 | `WISSETTY_LOG` | `forge=info` | [Log level](troubleshooting.md#collect-and-redact-logs), for example `forge=debug` |
 | `NERD_FONT`, `USE_NERD_FONT` | on | `1` or `true` shows icons in the shell prompt, any other value such as `0` hides them. An empty value counts as not set. `NERD_FONT` has priority. |

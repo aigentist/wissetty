@@ -333,12 +333,6 @@ pub struct ForgeConfig {
     #[serde(default)]
     pub message_during_command: bool,
 
-    /// Experimental: whether there are commands for MCP servers, such as
-    /// `:mcp` in the shell and `/mcp` in the interactive mode. Defaults to
-    /// `false`.
-    #[serde(default)]
-    pub mcp_commands: bool,
-
     /// Experimental: whether the main agent can create a git worktree next to
     /// the repository and work there when it is asked to. Defaults to `false`.
     #[serde(default)]
@@ -429,7 +423,6 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user,
             Experiment::MessageWhileWorking => self.message_while_working,
             Experiment::MessageDuringCommand => self.message_during_command,
-            Experiment::McpCommands => self.mcp_commands,
             Experiment::AgentWorktree => self.agent_worktree,
             Experiment::InlineImages => self.inline_images,
             Experiment::AgentView => self.agent_view,
@@ -452,7 +445,6 @@ impl ForgeConfig {
             Experiment::AskUser => self.ask_user = on,
             Experiment::MessageWhileWorking => self.message_while_working = on,
             Experiment::MessageDuringCommand => self.message_during_command = on,
-            Experiment::McpCommands => self.mcp_commands = on,
             Experiment::AgentWorktree => self.agent_worktree = on,
             Experiment::InlineImages => self.inline_images = on,
             Experiment::AgentView => self.agent_view = on,

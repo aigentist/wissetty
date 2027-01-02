@@ -169,15 +169,6 @@ function forge-accept-line() {
     _forge_begin_output
     
     local typed_buffer="$BUFFER"
-    if _forge_mcp_is_off "$user_action"; then
-        _forge_action_default "$user_action" "$input_text"
-        local action_status=$?
-        _forge_osc133_emit "D;$action_status"
-        _forge_osc133_emit "A"
-        _forge_reset
-        (( ! ${+_WISSETTY_P10K_STATUS} )) || _forge_update_p10k_status
-        return $action_status
-    fi
 
     # Dispatch to appropriate action handler using pattern matching
     case "$user_action" in

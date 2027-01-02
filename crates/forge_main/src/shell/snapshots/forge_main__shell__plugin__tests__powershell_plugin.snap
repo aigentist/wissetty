@@ -369,12 +369,6 @@ function _wissetty_action_commit_preview([string]$Text) {
     $message = [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($message)
     $script:Prefill = "git commit $option '$message'"
 }
-function _wissetty_mcp_is_off([string]$Name) {
-    if ($Name -cnotmatch '^mcp(-|$)') { return $false }
-    $script:Commands = ''
-    _wissetty_load_commands
-    $Commands -cnotmatch "(?m)^$Name +COMMAND"
-}
 function _wissetty_mcp_with_server([string]$Command, [string]$Text, [string[]]$Options = @()) {
     $name = _wissetty_select (@('mcp') + $Options) $Text
     if ($name) { _wissetty_exec mcp, $Command, '--', $name }
@@ -688,10 +682,6 @@ function _wissetty_dispatch([string]$Line) {
     if ($action -ceq 'commit' -and $text -cmatch '(?s)^\s*preview(\s+(.*))?$') {
         $action = 'commit-preview'
         $text = $Matches[2]
-    }
-    if (_wissetty_mcp_is_off $action) {
-        _wissetty_action_default $action $text
-        return
     }
     switch -CaseSensitive -Regex ($action) {
         '^(conversation-new|new|n)$' { _wissetty_action_new $text }

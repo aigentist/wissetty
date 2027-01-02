@@ -60,7 +60,7 @@ PowerShell does not interpret the text, so quotes, `$`, backticks, `|`, `>` and 
 - [Prompts, agents and attached files](zsh.md#prompt-with-)
 - [All `:` commands](zsh.md#commands-and-keybindings); `:help` lists them with their short aliases
 - [Follow-up prompts](experimental/follow-up.md) with `:.`, an experiment
-- [Commands for your MCP servers](experimental/mcp-commands.md), such as `:mcp`, `:mcp-login` and `:mcp-toggle`, an experiment
+- [Commands for your MCP servers](mcp.md#manage-servers-with-commands), such as `:mcp`, `:mcp-login` and `:mcp-toggle`
 - [The worktree of the agent](experimental/agent-worktree.md), `:worktree`, an experiment
 - [Switching conversations](zsh.md#switch-conversations)
 - [Copying over SSH](zsh.md#copy-over-ssh)
