@@ -32,6 +32,11 @@ mod model;
 mod oauth_callback;
 mod pasted_image;
 mod porcelain;
+#[cfg(unix)]
+mod program_status;
+#[cfg(not(unix))]
+#[path = "program_status_unsupported.rs"]
+mod program_status;
 mod prompt;
 mod sandbox;
 mod shell;
@@ -40,6 +45,8 @@ mod status_line;
 mod stream_renderer;
 mod terminal_input;
 mod terminal_output;
+#[cfg(unix)]
+mod terminal_query;
 mod title_display;
 mod tool_layout;
 mod tools_display;
@@ -55,9 +62,21 @@ pub use sandbox::Sandbox;
 pub use title_display::*;
 pub use ui::UI;
 
-/// Leaves the view of a subagent and restores the terminal settings, if keys
-/// are read. It can be called from a panic hook and from any thread.
+/// Leaves the view of a subagent, restores the terminal settings, if keys are
+/// read, and reports that the user has ended the program. It can be called from
+/// any thread.
 pub fn clean_up_terminal() {
+    clean_up(false);
+}
+
+/// Does the same as [`clean_up_terminal`], but reports an error. It can be
+/// called from a panic hook.
+pub fn clean_up_terminal_after_panic() {
+    clean_up(true);
+}
+
+fn clean_up(is_failed: bool) {
     agent_view::leave_alternate_screen();
     key_listener::restore_terminal();
+    program_status::close_status(is_failed);
 }

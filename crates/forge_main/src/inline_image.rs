@@ -306,32 +306,13 @@ fn name(answer: &str) -> Option<&str> {
     rest.split_once("\x1b\\").map(|(name, _)| name)
 }
 
-/// Checks whether an answer has the device attributes, which every terminal
-/// sends
-#[cfg(any(unix, test))]
-fn has_attributes(answer: &str) -> bool {
-    answer.split("\x1b[?").skip(1).any(|rest| {
-        rest.trim_start_matches(|char: char| char.is_ascii_digit() || char == ';')
-            .starts_with('c')
-    })
-}
-
 #[cfg(unix)]
 mod query {
-    use std::fs::File;
-    use std::io::{Read, Write};
-    use std::time::{Duration, Instant};
-
-    use bstr::ByteSlice;
     use nix::libc;
-    use nix::sys::termios::{
-        LocalFlags, SetArg, SpecialCharacterIndices, Termios, tcgetattr, tcsetattr,
-    };
 
-    use super::{Terminal, has_attributes, is_passed_through, is_supported, name};
+    use super::{Terminal, is_passed_through, is_supported, name};
     use crate::key_listener::is_foreground;
-
-    const TIME_LIMIT: Duration = Duration::from_secs(1);
+    use crate::terminal_query::Connection;
 
     /// Finds out what the terminal can do
     pub async fn terminal() -> Terminal {
@@ -352,8 +333,7 @@ mod query {
     }
 
     fn ask_terminal() -> anyhow::Result<Terminal> {
-        let tty = File::options().read(true).write(true).open("/dev/tty")?;
-        let connection = Connection::new(tty)?;
+        let connection = Connection::open()?;
 
         // The name comes first, because tmux takes a graphics query for a new
         // title of the pane
@@ -373,57 +353,6 @@ mod query {
         } else {
             Terminal::Unsupported
         })
-    }
-
-    /// Terminal that does not show or wait for typed lines until this is
-    /// dropped
-    struct Connection {
-        tty: File,
-        original: Termios,
-        start: Instant,
-    }
-
-    impl Connection {
-        fn new(tty: File) -> anyhow::Result<Self> {
-            let original = tcgetattr(&tty)?;
-            let mut mode = original.clone();
-            mode.local_flags
-                .remove(LocalFlags::ICANON | LocalFlags::ECHO);
-            // A read ends after a tenth of a second without an answer
-            for (index, value) in [
-                (SpecialCharacterIndices::VMIN, 0),
-                (SpecialCharacterIndices::VTIME, 1),
-            ] {
-                if let Some(entry) = mode.control_chars.get_mut(index as usize) {
-                    *entry = value;
-                }
-            }
-            tcsetattr(&tty, SetArg::TCSANOW, &mode)?;
-            Ok(Self { tty, original, start: Instant::now() })
-        }
-
-        /// Sends a query and returns all that arrives until the device
-        /// attributes or the time limit, which all queries share
-        fn ask(&self, query: &str) -> anyhow::Result<String> {
-            let mut tty = &self.tty;
-            tty.write_all(format!("{query}\x1b[c").as_bytes())?;
-            let mut answer = Vec::new();
-            let mut buffer = [0; 1024];
-            while self.start.elapsed() < TIME_LIMIT {
-                let length = tty.read(&mut buffer)?;
-                answer.extend(buffer.iter().take(length));
-                if has_attributes(&answer.to_str_lossy()) {
-                    break;
-                }
-            }
-            Ok(answer.to_str_lossy().into_owned())
-        }
-    }
-
-    impl Drop for Connection {
-        fn drop(&mut self) {
-            let _ = tcsetattr(&self.tty, SetArg::TCSANOW, &self.original);
-        }
     }
 
     /// Checks whether tmux passes pictures on and all terminals that show its
@@ -714,22 +643,15 @@ mod tests {
     }
 
     #[test]
-    fn test_answers_of_terminals() {
+    fn test_name_of_the_terminal() {
         let actual = [
             "\u{1b}P>|kitty(0.32.2)\u{1b}\\\u{1b}[?62;c",
             "x\u{1b}[A\u{1b}P>|tmux 3.4\u{1b}\\\u{1b}[?1;2;4c",
             "\u{1b}[?1;2c",
             "\u{1b}P>|kitty(0.3",
-            "\u{1b}[?2026;2$y",
         ]
-        .map(|answer| (name(answer), has_attributes(answer)));
-        let expected = [
-            (Some("kitty(0.32.2)"), true),
-            (Some("tmux 3.4"), true),
-            (None, true),
-            (None, false),
-            (None, false),
-        ];
+        .map(name);
+        let expected = [Some("kitty(0.32.2)"), Some("tmux 3.4"), None, None];
         assert_eq!(actual, expected);
     }
 }

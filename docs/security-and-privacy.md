@@ -167,6 +167,8 @@ Wissetty has no telemetry and no server of its own. Your prompts go directly to 
 - the last lines of your tmux pane, with everything a command printed there, only if you [turn this on](zsh.md#terminal-output-in-tmux) for ZSH or Bash
 - a random ID of the conversation, which some providers need or use for their cache. Each commit message, each command suggestion and each run of `wissetty data` gets its own ID
 
+The [status in the terminal](usage.md#status-in-the-terminal) contains only the state and the name `wissetty`, never prompts, commands or answers.
+
 Separate requests create the title of a conversation, commit messages (the diff, the branch name and recent commit subjects) and command suggestions.
 
 Wissetty also connects to:

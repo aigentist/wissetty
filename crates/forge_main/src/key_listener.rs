@@ -23,7 +23,7 @@ const LINE_FLAGS: LocalFlags = LocalFlags::ICANON.union(LocalFlags::ECHO);
 const ESCAPE: u8 = 0x1b;
 const TAB: char = '\t';
 
-/// Settings to restore, while a listener has the terminal.
+/// Settings to restore, while a listener or a query has the terminal.
 ///
 /// The lock is held only for calls that neither panic nor wait, so the panic
 /// hook can always take it.
@@ -59,6 +59,35 @@ pub fn restore_terminal() {
     let mut saved = saved();
     if saved.as_ref().is_some_and(SavedSettings::restore) {
         *saved = None;
+    }
+}
+
+/// Changes the terminal settings until `restore_settings` or
+/// `restore_terminal` is called.
+///
+/// # Arguments
+///
+/// * `tty` - Open terminal, which no listener uses
+/// * `change` - Changes a copy of the current settings
+///
+/// # Errors
+///
+/// Returns an error if the settings cannot be read or changed.
+pub fn change_settings(tty: &Arc<File>, change: impl FnOnce(&mut Termios)) -> nix::Result<()> {
+    // Locked, so that `restore_terminal` runs before or after both steps
+    let mut saved = saved();
+    let settings = tcgetattr(tty)?;
+    let mut changed = settings.clone();
+    change(&mut changed);
+    tcsetattr(tty, SetArg::TCSANOW, &changed)?;
+    *saved = Some(SavedSettings { tty: tty.clone(), settings });
+    Ok(())
+}
+
+/// Restores the saved terminal settings, if there are any, and forgets them.
+pub fn restore_settings() {
+    if let Some(saved) = saved().take() {
+        saved.restore();
     }
 }
 
@@ -321,9 +350,7 @@ impl KeyListener {
         if let Some(terminal) = self.terminal.take() {
             (self.before_release)();
             self.pending.clear();
-            if let Some(saved) = saved().take() {
-                saved.restore();
-            }
+            restore_settings();
             drop(terminal);
         }
     }
