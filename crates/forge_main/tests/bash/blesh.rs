@@ -34,14 +34,14 @@ fn session(order: Order, before: &str) -> Option<Session> {
     if !is_supported() {
         return None;
     }
-    let before = format!("{PRINT_MARK}{before}");
+    let copy = format!("cp -pR '{}' \"$HOME/.cache\"", cache(&path));
+    let before = format!("{copy}{PRINT_MARK}{before}");
     let session = Session::default()
         .file(
             "out-list",
             "COMMAND TYPE DESCRIPTION\nsage AGENT Research\n",
         )
-        .file("out-conversation", "c1")
-        .env(vec![("XDG_CACHE_HOME", cache(&path).to_string())]);
+        .file("out-conversation", "c1");
     Some(match order {
         Order::First => session.before(format!("{before}\nsource '{path}'")),
         Order::Last => session.before(before).after(format!("source '{path}'")),
@@ -54,6 +54,10 @@ fn session(order: Order, before: &str) -> Option<Session> {
 /// Returns the cache directory of a ble.sh file. Its first start stores key
 /// tables there, which takes seconds. Versions of ble.sh and Bash do not share
 /// it, because they would use each other's tables.
+///
+/// Every session needs its own copy. Later sessions still write tables, and
+/// older versions of ble.sh do not write them atomically, so a session that
+/// shares the directory can read half a table and ignore all keys.
 fn cache(path: &str) -> &'static str {
     static CACHE: OnceLock<String> = OnceLock::new();
     CACHE.get_or_init(|| {

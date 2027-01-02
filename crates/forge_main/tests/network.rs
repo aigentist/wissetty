@@ -830,3 +830,32 @@ fn test_mcp_logout_ignores_a_project_file_that_is_not_accepted() {
     let expected = [[false, true], [false, false]];
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn test_mcp_logout_fails_when_it_cannot_use_the_server() {
+    let (data, project) = fixture_project_not_accepted().unwrap();
+    std::fs::write(
+        data.path().join(".mcp.json"),
+        r#"{"mcpServers":{"local":{"command":"true"}}}"#,
+    )
+    .unwrap();
+    let proxy = RecordingProxy::start().unwrap();
+
+    let actual = [
+        ("local", "is not an HTTP server"),
+        ("missing", "not found"),
+        ("other", "which is not accepted"),
+    ]
+    .map(|(name, cause)| {
+        let output = command(&["mcp", "logout", name], data.path(), &proxy)
+            .current_dir(project.path())
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        (name, output.status.code(), stderr.contains(cause))
+    });
+
+    let expected = ["local", "missing", "other"].map(|name| (name, Some(1), true));
+    assert_eq!(actual, expected);
+}

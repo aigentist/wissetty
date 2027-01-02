@@ -655,3 +655,64 @@ fn test_command_of_a_subagent_keeps_the_terminal() {
     fixture.wait_for_text("Finished the work");
     fixture.check_the_end();
 }
+
+#[test]
+fn test_parallel_commands_of_subagents_keep_the_terminal() {
+    let Some(fixture) = Terminal::new(Mode::Bash, "").unwrap() else {
+        return;
+    };
+    let work = fixture.dir.path().join("work");
+    std::fs::write(work.join("notes.txt"), "Notes\n").unwrap();
+    let is_footer_shown = || fixture.screen().contains("Ctrl+C to interrupt");
+    let mut script = fixture.provider.script.lock().unwrap();
+    fixture.prompt("start");
+    fixture.wait_for_request();
+    fixture.wait_until("the status line", is_footer_shown);
+    script.push(Reply::Calls(vec![(
+        "task",
+        json!({ "tasks": ["Look here", "Look there"], "agent_id": "wissetty" }),
+    )]));
+    // The order of the subagents is not known, so both get the same command
+    let command = "if mkdir lock 2>/dev/null; then until [ -f one ]; do sleep 0.1; done; \
+                   else echo started >second; until [ -f two ]; do sleep 0.1; done; \
+                   echo finished; fi";
+    script.extend([shell(command), shell(command)]);
+    drop(script);
+    fixture.wait_until("both commands", || {
+        fixture.screen().matches("mkdir lock").count() == 2
+    });
+    fixture.provider.take_requests();
+
+    // The end of the first command
+    let mut script = fixture.provider.script.lock().unwrap();
+    std::fs::write(work.join("one"), "").unwrap();
+    fixture.wait_for_request();
+    fixture.wait_for_file("second");
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!is_footer_shown(), "{}", fixture.screen());
+
+    // The end of another tool
+    script.push(Reply::Calls(vec![(
+        "read",
+        json!({ "file_path": work.join("notes.txt") }),
+    )]));
+    script.push(Reply::Text("Answer of the first subagent"));
+    drop(script);
+    fixture.wait_for_request();
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!is_footer_shown(), "{}", fixture.screen());
+
+    // The end of the last command
+    let mut script = fixture.provider.script.lock().unwrap();
+    std::fs::write(work.join("two"), "").unwrap();
+    fixture.wait_for_request();
+    fixture.wait_until("the status line", is_footer_shown);
+    let screen = fixture.screen();
+    let actual = screen.lines().any(|line| line.trim() == "finished");
+    assert!(actual, "{screen}");
+    script.push(Reply::Text("Answer of the second subagent"));
+    script.push(Reply::Text("Finished the work"));
+    drop(script);
+    fixture.wait_for_text("Finished the work");
+    fixture.check_the_end();
+}
