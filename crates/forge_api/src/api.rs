@@ -303,6 +303,18 @@ pub trait API: Sync + Send {
     /// user has not accepted. Runs no hook and asks no question
     async fn get_command_hooks(&self) -> Result<Vec<CommandHookFile>>;
 
+    /// Returns the permission rules as they are in the file now, or None if the
+    /// file does not exist
+    async fn get_permission_rules(&self) -> Result<Option<PolicyConfig>>;
+
+    /// Creates the file with the default permission rules if it does not exist.
+    /// An existing file stays as it is, even if it is broken
+    async fn create_permissions_file(&self) -> Result<()>;
+
+    /// Removes one permission rule and keeps the others. Returns false if the
+    /// file does not contain it
+    async fn remove_permission_rule(&self, policy: &Policy) -> Result<bool>;
+
     /// Generate a shell command from natural language prompt
     async fn generate_command(&self, prompt: UserPrompt) -> Result<String>;
 

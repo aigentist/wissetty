@@ -337,6 +337,34 @@ where
             }
         }
     }
+
+    async fn list_policies(&self) -> anyhow::Result<Option<PolicyConfig>> {
+        self.with_policies_file(|service| async move { service.read_policies().await })
+            .await
+    }
+
+    async fn create_policies_file(&self) -> anyhow::Result<()> {
+        self.with_policies_file(|service| async move {
+            if service.infra.exists(&service.permissions_path()).await? {
+                return Ok(());
+            }
+            service.write_policies(&Self::load_default_policies()).await
+        })
+        .await
+    }
+
+    async fn remove_policy(&self, policy: &Policy) -> anyhow::Result<bool> {
+        let policy = policy.clone();
+        self.with_policies_file(|service| async move {
+            let mut policies = service.read_policies().await?.unwrap_or_default();
+            let removed = policies.policies.remove(&policy);
+            if removed {
+                service.write_policies(&policies).await?;
+            }
+            Ok(removed)
+        })
+        .await
+    }
 }
 
 /// Refuses to change a file that decides what the agent may do. No rule allows
@@ -652,6 +680,120 @@ mod tests {
             .iter()
             .filter_map(|command| create_policy_for_operation(&execute_fixture(command)))
             .fold(DEFAULT_POLICIES.clone(), PolicyConfig::add_policy)
+    }
+
+    /// Returns the rule that remembering a command adds.
+    fn policy_fixture(command: &str) -> Policy {
+        create_policy_for_operation(&execute_fixture(command)).unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_listing_does_not_create_the_file() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+
+        let rules = fixture.list_policies().await.unwrap();
+
+        let actual = (rules, fixture.permissions_path().exists());
+        let expected = (None, false);
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_creating_the_file_writes_the_default_rules_only_once() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+
+        fixture.create_policies_file().await.unwrap();
+        let created = fixture.list_policies().await.unwrap();
+        std::fs::write(fixture.permissions_path(), "policies: [broken").unwrap();
+        fixture.create_policies_file().await.unwrap();
+
+        let content = std::fs::read_to_string(fixture.permissions_path()).unwrap();
+        let actual = (created, content, fixture.list_policies().await.is_err());
+        let expected = (
+            Some(DEFAULT_POLICIES.clone()),
+            "policies: [broken".to_string(),
+            true,
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_removing_a_rule_keeps_the_others() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+        fixture
+            .write_policies(&remembered(&["git push", "make"]))
+            .await
+            .unwrap();
+
+        let removed = fixture
+            .remove_policy(&policy_fixture("git push"))
+            .await
+            .unwrap();
+
+        let actual = (removed, fixture.list_policies().await.unwrap());
+        let expected = (true, Some(remembered(&["make"])));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_removing_the_last_rule_leaves_an_empty_file() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+        let policy = policy_fixture("make");
+        fixture
+            .write_policies(&PolicyConfig::new().add_policy(policy.clone()))
+            .await
+            .unwrap();
+
+        let removed = fixture.remove_policy(&policy).await.unwrap();
+
+        let actual = (removed, fixture.list_policies().await.unwrap());
+        let expected = (true, Some(PolicyConfig::new()));
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_removing_an_unknown_rule_writes_nothing() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, None);
+        let content = "# My rules\npolicies: []\n";
+        std::fs::write(fixture.permissions_path(), content).unwrap();
+
+        let removed = fixture
+            .remove_policy(&policy_fixture("make"))
+            .await
+            .unwrap();
+
+        let actual = (
+            removed,
+            std::fs::read_to_string(fixture.permissions_path()).unwrap(),
+        );
+        let expected = (false, content.to_string());
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_changed_rules_count_at_the_next_check() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, Some(PolicyPermission::Reject));
+        let command = execute_fixture("make");
+        let policy = policy_fixture("make");
+
+        let mut actual = Vec::new();
+        for policies in [remembered(&[]), remembered(&["make"])] {
+            fixture.write_policies(&policies).await.unwrap();
+            let decision = fixture.check_operation_permission(&command, None).await;
+            actual.push(decision.unwrap().allowed);
+        }
+        fixture.remove_policy(&policy).await.unwrap();
+        let decision = fixture.check_operation_permission(&command, None).await;
+        actual.push(decision.unwrap().allowed);
+
+        let expected = vec![false, true, false];
+        assert_eq!(actual, expected);
     }
 
     #[tokio::test(start_paused = true)]

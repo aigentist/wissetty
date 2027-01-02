@@ -88,4 +88,7 @@ function _wissetty_action_tools { _wissetty_exec list, tools, (_wissetty_agent) 
 function _wissetty_action_skill { _wissetty_exec list, skill }
 function _wissetty_action_hooks { _wissetty_exec list, hook }
 function _wissetty_action_hooks_edit { _wissetty_exec hook, edit }
+function _wissetty_action_permissions { _wissetty_exec list, permission }
+function _wissetty_action_permissions_edit { _wissetty_exec permission, edit }
+function _wissetty_action_permissions_remove { _wissetty_exec permission, remove }
 function _wissetty_action_experiments { _wissetty_exec experiments }

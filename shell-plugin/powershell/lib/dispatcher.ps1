@@ -92,6 +92,9 @@ function _wissetty_dispatch([string]$Line) {
         '^(skill)$' { _wissetty_action_skill }
         '^(hooks)$' { _wissetty_action_hooks }
         '^(hooks-edit)$' { _wissetty_action_hooks_edit }
+        '^(permissions)$' { _wissetty_action_permissions }
+        '^(permissions-edit)$' { _wissetty_action_permissions_edit }
+        '^(permissions-remove)$' { _wissetty_action_permissions_remove }
         '^(mcp)$' { _wissetty_action_mcp }
         '^(mcp-show)$' { _wissetty_action_mcp_show $text }
         '^(mcp-login)$' { _wissetty_action_mcp_login $text }

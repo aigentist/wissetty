@@ -34,7 +34,7 @@ restricted = true
 
 Wissetty then checks tools against `permissions.yaml` in the data directory. If the file does not exist, Wissetty creates it with one rule that allows reading, and asks about everything else: changing files, commands, web pages and MCP tools. Reading includes files with secrets, such as `.env`, unless you add a `deny` rule.
 
-**An existing `permissions.yaml` is not changed.** Files created by ForgeCode or an earlier build of Wissetty can allow everything, and then restricted mode has no effect. To get the new rules, delete the file or remove the `allow` rules you do not want. Deleting it also removes your own rules.
+**An existing `permissions.yaml` is not changed.** Files created by ForgeCode or an earlier build of Wissetty can allow everything, and then restricted mode has no effect. [Look at the rules](#see-and-change-the-rules) and remove the `allow` rules you do not want. To start again with the new rules, delete the file, which also removes your own rules.
 
 This example allows reading and a few commands, protects `.env` files, and asks about the rest:
 
@@ -137,6 +137,23 @@ The rules do **not** cover:
 - files you attach with `@[…]` and commands you run yourself with `!`
 
 The rules check the tool, not its effect. An allowed command can read a file that a `read` rule denies, and a search in a directory can show lines from such a file. This includes hidden files such as `.env`; the search of a directory leaves them out only when an ignore rule, such as in `.gitignore`, excludes them. Treat restricted mode as a safeguard against mistakes, not as a security boundary.
+
+### See and change the rules
+
+| Interactive mode | Shell plugins | Command | What it does |
+| --- | --- | --- | --- |
+| `/permissions` | `:permissions` | `wissetty list permission` | Lists the rules, the strictest first. It never creates or changes the file. |
+| `/permissions-edit` | `:permissions-edit` | `wissetty permission edit` | Opens `permissions.yaml` in your editor and then lists the rules, or shows the mistake in the file. If the file does not exist, Wissetty creates it with the default rule first. |
+| `/permissions-remove` | `:permissions-remove` | `wissetty permission remove` | Lets you choose one rule, shows it in full and removes it after you confirm. The other rules stay. |
+
+A change applies from the next tool call, also in a session that is already running. The commands work while restricted mode is off too, and the list then says that the rules are not used.
+
+- Removing a rule writes the file again, so comments in it are lost. "Accept and Remember" does the same.
+- A group of rules with `all`, `any` or `not` is listed as JSON and can only be removed as a whole.
+- Rules that occur twice in the file are listed once.
+- Be careful when you remove a `deny` or `confirm` rule: an `allow` rule can then apply without a question.
+
+For scripts, `wissetty list permission --porcelain` prints the columns permission, type, directory and pattern. The directory and the pattern are JSON strings, and `-` stands for a missing value. Messages go to stderr.
 
 ### Files of Wissetty
 

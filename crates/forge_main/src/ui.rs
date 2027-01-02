@@ -42,7 +42,7 @@ use crate::agent_panel::AgentPanel;
 use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
     Cli, CmdCommand, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
-    SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
+    PermissionCommand, SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
 };
 use crate::clipboard::CopyOutcome;
 use crate::command_lines::CommandLines;
@@ -59,6 +59,7 @@ use crate::key_listener::KeyListener;
 use crate::live_input::{ask_for_edit, ask_for_message, waiting_rows};
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
 use crate::pasted_image::{delete_old_images, paste_image};
+use crate::permission_rules::{rule_json, rule_rows, rules_info, rules_table};
 use crate::porcelain::Porcelain;
 use crate::program_status::StatusSupport;
 use crate::prompt::{ForgePrompt, get_git_branch};
@@ -1204,6 +1205,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     ListCommand::Hook => {
                         self.on_show_hooks(porcelain).await?;
                     }
+                    ListCommand::Permission => {
+                        self.on_show_permissions(porcelain).await?;
+                    }
                     ListCommand::File => {
                         self.on_list_files(porcelain).await?;
                     }
@@ -1228,6 +1232,13 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             TopLevelCommand::Hook(group) => {
                 match group.command {
                     HookCommand::Edit => self.on_hooks_edit().await?,
+                }
+                return Ok(());
+            }
+            TopLevelCommand::Permission(group) => {
+                match group.command {
+                    PermissionCommand::Edit => self.on_permissions_edit().await?,
+                    PermissionCommand::Remove => self.on_permissions_remove().await?,
                 }
                 return Ok(());
             }
@@ -2369,6 +2380,94 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         self.on_show_hooks(false).await
     }
 
+    /// Lists the permission rules. For scripts, all messages go to stderr so
+    /// that the list can still be parsed.
+    async fn on_show_permissions(&mut self, porcelain: bool) -> anyhow::Result<()> {
+        let rules = self.api.get_permission_rules().await?;
+        let mut messages = Vec::new();
+        match &rules {
+            None => messages.push(
+                "There is no file with permission rules yet. Wissetty creates it with the default rules the first time it checks a tool in restricted mode."
+            ),
+            Some(rules) if rules.policies.is_empty() => {
+                messages.push("The file contains no permission rules")
+            }
+            Some(_) => {}
+        }
+        if !self.config.restricted {
+            messages.push("Restricted mode is off, so the permission rules are not used");
+        }
+
+        if let Some(rules) = rules.filter(|rules| !rules.policies.is_empty()) {
+            if porcelain {
+                let table = Porcelain::from(&rules_table(&rules)?)
+                    .drop_col(0)
+                    .uppercase_headers();
+                self.writeln(table)?;
+            } else {
+                self.writeln(rules_info(&rules)?)?;
+            }
+        }
+        for message in messages {
+            let title = TitleFormat::info(message);
+            if porcelain {
+                self.writeln_to_stderr(title.display().to_string())?;
+            } else {
+                self.writeln_title(title)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Opens the file with the permission rules in the editor and then lists
+    /// the rules, which also shows a mistake in the file.
+    async fn on_permissions_edit(&mut self) -> anyhow::Result<()> {
+        self.api.create_permissions_file().await?;
+        open_in_editor(&self.api.environment().permissions_path())?;
+        self.on_show_permissions(false).await
+    }
+
+    /// Lets the user choose a permission rule and removes it after a
+    /// confirmation.
+    async fn on_permissions_remove(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            std::io::stdin().is_terminal() && std::io::stderr().is_terminal(),
+            "Choosing a permission rule needs a terminal. Use 'wissetty permission edit' to change the file."
+        );
+        let rules = self.api.get_permission_rules().await?.unwrap_or_default();
+        if rules.policies.is_empty() {
+            return self.on_show_permissions(false).await;
+        }
+
+        let width = terminal_size::terminal_size().map_or(80, |(width, _)| width.0);
+        let row = ForgeWidget::select_rows("Remove a permission rule", rule_rows(&rules)?)
+            .preview_if_cut(width)
+            .prompt()?;
+        let Some(policy) = row
+            .and_then(|row| row.raw.parse::<usize>().ok())
+            .and_then(|index| rules.policies.iter().nth(index))
+        else {
+            return Ok(());
+        };
+
+        let rule = rule_json(policy)?;
+        let answer = ForgeWidget::confirm("Remove this permission rule?")
+            .with_description(format!(
+                "{rule}\n\nThe file is written again without this rule. Comments in it are lost."
+            ))
+            .with_default(false)
+            .prompt()?;
+        if answer != Some(true) {
+            return self.writeln_title(TitleFormat::info("The permission rule is kept"));
+        }
+        let title = if self.api.remove_permission_rule(policy).await? {
+            TitleFormat::info("Removed the permission rule").sub_title(rule)
+        } else {
+            TitleFormat::warning("The file no longer contains this permission rule").sub_title(rule)
+        };
+        self.writeln_title(title)
+    }
+
     /// Fails with a hint how to turn the experiment on while it is off.
     fn ensure_experiment_on(&self, experiment: Experiment) -> anyhow::Result<()> {
         anyhow::ensure!(
@@ -3384,6 +3483,15 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
             AppCommand::Hooks => {
                 self.on_show_hooks(false).await?;
+            }
+            AppCommand::Permissions => {
+                self.on_show_permissions(false).await?;
+            }
+            AppCommand::PermissionsEdit => {
+                self.on_permissions_edit().await?;
+            }
+            AppCommand::PermissionsRemove => {
+                self.on_permissions_remove().await?;
             }
             AppCommand::Edit { content } => {
                 let initial = if content.is_empty() {

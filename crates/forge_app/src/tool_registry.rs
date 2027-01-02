@@ -1052,6 +1052,18 @@ mod tests {
                 .allowed(self.allowed)
                 .reason("Protected"))
         }
+
+        async fn list_policies(&self) -> anyhow::Result<Option<forge_domain::PolicyConfig>> {
+            unimplemented!()
+        }
+
+        async fn create_policies_file(&self) -> anyhow::Result<()> {
+            unimplemented!()
+        }
+
+        async fn remove_policy(&self, _policy: &forge_domain::Policy) -> anyhow::Result<bool> {
+            unimplemented!()
+        }
     }
 
     impl EnvironmentInfra for MockPolicy {

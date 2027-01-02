@@ -183,6 +183,15 @@ _wissetty_dispatch() {
         hooks-edit)
             _wissetty_action_hooks_edit
         ;;
+        permissions)
+            _wissetty_action_permissions
+        ;;
+        permissions-edit)
+            _wissetty_action_permissions_edit
+        ;;
+        permissions-remove)
+            _wissetty_action_permissions_remove
+        ;;
         mcp)
             _wissetty_action_mcp
         ;;

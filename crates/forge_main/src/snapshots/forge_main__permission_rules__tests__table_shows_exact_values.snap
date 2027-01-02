@@ -1,0 +1,12 @@
+---
+source: crates/forge_main/src/permission_rules.rs
+expression: actual
+---
+PERMISSION  TYPE     DIRECTORY               PATTERN
+deny        write    -                       "**/.env"
+confirm     url      -                       "https://example.com/*"
+confirm     mcp      -                       "mcp_tracker_*"
+allow       read     -                       "**/*"
+allow       command  "/home/me/my project "  "git status "
+allow       command  -                       "printf 'a\nb' \u001b[2J\u009b2J"
+-           all      -                       {"all":[{"permission":"allow","rule":{"write":"src/**"}},{"not":{"permission":"allow","rule":{"write":"src/main.rs"}}}]}

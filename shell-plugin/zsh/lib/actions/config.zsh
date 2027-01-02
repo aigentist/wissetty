@@ -231,6 +231,24 @@ function _forge_action_hooks_edit() {
     _forge_exec_interactive hook edit
 }
 
+# Action handler: Show the permission rules
+function _forge_action_permissions() {
+    echo
+    _forge_exec list permission
+}
+
+# Action handler: Open the permission rules in the editor
+function _forge_action_permissions_edit() {
+    echo
+    _forge_exec_interactive permission edit
+}
+
+# Action handler: Choose a permission rule and remove it
+function _forge_action_permissions_remove() {
+    echo
+    _forge_exec_interactive permission remove
+}
+
 # Action handler: Show experiments and turn them on or off
 function _forge_action_experiments() {
     echo
