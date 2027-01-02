@@ -129,7 +129,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 
 ### Pickers for scripts
 
-`select` opens a list in the terminal and prints your choice, or nothing if you cancel. `select file` says on stderr when there are no files, and `select mcp` when there are no matching servers. `--query` fills in the search.
+`select` opens a list in the terminal and prints your choice, or nothing if you cancel. If no provider is set up yet, it asks for one first. Messages go to stderr, so stdout has only your choice. `select file` says on stderr when there are no files, and `select mcp` when there are no matching servers. `--query` fills in the search.
 
 | Command | Prints |
 | --- | --- |
