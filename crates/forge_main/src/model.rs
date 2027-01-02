@@ -1041,10 +1041,7 @@ impl AppCommand {
         !self.is_internal()
             && !matches!(
                 self,
-                AppCommand::Usage
-                    | AppCommand::Exit
-                    | AppCommand::Update
-                    | AppCommand::Restricted { .. }
+                AppCommand::Usage | AppCommand::Exit | AppCommand::Update
             )
     }
 
@@ -1267,7 +1264,7 @@ mod tests {
             .filter(|name| !shell.contains(name))
             .collect::<Vec<_>>();
 
-        let expected = vec!["restricted", "usage", "exit", "update"];
+        let expected = vec!["usage", "exit", "update"];
         assert_eq!(actual, expected);
         assert!(shell.iter().any(|name| name == "conversation-rename"));
     }
@@ -2236,15 +2233,6 @@ mod tests {
             [true, true],
         );
         assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_restricted_is_not_a_command_of_the_shell() {
-        let fixture = ForgeCommandManager::for_shell();
-
-        let actual = fixture.find("restricted");
-
-        assert!(actual.is_none());
     }
 
     #[test]

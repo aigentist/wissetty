@@ -6,7 +6,7 @@
 
 ## Decision
 
-`/restricted` saves the new state in the configuration file and keeps it for the whole process. `ForgeConfig::read` applies it after all other sources, so it takes precedence over `WISSETTY_RESTRICTED` in both directions until the process ends. The command exists only in the interactive mode.
+`/restricted` saves the new state in the configuration file and keeps it for the whole process. `ForgeConfig::read` applies it after all other sources, so it takes precedence over `WISSETTY_RESTRICTED` in both directions until the process ends. `:restricted` in the shell plugins and `wissetty restricted` only save it. There every prompt is a new process, so the variable keeps its precedence and the command says so.
 
 ## Reasons
 
@@ -16,9 +16,10 @@
 ## Rejected
 
 - **Removing the variable from the environment:** not safe while other threads read it, and commands that the agent runs would see a different environment.
-- **The command in the shell plugins:** each `:` command is a new process there, so it cannot take precedence over a variable.
+- **The command only in the interactive mode:** users look for it in the shell too, and without the variable the saved state is enough there.
 
 ## Consequences
 
 - At the next start the variable applies again. The command names it.
+- A `command` rule that allows `wissetty` also allows the agent to switch restricted mode, as it already allows `wissetty config`.
 - Another process that already runs can keep its state.

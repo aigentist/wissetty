@@ -254,3 +254,9 @@ function _forge_action_experiments() {
     echo
     _forge_exec_interactive experiments
 }
+
+# Action handler: Turn restricted mode on or off
+function _forge_action_restricted() {
+    echo
+    _forge_exec restricted ${=1}
+}

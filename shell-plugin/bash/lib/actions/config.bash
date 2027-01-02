@@ -161,3 +161,10 @@ _wissetty_action_permissions_remove() {
 _wissetty_action_experiments() {
     _wissetty_exec_interactive experiments
 }
+
+# Action handler: Turn restricted mode on or off
+_wissetty_action_restricted() {
+    local -a words
+    read -ra words <<<"$1"
+    _wissetty_exec restricted "${words[@]}"
+}

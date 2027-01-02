@@ -535,6 +535,26 @@ fn test_worktree_command_passes_the_conversation() {
 }
 
 #[test]
+fn test_restricted_command_passes_the_state() {
+    let Some(mut fixture) = session().start() else {
+        return;
+    };
+    fixture.run(":restricted");
+    fixture.run(":restricted  off ");
+    let actual: Vec<String> = fixture
+        .calls()
+        .into_iter()
+        .map(|(arguments, _)| arguments.join("|"))
+        .filter(|call| call.contains("restricted"))
+        .collect();
+    let expected = [
+        "--agent|wissetty|restricted",
+        "--agent|wissetty|restricted|off",
+    ];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_mcp_commands_use_the_chosen_server() {
     let Some(mut fixture) = session()
         .answers(vec![

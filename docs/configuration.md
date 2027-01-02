@@ -32,7 +32,7 @@ A later source wins over an earlier one:
 
 An [agent definition](customization.md#define-an-agent) can set its own model and limits. There is no configuration file per project.
 
-`wissetty config set` changes the model, the reasoning effort and the models for commits and suggestions, and `wissetty experiments` turns [experiments](experimental/README.md) on or off. In the interactive mode, `/restricted` switches [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules). All of them write all settings to the file, including those you never changed, so later changes to the built-in defaults do not reach you. To avoid that, edit the file by hand and keep only your own values.
+`wissetty config set` changes the model, the reasoning effort and the models for commits and suggestions, and `wissetty experiments` turns [experiments](experimental/README.md) on or off. `wissetty restricted` switches [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules). All of them write all settings to the file, including those you never changed, so later changes to the built-in defaults do not reach you. To avoid that, edit the file by hand and keep only your own values.
 
 ## TOML and schema
 

@@ -32,14 +32,14 @@ You can turn it on or off at any time in the [configuration file](configuration.
 restricted = true
 ```
 
-In the [interactive mode](usage.md), `/restricted` or `:restricted` switches it without a restart:
+Or switch it with a command, which saves the new state in the configuration file:
 
-- `/restricted` changes the state to the other one and shows it.
-- `/restricted on` and `/restricted off` set it.
+- `/restricted` in the [interactive mode](usage.md), `:restricted` in [your shell](zsh.md) or `wissetty restricted` changes the state to the other one and shows it.
+- With `on` or `off`, for example `:restricted on`, the command sets it.
 
-The new state applies from the next tool call and is saved in the configuration file. After `/restricted off` the agent no longer asks before it changes files or runs commands.
+In the interactive mode the new state applies from the next tool call, in the shell from the next prompt. After `off` the agent no longer asks before it changes files or runs commands.
 
-Within the session your choice also takes precedence over `WISSETTY_RESTRICTED`, for example from a `.env` file of the project. If the variable says something else, a message names it, because it applies again at the next start. Other sessions that already run may keep their state until you restart them.
+The variable `WISSETTY_RESTRICTED`, for example from a `.env` file of the project, can say something else. Within a session of the interactive mode your choice takes precedence, and the variable applies again at the next start. In the shell every prompt is a new start, so the variable always takes precedence there. In both cases a message names it. Other sessions that already run may keep their state until you restart them.
 
 Wissetty then checks tools against `permissions.yaml` in the data directory. If the file does not exist, Wissetty creates it with one rule that allows reading, and asks about everything else: changing files, commands, web pages and MCP tools. Reading includes files with secrets, such as `.env`, unless you add a `deny` rule.
 

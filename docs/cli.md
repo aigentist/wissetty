@@ -10,8 +10,6 @@ wissetty [OPTIONS] [COMMAND]
 
 Without a command, `wissetty` starts the [interactive mode](usage.md#interactive-tui). With `-p` or text from a pipe it answers once and exits.
 
-Some settings have a command only inside the interactive mode, for example [`/restricted [on|off]`](security-and-privacy.md#restricted-mode-and-permission-rules).
-
 | Option | Meaning |
 | --- | --- |
 | `-p`, `--prompt <text>` | Run one prompt and exit. Piped text is added as context. |
@@ -121,6 +119,7 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `permission edit` | Open the file with the [permission rules](security-and-privacy.md#see-and-change-the-rules) in your editor |
 | `permission remove` | Choose a [permission rule](security-and-privacy.md#see-and-change-the-rules) and remove it. Needs a terminal. |
 | `experiments` | Show the [experimental features](experimental/README.md#turn-an-experiment-on-or-off) and turn them on or off. Without a terminal it only prints the list. |
+| `restricted [on\|off]` | Turn [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules) on or off and save it. Without a value it changes to the other state. |
 | `list file` | List the files and directories below the current directory, also hidden ones, without those ignored by Git |
 | `info [--conversation-id <id>]` | Show version, paths and session |
 | `logs [-n <lines>] [--no-follow] [-l] [-f <file>]` | Show the last lines of the [logs](troubleshooting.md#collect-and-redact-logs), 20 by default, and follow them. `-l` (`--list`) lists the log files, `-f` (`--file`) chooses one. |

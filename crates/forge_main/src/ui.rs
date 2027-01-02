@@ -1246,6 +1246,10 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
                 return Ok(());
             }
+            TopLevelCommand::Restricted { state } => {
+                self.on_restricted(state, false).await?;
+                return Ok(());
+            }
             // The agent and the editor setup run before this interface starts
             TopLevelCommand::Acp(_) => {
                 self.on_acp_login().await?;
@@ -2607,13 +2611,32 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     /// Turns restricted mode on or off, or toggles it without a state. It is
-    /// saved and applies from the next tool call.
-    async fn on_restricted(&mut self, state: Option<Switch>) -> anyhow::Result<()> {
+    /// saved and applies from the next tool call. Only a session can keep it
+    /// when an environment variable says something else.
+    async fn on_restricted(
+        &mut self,
+        state: Option<Switch>,
+        is_session: bool,
+    ) -> anyhow::Result<()> {
         let on = state.map_or(!self.config.restricted, |state| state == Switch::On);
         self.api
             .update_config(vec![ConfigOperation::SetRestricted(on)])
             .await?;
         self.config.restricted = on;
+
+        let from_env = ConfigReader::default()
+            .read_defaults()
+            .read_env()
+            .build()?
+            .restricted;
+        let variable = ConfigReader::setting_env_var("restricted").filter(|_| from_env != on);
+        let other = if from_env { "on" } else { "off" };
+        if let Some(name) = variable.as_ref().filter(|_| !is_session) {
+            self.writeln_title(TitleFormat::warning(format!(
+                "Restricted mode stays {other} here, because {name} takes precedence. Your choice is saved and applies where the variable is not set."
+            )))?;
+            return Ok(());
+        }
 
         if on {
             let env = self.api.environment();
@@ -2627,17 +2650,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             ))?;
         }
 
-        let from_env = ConfigReader::default()
-            .read_defaults()
-            .read_env()
-            .build()?
-            .restricted;
-        if from_env != on
-            && let Some(name) = ConfigReader::setting_env_var("restricted")
-        {
+        if let Some(name) = variable {
             self.writeln_title(TitleFormat::info(format!(
-                "This applies to this session. At the next start, {name} turns it {} again.",
-                if from_env { "on" } else { "off" }
+                "This applies to this session. At the next start, {name} turns it {other} again."
             )))?;
         }
         Ok(())
@@ -3513,7 +3528,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.on_experiments().await?;
             }
             AppCommand::Restricted { state } => {
-                self.on_restricted(state).await?;
+                self.on_restricted(state, true).await?;
             }
             AppCommand::ConfigEdit => {
                 self.on_config_edit().await?;

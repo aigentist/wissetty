@@ -283,6 +283,9 @@ function forge-accept-line() {
         experiments)
             _forge_action_experiments
         ;;
+        restricted)
+            _forge_action_restricted "$input_text"
+        ;;
         edit|ed)
             _forge_action_editor "$input_text"
             local action_status=$?

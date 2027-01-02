@@ -662,6 +662,24 @@ fn test_worktree_command_passes_the_conversation() {
 }
 
 #[test]
+fn test_restricted_command_passes_the_state() {
+    if !is_supported() {
+        return;
+    }
+    let mut fixture = session().start().unwrap();
+    fixture.run(":restricted");
+    fixture.run(":restricted  off ");
+    let actual: Vec<_> = fixture
+        .calls()
+        .into_iter()
+        .filter(|call| call.args.iter().any(|arg| arg == "restricted"))
+        .map(|call| call.args[2..].join("|"))
+        .collect();
+    let expected = ["restricted", "restricted|off"];
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_custom_worktree_command_keeps_its_name() {
     if !is_supported() {
         return;

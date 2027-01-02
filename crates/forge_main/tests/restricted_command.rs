@@ -1,6 +1,6 @@
-//! Runs the interactive mode of the real binary in a separate tmux server,
-//! with a scripted provider on this machine, to check that `/restricted`
-//! switches restricted mode in the running session.
+//! Runs the interactive mode and the shell plugins with the real binary in a
+//! separate tmux server, with a scripted provider on this machine, to check
+//! that `/restricted` and `:restricted` switch restricted mode.
 //!
 //! The test needs tmux; without it, it is skipped.
 #![cfg(unix)]
@@ -98,4 +98,39 @@ fn test_restricted_command_overrides_the_env_file_of_the_project() {
         true,
     );
     assert_eq!(actual, expected);
+}
+
+#[test]
+fn test_restricted_command_in_the_shells() {
+    for mode in [Mode::Bash, Mode::Zsh] {
+        let Some(fixture) = Terminal::new(mode, "").unwrap() else {
+            continue;
+        };
+        let work = fixture.dir.path().join("work");
+
+        fixture.line(":restricted on");
+        fixture.wait_for_text("Restricted mode is on");
+        let on = fixture.saved_setting();
+        fixture.create("first");
+        fixture.wait_for_text(QUESTION);
+        let is_asked_first = !work.join("first").exists();
+        fixture.key("Enter");
+        fixture.wait_for_file("first");
+        fixture.wait_for_text("Finished the work");
+
+        // Each command is a new process, so the variable wins here
+        std::fs::write(work.join(".env"), "WISSETTY_RESTRICTED=true\n").unwrap();
+        fixture.line(":restricted off");
+        fixture.wait_for_text("Restricted mode stays on here, because WISSETTY_RESTRICTED");
+        let off = fixture.saved_setting();
+        fixture.check_the_end();
+
+        let actual = (on, is_asked_first, off);
+        let expected = (
+            Some("restricted = true".to_string()),
+            true,
+            Some("restricted = false".to_string()),
+        );
+        assert_eq!(actual, expected, "{mode:?}");
+    }
 }
