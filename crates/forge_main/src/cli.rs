@@ -810,6 +810,15 @@ pub enum WorktreeCommand {
     Remove,
 }
 
+/// State that a command sets explicitly instead of toggling it.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Turn it on.
+    On,
+    /// Turn it off.
+    Off,
+}
+
 /// Command group for conversation management.
 #[derive(Parser, Debug, Clone)]
 pub struct ConversationCommandGroup {

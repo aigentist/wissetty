@@ -32,6 +32,15 @@ You can turn it on or off at any time in the [configuration file](configuration.
 restricted = true
 ```
 
+In the [interactive mode](usage.md), `/restricted` or `:restricted` switches it without a restart:
+
+- `/restricted` changes the state to the other one and shows it.
+- `/restricted on` and `/restricted off` set it.
+
+The new state applies from the next tool call and is saved in the configuration file. After `/restricted off` the agent no longer asks before it changes files or runs commands.
+
+Within the session your choice also takes precedence over `WISSETTY_RESTRICTED`, for example from a `.env` file of the project. If the variable says something else, a message names it, because it applies again at the next start. Other sessions that already run may keep their state until you restart them.
+
 Wissetty then checks tools against `permissions.yaml` in the data directory. If the file does not exist, Wissetty creates it with one rule that allows reading, and asks about everything else: changing files, commands, web pages and MCP tools. Reading includes files with secrets, such as `.env`, unless you add a `deny` rule.
 
 **An existing `permissions.yaml` is not changed.** Files created by ForgeCode or an earlier build of Wissetty can allow everything, and then restricted mode has no effect. [Look at the rules](#see-and-change-the-rules) and remove the `allow` rules you do not want. To start again with the new rules, delete the file, which also removes your own rules.

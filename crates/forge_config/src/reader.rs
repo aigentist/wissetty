@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use config::ConfigBuilder;
 use config::builder::DefaultState;
@@ -31,7 +31,7 @@ const ENV_ONLY_SETTINGS: [&str; 4] = ["CONFIG", "EDITOR", "BANNER", "LOG"];
 /// directory to the root, with priority given to closer (lower) directories.
 /// Executed at most once per process.
 static LOAD_DOT_ENV: LazyLock<DotEnv> = LazyLock::new(|| {
-    let is_restricted_set = ConfigReader::setting_env_var("restricted").is_some();
+    let is_restricted_set = ConfigReader::find_env_var("restricted").is_some();
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let mut paths = vec![];
     let mut current = PathBuf::new();
@@ -60,6 +60,9 @@ struct DotEnv {
     /// Whether `restricted` was set in the environment before
     is_restricted_set: bool,
 }
+
+/// Restricted mode as the user switched it in this process.
+static RESTRICTED_CHOICE: Mutex<Option<bool>> = Mutex::new(None);
 
 /// Caches base-path resolution for the process lifetime.
 static BASE_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
@@ -175,8 +178,17 @@ impl ConfigReader {
     /// # Arguments
     /// * `experiment` - The experiment to look up
     pub fn experiment_env_var(experiment: Experiment) -> Option<String> {
-        LazyLock::force(&LOAD_DOT_ENV);
         Self::setting_env_var(experiment.setting())
+    }
+
+    /// Returns the name of the environment variable that sets a top-level
+    /// setting, as it is written in the environment or in a `.env` file.
+    ///
+    /// # Arguments
+    /// * `setting` - The name of the setting in the configuration file
+    pub fn setting_env_var(setting: &str) -> Option<String> {
+        LazyLock::force(&LOAD_DOT_ENV);
+        Self::find_env_var(setting)
     }
 
     /// Returns whether the user has set `restricted`, in the global config
@@ -195,7 +207,8 @@ impl ConfigReader {
         Ok(config.get::<config::Value>("restricted").is_ok())
     }
 
-    fn setting_env_var(setting: &str) -> Option<String> {
+    /// Does not load the `.env` files, because loading them calls this.
+    fn find_env_var(setting: &str) -> Option<String> {
         // The order and the comparison are those of `read_env`
         ["WISSETTY", "FORGE"].iter().find_map(|prefix| {
             let expected = format!("{prefix}_{setting}");
@@ -259,6 +272,31 @@ impl ConfigReader {
         self
     }
 
+    /// Switches restricted mode for the rest of this process, whatever the
+    /// environment variables and `.env` files say. It is not saved.
+    ///
+    /// # Arguments
+    /// * `on` - The new state
+    pub fn choose_restricted(on: bool) {
+        *Self::restricted_choice() = Some(on);
+    }
+
+    fn restricted_choice() -> MutexGuard<'static, Option<bool>> {
+        RESTRICTED_CHOICE
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds the state of [`ConfigReader::choose_restricted`] as a config
+    /// source, if the user switched restricted mode in this process.
+    pub fn read_choice(self) -> Self {
+        let choice = *Self::restricted_choice();
+        match choice {
+            Some(on) => self.read_toml(&format!("restricted = {on}")),
+            None => self,
+        }
+    }
+
     /// Builds and deserializes all accumulated sources into a [`ForgeConfig`].
     ///
     /// Triggers `.env` file loading (at most once per process) by walking up
@@ -298,7 +336,6 @@ impl ConfigReader {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, MutexGuard};
 
     use pretty_assertions::assert_eq;
 
@@ -455,7 +492,7 @@ mod tests {
         let names = ["WISSETTY_RESTRICTED", "FORGE_RESTRICTED"];
         let find = |pairs: &[(&'static str, &str)]| {
             let _guard = EnvGuard::set_and_remove(pairs, &names);
-            ConfigReader::setting_env_var("restricted")
+            ConfigReader::find_env_var("restricted")
         };
 
         let actual = [
@@ -820,6 +857,33 @@ mod tests {
             (Some("FORGE_ASK_USER".to_string()), true),
             (Some("wissetty_ask_user".to_string()), false),
         ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_choice_of_the_process_wins_over_the_variable() {
+        let _guard = EnvGuard::set(&[("WISSETTY_RESTRICTED", "true")]);
+        let read = || {
+            ConfigReader::default()
+                .read_defaults()
+                .read_env()
+                .read_choice()
+                .build()
+                .unwrap()
+                .restricted
+        };
+
+        let without = read();
+        ConfigReader::choose_restricted(false);
+        let off = read();
+        ConfigReader::choose_restricted(true);
+        let actual = (
+            ConfigReader::setting_env_var("restricted"),
+            [without, off, read()],
+        );
+        *ConfigReader::restricted_choice() = None;
+
+        let expected = (Some("WISSETTY_RESTRICTED".to_string()), [true, false, true]);
         assert_eq!(actual, expected);
     }
 

@@ -10,6 +10,8 @@ wissetty [OPTIONS] [COMMAND]
 
 Without a command, `wissetty` starts the [interactive mode](usage.md#interactive-tui). With `-p` or text from a pipe it answers once and exits.
 
+Some settings have a command only inside the interactive mode, for example [`/restricted [on|off]`](security-and-privacy.md#restricted-mode-and-permission-rules).
+
 | Option | Meaning |
 | --- | --- |
 | `-p`, `--prompt <text>` | Run one prompt and exit. Piped text is added as context. |

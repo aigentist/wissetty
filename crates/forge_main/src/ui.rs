@@ -42,7 +42,7 @@ use crate::agent_panel::AgentPanel;
 use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
     Cli, CmdCommand, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
-    PermissionCommand, SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
+    PermissionCommand, SelectCommand, ShellCommandGroup, Switch, TopLevelCommand, WorktreeCommand,
 };
 use crate::clipboard::CopyOutcome;
 use crate::command_lines::CommandLines;
@@ -2606,6 +2606,43 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         }
     }
 
+    /// Turns restricted mode on or off, or toggles it without a state. It is
+    /// saved and applies from the next tool call.
+    async fn on_restricted(&mut self, state: Option<Switch>) -> anyhow::Result<()> {
+        let on = state.map_or(!self.config.restricted, |state| state == Switch::On);
+        self.api
+            .update_config(vec![ConfigOperation::SetRestricted(on)])
+            .await?;
+        self.config.restricted = on;
+
+        if on {
+            let env = self.api.environment();
+            self.writeln_title(TitleFormat::info(format!(
+                "Restricted mode is on. {} decides what is allowed; without that file, the agent may only read without asking.",
+                format_path_for_display(&env, &env.permissions_path())
+            )))?;
+        } else {
+            self.writeln_title(TitleFormat::warning(
+                "Restricted mode is off. The agent no longer asks before it changes files or runs commands.",
+            ))?;
+        }
+
+        let from_env = ConfigReader::default()
+            .read_defaults()
+            .read_env()
+            .build()?
+            .restricted;
+        if from_env != on
+            && let Some(name) = ConfigReader::setting_env_var("restricted")
+        {
+            self.writeln_title(TitleFormat::info(format!(
+                "This applies to this session. At the next start, {name} turns it {} again.",
+                if from_env { "on" } else { "off" }
+            )))?;
+        }
+        Ok(())
+    }
+
     /// Lists files and directories in the current workspace.
     ///
     /// Uses the same `Walker::max_all()` configuration as the REPL file picker
@@ -3474,6 +3511,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             }
             AppCommand::Experiments => {
                 self.on_experiments().await?;
+            }
+            AppCommand::Restricted { state } => {
+                self.on_restricted(state).await?;
             }
             AppCommand::ConfigEdit => {
                 self.on_config_edit().await?;
