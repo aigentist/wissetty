@@ -26,19 +26,20 @@ Issue #381: who works in another window learns that Wissetty needs attention. On
 ## Implementation Plan
 
 - [ ] 1. Add the setting `notifications`, a boolean that is `true` by default: `crates/forge_config/src/config.rs` next to `inline_images` (line 350), the default in `crates/forge_config/.wissetty.toml`, and `wissetty.schema.json`. A test in `crates/forge_config/src/reader.rs` proves the default and `false`.
-- [ ] 2. Move `ask_tmux` from `crates/forge_main/src/inline_image.rs` (second `mod query`) to a new module `crates/forge_select/src/tmux.rs`, with the format of the first line as its argument. Images behave as before; `crates/forge_main/tests/inline_images.rs` proves it. Both `forge_infra` and `forge_main` already depend on `forge_select`.
+- [ ] 2. Move `ask_tmux` from `crates/forge_main/src/inline_image.rs` (line 441, in the `mod query` for Unix) to a new module `crates/forge_select/src/tmux.rs`, with the format of the first line as its argument. Images behave as before; `crates/forge_main/tests/inline_images.rs` proves it. Both `forge_infra` and `forge_main` already depend on `forge_select`.
 - [ ] 3. Add `crates/forge_select/src/notification.rs` with the three events of the table and one async function that sends an event (depends on 2).
   - It does nothing when stdout is not a terminal.
-  - With `TMUX_PANE`, it asks tmux at each event. tmux passes the sequence on when `allow-passthrough` is `all`, or `on` while the pane is visible. If it does, and all clients of the session are Kitty or all are Ghostty by `client_termtype`, the sequence of that terminal is sent in the passthrough wrapper. Otherwise, also on an error or timeout, the bell rings, which tmux shows at the window.
+  - With `TMUX_PANE`, it asks tmux at each event. If `allow-passthrough` is not `off`, the pane is visible (its window is the active one and no other pane is zoomed), and all clients of the session are Kitty or all are Ghostty by `client_termtype`, the sequence of that terminal is sent in the passthrough wrapper. Otherwise, also on an error or timeout, the bell rings, which tmux shows at the window.
   - `TMUX_PANE` is checked before `TERM`, because `TERM` can be `xterm-kitty` inside tmux too.
   - Without tmux, `TERM` decides: `xterm-kitty` gets OSC 99 with `o=unfocused`, `xterm-ghostty` gets OSC 9, all others the bell.
-  - The bytes go to stdout in one write under its lock. A failed write is only logged.
-  - Unit tests for the choice from `TERM` and from answers of tmux (`off`, `on` visible and hidden, `all`, no client, mixed clients) and for the exact bytes.
+  - The bytes go to stdout in one write and a flush under one lock, because questions are drawn on stderr and would not flush them. A failed write is only logged.
+  - Unit tests for the choice from `TERM` and from answers of tmux (`off`, hidden pane, no client, mixed clients) and for the exact bytes.
 - [ ] 4. Notify about questions (depends on 1 and 3).
   - `ForgeInquire::prompt` (`crates/forge_infra/src/inquire.rs:28`) sends the event after it got the lock and before the widget opens, so parallel questions notify one after another. `ForgeInfra::new` passes the setting to it. All permission, trust and agent questions in the terminal pass here; ACP clients do not.
+  - After "Type your own answer…", `ask_user` (`crates/forge_services/src/tool_services/followup.rs:92`) opens a text field for the same question. It calls a new method of `UserInfra` for this, which is `prompt_question` by default; the terminal implementation sends no second event.
   - `should_continue` (`crates/forge_main/src/ui.rs:5740`) uses its own widget and sends the event itself.
-- [ ] 5. Notify about the end of a turn in `stream_chat` (`crates/forge_main/src/ui.rs:5339`), which measures the time from its start (depends on 1 and 3). `TaskComplete`, which comes once per turn, sends finished; the branch for an error of the stream sends failed. A turn that continues after `should_continue` is a new one and notifies itself; the outer one gets no `TaskComplete` and passes errors on outside that branch.
-- [ ] 6. Add `crates/forge_main/tests/notifications.rs`, which runs the real binary in a pseudo terminal with the scripted provider and a fake `tmux`, like `inline_images.rs` (depends on 4 and 5). Cases: a question in Kitty, Ghostty, another terminal, tmux with and without passthrough; a finished and a failed turn of more than 10 seconds; a short turn; setting off; output to a pipe. Each checks the exact list of signals in the output.
+- [ ] 5. Notify about the end of a turn in `on_chat` (`crates/forge_main/src/ui.rs:5043`), which all turns pass (depends on 1 and 3). It keeps the start time in a field of the UI. After `stream_chat`, it takes the time out and sends finished or failed by the result, so errors before the stream count too. `Interrupt` removes the time before its question: a turn that continues sets its own and notifies once, and after "no" there is no signal, because the user has just answered. Ctrl+C drops the future, so nothing is sent.
+- [ ] 6. Add `crates/forge_main/tests/notifications.rs`, which runs the real binary in a pseudo terminal with the scripted provider and a fake `tmux`, like `inline_images.rs` (depends on 4 and 5). The test waits for the signal before it answers a question. Cases: a question in Kitty, Ghostty, another terminal, tmux with and without passthrough; an own answer after a selection; a finished and a failed turn of more than 10 seconds; a short turn; setting off; output to a pipe. Each checks the exact list of signals in the output.
 - [ ] 7. Document it: the key in `docs/configuration.md` with a short section on the events, terminals and `allow-passthrough on` for tmux; one sentence in `docs/security-and-privacy.md` that the text has no content of the conversation; a record in `docs/decisions/`. There is no file for the next release yet.
 
 ## Verification Criteria
@@ -63,8 +64,8 @@ Issue #381: who works in another window learns that Wissetty needs attention. On
    Mitigation: known limit, the signal can get lost.
 3. **Wissetty does not know the focus, so Ghostty and the bell can signal while the user looks at the terminal**
    Mitigation: known limit. The terminal decides what it shows while it has the focus.
-4. **The bell disturbs users**
-   Mitigation: `notifications = false`, and the minimum duration.
+4. **The notification in Ghostty is not seen by anybody before the merge**
+   Mitigation: the report to the user names this open check.
 
 ## Alternative Approaches
 
