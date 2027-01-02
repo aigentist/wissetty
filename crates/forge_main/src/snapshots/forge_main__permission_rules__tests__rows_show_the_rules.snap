@@ -1,0 +1,11 @@
+---
+source: crates/forge_main/src/permission_rules.rs
+expression: actual
+---
+DENY     write    **/.env
+CONFIRM  url      https://example.com/*
+CONFIRM  mcp      mcp_tracker_*
+ALLOW    read     **/*
+ALLOW    command  git status  (in /home/me/my project )
+ALLOW    command  printf 'a\nb' \u{1b}[2J\u{9b}2J
+GROUP    all      {"all":[{"permission":"allow","rule":{"write":"src/**"}},{"not":{"permission":"allow","rule":{"write":"src/main.rs"}}}]}

@@ -181,6 +181,9 @@ pub enum TopLevelCommand {
     #[command(alias = "hooks")]
     Hook(HookCommandGroup),
 
+    /// Manage the permission rules of restricted mode.
+    Permission(PermissionCommandGroup),
+
     /// Show the experimental features and turn them on or off.
     Experiments,
 
@@ -478,6 +481,9 @@ pub enum ListCommand {
     #[command(alias = "hooks")]
     Hook,
 
+    /// List the permission rules of restricted mode.
+    Permission,
+
     /// List files and directories in the current workspace.
     ///
     /// Includes hidden files and directories (dotfiles), respects .gitignore,
@@ -573,6 +579,22 @@ pub struct HookCommandGroup {
 pub enum HookCommand {
     /// Open a file with hooks in an editor.
     Edit,
+}
+
+/// Command group for the permission rules of restricted mode.
+#[derive(Parser, Debug, Clone)]
+pub struct PermissionCommandGroup {
+    #[command(subcommand)]
+    pub command: PermissionCommand,
+}
+
+#[derive(Subcommand, Debug, Clone)]
+pub enum PermissionCommand {
+    /// Open the file with the permission rules in an editor.
+    Edit,
+
+    /// Choose a permission rule and remove it.
+    Remove,
 }
 
 /// Command group for MCP server management.
@@ -1985,6 +2007,28 @@ mod tests {
             }))
         );
         assert!(actual);
+    }
+
+    #[test]
+    fn test_permission_commands() {
+        let actual = [
+            ["wissetty", "list", "permission"],
+            ["wissetty", "permission", "edit"],
+            ["wissetty", "permission", "remove"],
+        ]
+        .map(|arguments| match Cli::parse_from(arguments).subcommands {
+            Some(TopLevelCommand::List(list)) => match list.command {
+                ListCommand::Permission => "list",
+                _ => "other",
+            },
+            Some(TopLevelCommand::Permission(group)) => match group.command {
+                PermissionCommand::Edit => "edit",
+                PermissionCommand::Remove => "remove",
+            },
+            _ => "other",
+        });
+        let expected = ["list", "edit", "remove"];
+        assert_eq!(actual, expected);
     }
 
     #[test]

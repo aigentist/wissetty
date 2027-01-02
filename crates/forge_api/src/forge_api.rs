@@ -7,8 +7,8 @@ use forge_app::dto::ToolsOverview;
 use forge_app::{
     AgentProviderResolver, AgentRegistry, AllProviderModels, AppConfigService, CommandHookService,
     CommandInfra, CommandLoaderService, ConversationService, DataGenerationApp, EnvironmentInfra,
-    FileDiscoveryService, ForgeApp, GitApp, McpConfigManager, McpService, ProviderAuthService,
-    ProviderService, Services, Walker, WorktreeService,
+    FileDiscoveryService, ForgeApp, GitApp, McpConfigManager, McpService, PolicyService,
+    ProviderAuthService, ProviderService, Services, Walker, WorktreeService,
 };
 use forge_config::ForgeConfig;
 use forge_domain::{Agent, ConsoleWriter, *};
@@ -420,6 +420,19 @@ impl<
     async fn get_command_hooks(&self) -> Result<Vec<CommandHookFile>> {
         self.services.list_command_hooks().await
     }
+
+    async fn get_permission_rules(&self) -> Result<Option<PolicyConfig>> {
+        self.services.list_policies().await
+    }
+
+    async fn create_permissions_file(&self) -> Result<()> {
+        self.services.create_policies_file().await
+    }
+
+    async fn remove_permission_rule(&self, policy: &Policy) -> Result<bool> {
+        self.services.remove_policy(policy).await
+    }
+
     async fn generate_command(&self, prompt: UserPrompt) -> Result<String> {
         use forge_app::CommandGenerator;
         let generator = CommandGenerator::new(self.services.clone());

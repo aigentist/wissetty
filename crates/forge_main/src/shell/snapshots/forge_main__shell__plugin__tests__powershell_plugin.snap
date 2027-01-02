@@ -114,6 +114,9 @@ function _wissetty_action_tools { _wissetty_exec list, tools, (_wissetty_agent) 
 function _wissetty_action_skill { _wissetty_exec list, skill }
 function _wissetty_action_hooks { _wissetty_exec list, hook }
 function _wissetty_action_hooks_edit { _wissetty_exec hook, edit }
+function _wissetty_action_permissions { _wissetty_exec list, permission }
+function _wissetty_action_permissions_edit { _wissetty_exec permission, edit }
+function _wissetty_action_permissions_remove { _wissetty_exec permission, remove }
 function _wissetty_action_experiments { _wissetty_exec experiments }
 function _wissetty_switch_conversation([string]$Id) {
     if ($ConversationId -and $ConversationId -cne $Id) { $script:PreviousConversationId = $ConversationId }
@@ -709,6 +712,9 @@ function _wissetty_dispatch([string]$Line) {
         '^(skill)$' { _wissetty_action_skill }
         '^(hooks)$' { _wissetty_action_hooks }
         '^(hooks-edit)$' { _wissetty_action_hooks_edit }
+        '^(permissions)$' { _wissetty_action_permissions }
+        '^(permissions-edit)$' { _wissetty_action_permissions_edit }
+        '^(permissions-remove)$' { _wissetty_action_permissions_remove }
         '^(mcp)$' { _wissetty_action_mcp }
         '^(mcp-show)$' { _wissetty_action_mcp_show $text }
         '^(mcp-login)$' { _wissetty_action_mcp_login $text }

@@ -143,6 +143,9 @@ Agents, models and settings:
 | `:skill` | List skills |
 | `:hooks` | List [hooks](customization.md#list-hooks) and whether they run |
 | `:hooks-edit` | Open a file with [hooks](customization.md#edit-hooks) in your editor |
+| `:permissions` | List the [permission rules](security-and-privacy.md#see-and-change-the-rules) of restricted mode |
+| `:permissions-edit` | Open the file with the [permission rules](security-and-privacy.md#see-and-change-the-rules) in your editor |
+| `:permissions-remove` | Choose a [permission rule](security-and-privacy.md#see-and-change-the-rules) and remove it |
 | `:mcp`, `:mcp-show`, `:mcp-login`, `:mcp-logout`, `:mcp-reload`, `:mcp-edit`, `:mcp-toggle` | [Experimental](experimental/mcp-commands.md): manage your MCP servers |
 | `:model`, `:m` | Choose a model for this session |
 | `:reasoning-effort`, `:re` | Choose the reasoning effort for this session |
@@ -201,7 +204,7 @@ These variables change the plugin:
 | `WISSETTY_TERM_OUTPUT` | `off` | `tmux` sends the [last lines of the tmux pane](#terminal-output-in-tmux) with `:` prompts |
 | `WISSETTY_TERM_OSC133` | `auto` | Emit OSC 133 prompt markers for terminals that support them: `auto`, `on` or `off` |
 | `WISSETTY_MAX_COMMIT_DIFF` | `100000` | Largest diff, in bytes, sent by `:commit` |
-| `WISSETTY_EDITOR` | `$EDITOR`, then `nano` | Editor for `:edit`, Alt+E, `:config-edit`, `:hooks-edit` and `:mcp-edit` |
+| `WISSETTY_EDITOR` | `$EDITOR`, then `nano` | Editor for `:edit`, Alt+E, `:config-edit`, `:hooks-edit`, `:permissions-edit` and `:mcp-edit` |
 | `WISSETTY_BIN` | `wissetty` from `PATH` | Program that the plugin runs |
 | `NERD_FONT` | on | Set to `0` to show no icons in the prompt |
 

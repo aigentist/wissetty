@@ -561,6 +561,23 @@ pub enum AppCommand {
     #[command(name = "hooks-edit")]
     HooksEdit,
 
+    /// List the permission rules of restricted mode.
+    /// This can be triggered with the '/permissions' command.
+    #[strum(props(usage = "List the permission rules of restricted mode"))]
+    Permissions,
+
+    /// Open the file with the permission rules in an editor.
+    /// This can be triggered with the '/permissions-edit' command.
+    #[strum(props(usage = "Open the permission rules in an editor"))]
+    #[command(name = "permissions-edit")]
+    PermissionsEdit,
+
+    /// Choose a permission rule and remove it.
+    /// This can be triggered with the '/permissions-remove' command.
+    #[strum(props(usage = "Choose a permission rule and remove it"))]
+    #[command(name = "permissions-remove")]
+    PermissionsRemove,
+
     /// List the MCP servers with their tools and errors.
     /// This can be triggered with the '/mcp' command.
     #[strum(props(usage = "List MCP servers, their tools and errors"))]
@@ -936,6 +953,9 @@ impl AppCommand {
             AppCommand::Skill => "skill",
             AppCommand::Hooks => "hooks",
             AppCommand::HooksEdit => "hooks-edit",
+            AppCommand::Permissions => "permissions",
+            AppCommand::PermissionsEdit => "permissions-edit",
+            AppCommand::PermissionsRemove => "permissions-remove",
             AppCommand::Mcp => "mcp",
             AppCommand::McpShow { .. } => "mcp-show",
             AppCommand::McpLogin { .. } => "mcp-login",
@@ -2032,6 +2052,21 @@ mod tests {
         let actual = ["/hooks", "/hooks-edit"].map(|command| fixture.parse(command).unwrap());
 
         let expected = [AppCommand::Hooks, AppCommand::HooksEdit];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_parse_permission_commands() {
+        let fixture = ForgeCommandManager::default();
+
+        let actual = ["/permissions", "/permissions-edit", "/permissions-remove"]
+            .map(|command| fixture.parse(command).unwrap());
+
+        let expected = [
+            AppCommand::Permissions,
+            AppCommand::PermissionsEdit,
+            AppCommand::PermissionsRemove,
+        ];
         assert_eq!(actual, expected);
     }
 

@@ -115,6 +115,9 @@ Names in parentheses are aliases. `<…>` is required and `[…]` is optional.
 | `list skill [--custom]` | List [skills](customization.md#create-a-skill). `--custom` leaves out the built-in ones. |
 | `list hook` | List the [hooks](customization.md#list-hooks) of the user and the project, and whether they run |
 | `hook edit` | Open a file with [hooks](customization.md#edit-hooks) in your editor |
+| `list permission` | List the [permission rules](security-and-privacy.md#see-and-change-the-rules) of restricted mode |
+| `permission edit` | Open the file with the [permission rules](security-and-privacy.md#see-and-change-the-rules) in your editor |
+| `permission remove` | Choose a [permission rule](security-and-privacy.md#see-and-change-the-rules) and remove it. Needs a terminal. |
 | `experiments` | Show the [experimental features](experimental/README.md#turn-an-experiment-on-or-off) and turn them on or off. Without a terminal it only prints the list. |
 | `list file` | List the files and directories below the current directory, also hidden ones, without those ignored by Git |
 | `info [--conversation-id <id>]` | Show version, paths and session |

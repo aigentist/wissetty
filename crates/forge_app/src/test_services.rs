@@ -822,6 +822,18 @@ impl PolicyService for Parts {
     ) -> anyhow::Result<PolicyDecision> {
         unimplemented!()
     }
+
+    async fn list_policies(&self) -> anyhow::Result<Option<forge_domain::PolicyConfig>> {
+        unimplemented!()
+    }
+
+    async fn create_policies_file(&self) -> anyhow::Result<()> {
+        unimplemented!()
+    }
+
+    async fn remove_policy(&self, _policy: &forge_domain::Policy) -> anyhow::Result<bool> {
+        unimplemented!()
+    }
 }
 
 #[async_trait::async_trait]

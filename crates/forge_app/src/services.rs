@@ -721,6 +721,34 @@ pub trait PolicyService: Send + Sync {
         &self,
         operation: &forge_domain::PermissionOperation,
     ) -> anyhow::Result<PolicyDecision>;
+
+    /// Returns the permission rules as they are in the file now, or None if the
+    /// file does not exist. Never creates the file.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read or parsed.
+    async fn list_policies(&self) -> anyhow::Result<Option<forge_domain::PolicyConfig>>;
+
+    /// Creates the file with the default permission rules if it does not exist.
+    /// An existing file is not read, so that a broken one can still be edited.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be written.
+    async fn create_policies_file(&self) -> anyhow::Result<()>;
+
+    /// Removes one rule from the file and keeps the others. Returns false and
+    /// writes nothing if the file does not contain the rule.
+    ///
+    /// # Arguments
+    ///
+    /// * `policy` - The rule to remove
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read, parsed or written.
+    async fn remove_policy(&self, policy: &forge_domain::Policy) -> anyhow::Result<bool>;
 }
 
 /// Skill fetch service
@@ -1311,6 +1339,18 @@ impl<I: Services> PolicyService for I {
         self.policy_service()
             .check_uncovered_change(operation)
             .await
+    }
+
+    async fn list_policies(&self) -> anyhow::Result<Option<forge_domain::PolicyConfig>> {
+        self.policy_service().list_policies().await
+    }
+
+    async fn create_policies_file(&self) -> anyhow::Result<()> {
+        self.policy_service().create_policies_file().await
+    }
+
+    async fn remove_policy(&self, policy: &forge_domain::Policy) -> anyhow::Result<bool> {
+        self.policy_service().remove_policy(policy).await
     }
 }
 

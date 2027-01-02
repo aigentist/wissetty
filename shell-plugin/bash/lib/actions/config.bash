@@ -142,6 +142,21 @@ _wissetty_action_hooks_edit() {
     _wissetty_exec_interactive hook edit
 }
 
+# Action handler: Show the permission rules
+_wissetty_action_permissions() {
+    _wissetty_exec list permission
+}
+
+# Action handler: Open the permission rules in the editor
+_wissetty_action_permissions_edit() {
+    _wissetty_exec_interactive permission edit
+}
+
+# Action handler: Choose a permission rule and remove it
+_wissetty_action_permissions_remove() {
+    _wissetty_exec_interactive permission remove
+}
+
 # Action handler: Show experiments and turn them on or off
 _wissetty_action_experiments() {
     _wissetty_exec_interactive experiments

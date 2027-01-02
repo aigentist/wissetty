@@ -247,6 +247,15 @@ function forge-accept-line() {
         hooks-edit)
             _forge_action_hooks_edit
         ;;
+        permissions)
+            _forge_action_permissions
+        ;;
+        permissions-edit)
+            _forge_action_permissions_edit
+        ;;
+        permissions-remove)
+            _forge_action_permissions_remove
+        ;;
         mcp)
             _forge_action_mcp
         ;;
