@@ -103,6 +103,8 @@ fn test_agent_view_shows_the_calls_of_a_subagent() {
     ];
 
     fixture.prompt("start");
+    // The terminal shows keys that are pressed while a command of main runs
+    fixture.wait_for_text("Look around");
     fixture.wait_until("the selected subagent", || {
         fixture.key("Down");
         std::thread::sleep(Duration::from_millis(300));
