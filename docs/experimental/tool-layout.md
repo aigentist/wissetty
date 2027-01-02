@@ -62,7 +62,7 @@ The parser reads the token only once now.
 - An empty line stands above each header.
 - Everything below a header stands behind `│`. Output keeps its own colours, and the agent gets it without this sign.
 - A command that runs for 5 seconds or longer shows below its output how long it took, for example `✓ took 42s`. The time in which it waits for other commands does not count.
-- `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
+- `Search` shows how much it found and the first six hits, with the matches marked. A long line is cut around its first match. The agent gets the full result as before. If the agent asked only for the names of the files, there are no lines to show. While the search runs, the status line, if no command of another subagent hides it, says `Searching` and goes on counting the time of the whole turn; the [agent view](agent-view.md) shows the time of the search itself.
 - A [message that you write while the agent works](messages.md) has the sign `❯`, the name `You` in inverse colours and its text in bold: `❯ You · Queued` when you send it, `❯ You · Delivered` where the agent gets it.
 - Each subagent has a number that shows who has started it: `MUSE #2` is the second subagent of the main agent, and `SAGE #2.1` is the first one that `MUSE #2` has started. The list of subagents in the [agent view](agent-view.md) has the same numbers. They start again with each turn.
 - The calls of a subagent and the subagents that it starts are indented by its level. While several subagents run, each header also names its agent. When they run at the same time, a header can stand below another agent, so the number counts and not the place.
@@ -93,7 +93,7 @@ The variable `NO_COLOR` turns the colours off; the signs stay. A long command th
 - After you type an answer to a command, its next line can lack the `│`, because the terminal prints your `Enter` itself.
 - A program that moves the cursor, such as a full-screen program, can overwrite the `│`.
 - The first frame of a progress bar as wide as the terminal can leave one extra row.
-- When several subagents run commands without the agent view, output can stand below the header of another one, and rests of the status line can stay behind it. This also happens without the tool layout.
+- When several subagents run commands without the agent view, output can stand below the header of another one. This also happens without the tool layout.
 - The header of a failed subagent has its name without the number. The list in the agent view shows which one failed.
 - The output of `:` commands and of commands that you run yourself does not change.
 - An editor that uses the [agent over ACP](acp.md) draws the calls itself, so the setting changes nothing there.
