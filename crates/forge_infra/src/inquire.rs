@@ -163,7 +163,11 @@ mod tests {
         let actual = fixture
             .prompt(|| {
                 let mut output = String::new();
-                Screen::shared().draw_spinner(|| Some("spinner".into()), |text| output += text);
+                Screen::shared().draw_spinner(
+                    false,
+                    || Some("spinner".into()),
+                    |text| output += text,
+                );
                 Ok(Some(output))
             })
             .await

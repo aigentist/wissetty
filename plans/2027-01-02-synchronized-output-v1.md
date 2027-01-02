@@ -15,28 +15,28 @@ Measured with a debug build and a slow scripted provider: each streamed line tak
 
 ## Status
 
-- Done: research and measurement
-- Next: task 1
+- Done: all tasks. All quality checks passed. In a recorded pseudo terminal with `TERM=xterm-kitty`, all 60 frames with text of the answer also had the animation, and every frame had one end. In kitty 0.32 the answer and the animation were shown correctly; flicker was not seen there without frames either
+- Next: pull request; remove this plan before the merge, its decisions are in `docs/decisions/2027-01-02-synchronized-output.md`
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Detect support in `crates/forge_spinner/src/lib.rs` with a private function that gets a lookup for variables, so that tests need no real environment. `SpinnerManager::new` calls it once and keeps the result.
+- [x] 1. Detect support in `crates/forge_spinner/src/lib.rs` with a private function that gets a lookup for variables, so that tests need no real environment. `SpinnerManager::new` calls it once and keeps the result.
   - Supported: `TERM` is `xterm-kitty`, `xterm-ghostty`, `foot` or starts with `foot-`; `TERM_PROGRAM` is `ghostty` or `WezTerm`; `TERM_PROGRAM` is `iTerm.app` or `LC_TERMINAL` is `iTerm2`, each only when its variable with the suffix `_VERSION` says 3.5 or later.
   - Never supported when `TMUX` or `STY` is set and not empty, because the variables then describe the terminal outside.
   - Test: a table of environments with the expected answer.
-- [ ] 2. Let `Screen` in `crates/forge_select/src/screen.rs` write the frames, with a new field `is_frame_open` under its existing lock.
+- [x] 2. Let `Screen` in `crates/forge_select/src/screen.rs` write the frames, with a new field `is_frame_open` under its existing lock.
   - Drawing takes whether the terminal is supported. If so, the one write is begin (left out when a frame is already open), clear, rows, end, and no frame is open afterwards.
   - A new way to erase the spinner for output writes begin and clear if the spinner is drawn and the terminal is supported, and leaves the frame open. If a frame is already open, it writes nothing and the frame stays open, so that several writes share it. Without support it does the same as `clear_spinner`.
   - `clear_spinner` and an opening question erase the spinner if it is drawn, and then end an open frame. So every other way to take the spinner away closes the frame.
   - Tests: exact bytes of each sequence with support, also of two outputs in a row; the existing test keeps its bytes without support.
-- [ ] 3. Use this in `SpinnerManager`: `pause_for_output` and `ewrite_ln` erase for output. `pause`, `stop`, `set_message` and `Drop` keep using `clear_spinner`. After `resume` the next tick, which `resume` already wakes, ends the frame. Lines that follow before this tick join the same frame, and a `stop` before it ends the frame without the animation, which is then gone anyway.
+- [x] 3. Use this in `SpinnerManager`: `pause_for_output` and `ewrite_ln` erase for output. `pause`, `stop`, `set_message` and `Drop` keep using `clear_spinner`. After `resume` the next tick, which `resume` already wakes, ends the frame. Lines that follow before this tick join the same frame, and a `stop` before it ends the frame without the animation, which is then gone anyway.
   - Tests: with support, `write_ln` gives begin and clear, the line, then a tick that ends the frame; `pause` and `stop` after output leave no open frame; without support no marker appears.
-- [ ] 4. In `StreamingWriter` (`crates/forge_main/src/stream_renderer.rs`), call `pause` after each `write_styled` and `finish`, also after an error, when the spinner is still paused. A line with bold text or code is several writes; the frame spans them, and a line that is not finished does not keep it open. Text written when the writer is dropped needs nothing more: `print_block` resumes the spinner, and the `stop` at the end of every turn ends a frame that is left.
+- [x] 4. In `StreamingWriter` (`crates/forge_main/src/stream_renderer.rs`), call `pause` after each `write_styled` and `finish`, also after an error, when the spinner is still paused. A line with bold text or code is several writes; the frame spans them, and a line that is not finished does not keep it open. Text written when the writer is dropped needs nothing more: `print_block` resumes the spinner, and the `stop` at the end of every turn ends a frame that is left.
   - Test: a line with bold text has one begin before its text and no end before its line break; an unfinished text ends the frame.
-- [ ] 5. Add an end-to-end test next to `crates/forge_main/tests/inline_images.rs` with the same harness, which runs the binary in a pseudo terminal. With `TERM=xterm-kitty` a complete frame has text of the answer and the animation, every begin has its end, and the output ends outside a frame. With `TERM=xterm-256color`, and with kitty and `TMUX` set, there is no marker.
-- [ ] 6. Describe it in `docs/usage.md` under `Status line`: which terminals, and that tmux and screen are left out. Add a record in `docs/decisions/` with the decisions below.
-- [ ] 7. Try it in kitty and run all quality checks.
+- [x] 5. Add an end-to-end test next to `crates/forge_main/tests/inline_images.rs` with the same harness, which runs the binary in a pseudo terminal. With `TERM=xterm-kitty` a complete frame has text of the answer and the animation, every begin has its end, and the output ends outside a frame. With `TERM=xterm-256color`, and with kitty and `TMUX` set, there is no marker.
+- [x] 6. Describe it in `docs/usage.md` under `Status line`: which terminals, and that tmux and screen are left out. Add a record in `docs/decisions/` with the decisions below.
+- [x] 7. Try it in kitty and run all quality checks.
 
 ## Verification Criteria
 
