@@ -45,28 +45,28 @@ Issue #385: terminals with the Program Status Protocol (OSC 7501, revision 0.4) 
   - Ask once per process. Unit tests for the replies.
 - [ ] 4. Report turns, the session and questions (depends on 3).
   - `on_chat` holds the turn guard from the query to its result. All turns pass it. The question in `should_continue` (`crates/forge_main/src/ui.rs:5740`) gets a guard that ends before the turn continues. Ctrl+C there means no, as today: the turn has ended at its limit, so the report is `done`.
-  - When a prompt, an event, a custom command or `conversation retry` fails in `run` before its turn, such as with an unreadable `--conversation`, `run` asks the terminal then and reports `error`.
+  - When a prompt, an event, a custom command or `conversation retry` fails in `run` before its turn, such as with an unreadable `--conversation`, `run` asks the terminal then and reports `error`. Nothing else watches Ctrl+C there, so SIGINT is included in `end_on_signals`.
   - The interactive loop in `run_inner` (`crates/forge_main/src/ui.rs:913`) holds the session guard, and `answer_prompts` holds it from the first answer on in follow-up mode.
   - `ForgeInquire::prompt` (`crates/forge_infra/src/inquire.rs:28`) opens the question guard next to `open_question`, so a prompt of a cancelled caller keeps it. `select_one_with_details`, which only asks for trust in hooks and MCP files, and a new override of `confirm_permission` use the kind `permission`, all others `question`.
 - [ ] 5. Leave no `working` or `blocked` behind when the program is ended (depends on 4).
   - `clean_up_terminal` (`crates/forge_main/src/lib.rs:60`) reports `clear` in a session, otherwise `idle` if a turn works. For a turn outside a session, the panic hook in `crates/forge_main/src/main.rs:95` reports `error` instead. Reports are off afterwards.
   - It waits at most 100 ms for the lock and writes without blocking, for a terminal stopped with Ctrl+S.
-  - Call `end_on_signals` before the query, with the same condition for SIGINT as today (`crates/forge_main/src/ui.rs:5081`). `Connection` saves its settings where `restore_terminal` finds them (`crates/forge_main/src/key_listener.rs:30`), because zsh does not turn echo on again.
-- [ ] 6. Add `crates/forge_main/tests/program_status.rs`, which runs the real binary in a pseudo terminal with the scripted provider, like `inline_images.rs`. Cases: `-p` with success, failure, permission question and question of the agent; failure before the turn; Ctrl+C; SIGTERM, also during the query; interactive mode with two turns and its end, and with SIGTERM at the prompt; follow-up mode closed with Escape; a line without Enter typed ahead and text pasted right after the device attributes stay in the terminal; no reply; output to a pipe (depends on 5).
+  - Call `end_on_signals` before the query, in `on_chat` with the same condition for SIGINT as today (`crates/forge_main/src/ui.rs:5081`). `Connection` saves its settings where `restore_terminal` finds them (`crates/forge_main/src/key_listener.rs:30`), because zsh does not turn echo on again.
+- [ ] 6. Add `crates/forge_main/tests/program_status.rs`, which runs the binary in a pseudo terminal, like `inline_images.rs`. Cases: `-p` with success, failure, permission question and question of the agent; failure before the turn; Ctrl+C; SIGTERM, also during the query; interactive mode with two turns and its end, and with SIGTERM at the prompt; follow-up mode closed with Escape; a line without Enter typed ahead and text pasted right after the device attributes stay in the terminal; no reply; output to a pipe (depends on 5).
 - [ ] 7. Document it: a section in `docs/usage.md` with the states and terminals, one sentence in `docs/security-and-privacy.md` that no content is sent, a record in `docs/decisions/`.
 
 ## Verification Criteria
 
 - The reports are exactly `working`, `blocked` with `kind=permission`, `working`, `done` for a `-p` turn with a permission question, and the matching lists for the other cases.
-- The interactive and the follow-up mode end with `clear`, also after SIGTERM. After SIGTERM and Ctrl+C during `-p` the last report is `idle`, and the exit status is the same as before.
+- The interactive and the follow-up mode end with `clear`, also after SIGTERM. After SIGTERM and Ctrl+C during the turn of `-p` the last report is `idle`. SIGTERM during the query leaves no report and a terminal with echo. The exit status is the same as before.
 - Without a reply, the output has the query and no report. A pipe gets neither.
 - `quality_check.py` passes.
-- By hand in Kitty 0.50, if it is installed: with `{tab.program_status}` in `tab_title_template`, the tab shows the state in the interactive mode, and for `:` also after the shell prompt is back.
+- By hand in Kitty 0.50, if it is installed: with `{tab.program_status}` in `tab_title_template` and `tab_bar_min_tabs 1`, the tab shows the state in the interactive mode, and for `:` also after the shell prompt is back.
 
 ## Decisions
 
 - On by default, no setting: only terminals that answer get reports.
-- No passthrough wrapper: tmux 3.9 answers the query itself and forwards the status of the active pane.
+- No passthrough wrapper: tmux 3.9 answers and forwards the status itself.
 - Guards instead of calls in each Ctrl+C branch, so no way out is forgotten.
 
 ## Potential Risks and Mitigations
@@ -76,10 +76,6 @@ Issue #385: terminals with the Program Status Protocol (OSC 7501, revision 0.4) 
 2. **An answer arrives after the limit, such as over a very slow connection or after Ctrl+S, and shows up as typed text**
    Mitigation: known limit, as with images.
 3. **Text typed or pasted between the query and the last answer is lost**
-   Mitigation: known limit, as with images. This lasts at most one second, usually milliseconds.
+   Mitigation: known limit, as with images. This lasts at most one second.
 4. **A command of the agent sends its own status, or SIGKILL ends the program**
    Mitigation: known limit. The terminal drops `working` and `blocked` when the process or its shell command ends.
-
-## Alternative Approaches
-
-1. Detect terminals by name or variables: wrong over SSH and in tmux.
