@@ -1345,11 +1345,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     self.on_show_mcp_server(&val.name).await?;
                 }
                 McpCommand::Edit => {
-                    self.ensure_experiment_on(Experiment::McpCommands)?;
                     self.on_mcp_edit().await?;
                 }
                 McpCommand::Toggle => {
-                    self.ensure_experiment_on(Experiment::McpCommands)?;
                     self.on_mcp_toggle().await?;
                 }
                 McpCommand::Reload => {
@@ -1496,7 +1494,6 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         }
                     }
                     SelectCommand::Mcp { query, remote } => {
-                        self.ensure_experiment_on(Experiment::McpCommands)?;
                         if let Some(name) = self.select_mcp_server(*remote, query.clone()).await? {
                             self.write_choice(name)?;
                         }

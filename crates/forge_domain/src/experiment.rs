@@ -16,8 +16,6 @@ pub enum Experiment {
     MessageWhileWorking,
     /// Messages of the user also while a command of the agent runs.
     MessageDuringCommand,
-    /// Commands for MCP servers in the shell and the interactive mode.
-    McpCommands,
     /// A git worktree of its own for the agent, on request.
     AgentWorktree,
     /// Pictures in the terminal instead of only their names.
@@ -44,7 +42,6 @@ impl Experiment {
             Experiment::AskUser => "Questions during the work",
             Experiment::MessageWhileWorking => "Messages while the agent works",
             Experiment::MessageDuringCommand => "Messages during commands",
-            Experiment::McpCommands => "MCP commands",
             Experiment::AgentWorktree => "Worktree for the agent",
             Experiment::InlineImages => "Images in the terminal",
             Experiment::AgentView => "Agent view",
@@ -65,7 +62,6 @@ impl Experiment {
             Experiment::MessageDuringCommand => {
                 "You also write while a command runs, which then has no terminal"
             }
-            Experiment::McpCommands => "Commands such as mcp and mcp-login for your MCP servers",
             Experiment::AgentWorktree => {
                 "The agent works in its own git worktree when you ask for it"
             }
@@ -90,7 +86,6 @@ impl Experiment {
             Experiment::AskUser => "ask_user",
             Experiment::MessageWhileWorking => "message_while_working",
             Experiment::MessageDuringCommand => "message_during_command",
-            Experiment::McpCommands => "mcp_commands",
             Experiment::AgentWorktree => "agent_worktree",
             Experiment::InlineImages => "inline_images",
             Experiment::AgentView => "agent_view",
@@ -129,4 +124,8 @@ pub struct EndedExperiment {
 /// Experiments that ended in this or the previous minor release. Their
 /// settings are ignored, and the names of these settings must not be used
 /// again.
-pub const ENDED_EXPERIMENTS: &[EndedExperiment] = &[];
+pub const ENDED_EXPERIMENTS: &[EndedExperiment] = &[EndedExperiment {
+    name: "MCP commands",
+    version: "1.4.0",
+    end: ExperimentEnd::BuiltIn,
+}];

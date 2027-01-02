@@ -80,7 +80,7 @@ To write to the agent while it works, turn on the experiment [messages while the
 | `/permissions` | List the [permission rules](security-and-privacy.md#see-and-change-the-rules) of restricted mode |
 | `/permissions-edit` | Open the file with the [permission rules](security-and-privacy.md#see-and-change-the-rules) in your editor |
 | `/permissions-remove` | Choose a [permission rule](security-and-privacy.md#see-and-change-the-rules) and remove it |
-| `/mcp`, `/mcp-show`, `/mcp-login`, `/mcp-logout`, `/mcp-reload`, `/mcp-edit`, `/mcp-toggle` | [Experimental](experimental/mcp-commands.md): manage your MCP servers |
+| `/mcp`, `/mcp-show`, `/mcp-login`, `/mcp-logout`, `/mcp-reload`, `/mcp-edit`, `/mcp-toggle` | [Manage your MCP servers](mcp.md#manage-servers-with-commands) |
 | `/commit [max-diff]` | Commit with a generated message |
 | `/commit-preview`, `/commit preview [max-diff]` | Generate the message and put the `git commit` command in the prompt |
 | `/suggest`, `/s` | Turn a description into a shell command |

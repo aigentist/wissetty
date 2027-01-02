@@ -1012,13 +1012,6 @@ impl AppCommand {
     /// Returns the experiment that the command belongs to.
     pub fn experiment(&self) -> Option<Experiment> {
         match self {
-            AppCommand::Mcp
-            | AppCommand::McpShow { .. }
-            | AppCommand::McpLogin { .. }
-            | AppCommand::McpLogout { .. }
-            | AppCommand::McpReload
-            | AppCommand::McpEdit
-            | AppCommand::McpToggle => Some(Experiment::McpCommands),
             AppCommand::Worktree { .. } => Some(Experiment::AgentWorktree),
             _ => None,
         }
@@ -2115,46 +2108,6 @@ mod tests {
     }
 
     #[test]
-    fn test_mcp_commands_exist_only_while_the_experiment_is_on() {
-        let fixture = ForgeCommandManager::default();
-        let listed = || {
-            fixture
-                .list()
-                .into_iter()
-                .map(|command| command.name)
-                .filter(|name| name.starts_with("mcp"))
-                .collect::<Vec<_>>()
-        };
-        let parse = |line| fixture.parse(line).map_err(|error| error.to_string());
-
-        fixture.update_experiments(&ForgeConfig::default());
-        let off = (listed(), parse("/mcp"), parse("/mcp-show tracker"));
-        fixture.update_experiments(&ForgeConfig::default().mcp_commands(true));
-        let on = (listed(), parse("/mcp"));
-        let actual = (off, on);
-
-        let unknown = |name| {
-            Err(format!(
-                "Unknown command '/{name}'. Run '/help' to list available commands."
-            ))
-        };
-        let names = [
-            "mcp",
-            "mcp-edit",
-            "mcp-login",
-            "mcp-logout",
-            "mcp-reload",
-            "mcp-show",
-            "mcp-toggle",
-        ];
-        let expected = (
-            (vec![], unknown("mcp"), unknown("mcp-show")),
-            (names.map(String::from).to_vec(), Ok(AppCommand::Mcp)),
-        );
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
     fn test_worktree_command_works_while_the_experiment_is_off() {
         let fixture = ForgeCommandManager::default();
         fixture.update_experiments(&ForgeConfig::default());
@@ -2193,22 +2146,6 @@ mod tests {
 
         let expected =
             AppCommand::Custom(UserCommand::new("worktree", Template::new("Do it"), vec![]));
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn test_custom_command_keeps_its_name_while_the_experiment_is_off() {
-        let fixture = ForgeCommandManager::default();
-        fixture.update_experiments(&ForgeConfig::default());
-        fixture.register_all(vec![forge_domain::Command {
-            name: "mcp".to_string(),
-            description: "Mine".to_string(),
-            prompt: Some("Do it".to_string()),
-        }]);
-
-        let actual = fixture.parse("/mcp").unwrap();
-
-        let expected = AppCommand::Custom(UserCommand::new("mcp", Template::new("Do it"), vec![]));
         assert_eq!(actual, expected);
     }
 

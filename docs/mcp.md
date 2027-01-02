@@ -170,10 +170,63 @@ Both `mcp list` and `mcp show` display the servers of a project file that is not
 
 `mcp show`, `mcp login` and `mcp logout` match the server name ignoring case, so the name `mcp list` shows also works as its argument. For `mcp login` and `mcp logout`, a server from the project file must be [accepted](#trust-a-project-server) first. `mcp remove` needs the name exactly as written, because it edits a single file only. When a name matches no server, the error lists the configured names.
 
-As an [experiment](experimental/mcp-commands.md), you can also manage the servers with commands such as `:mcp` in your shell and `/mcp` in the interactive mode, edit the files with `wissetty mcp edit`, and turn your own servers on or off with `wissetty mcp toggle`.
+[Commands](#manage-servers-with-commands) such as `:mcp` do the same at your shell prompt and in the interactive mode, and can also edit the files and turn your own servers on or off.
 
 The agents `wissetty` and `muse` can use all MCP tools. For your own agent add `mcp_*` to its [`tools`](customization.md#define-an-agent). To give an agent only some of them, see [Limit the MCP tools](customization.md#limit-the-mcp-tools).
 
 In [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules) calls to MCP tools are checked against the `mcp` rules in `permissions.yaml`. The rules see the name of a tool, not what it does. Connect only servers you trust. What a server returns becomes part of the conversation and is sent to your model provider.
 
 If a server does not start, see [Troubleshooting](troubleshooting.md#shell-and-mcp-diagnostics).
+
+## Manage servers with commands
+
+You can manage your servers without leaving your shell prompt or the interactive mode. In the interactive mode the commands start with `/`, in the shells with `:`.
+
+The commands are built in since 1.4.0. In 1.2.0 and 1.3.0 they are an [experiment](https://github.com/aigentist/wissetty/blob/v1.3.0/docs/experimental/mcp-commands.md) that is off by default.
+
+| Command | Action |
+| --- | --- |
+| `:mcp` | List the servers, their tools and connection errors |
+| `:mcp-show [name]` | Show the settings, tools and complete error of a server |
+| `:mcp-login [name]` | Sign in to a remote server with [OAuth](#authenticate-with-oauth) |
+| `:mcp-logout [name]` | Sign out of a remote server |
+| `:mcp-reload` | Read the servers and tools again and list them |
+| `:mcp-edit` | Open a [file with servers](#user-and-project-configuration) in your editor |
+| `:mcp-toggle` | Turn the servers in your own file on or off |
+
+Without a name, `mcp-show`, `mcp-login` and `mcp-logout` open a list of servers, for login and logout only the remote ones. If you close the list, nothing happens.
+
+`:mcp-edit` asks whether you want to edit the servers of the project or your own. A missing file is created, an existing one is never overwritten. After you close the editor, the servers are loaded and listed, so Wissetty asks again about a project file that you have changed. `WISSETTY_EDITOR` sets the [editor](configuration.md).
+
+`:mcp-toggle` lists the servers in your own `.mcp.json`, each with `[on]` or `[off]`. Enter switches the selected server, and the list stays open until you close it with Esc. Your next message uses the new state, `:mcp-reload` is not needed. Only [`disable`](#connect-local-and-remote-servers) of this server changes in the file. If you have no servers of your own, the command says so. Without a terminal it prints the list and changes nothing.
+
+There are also commands of the program: `wissetty mcp edit` does the same as `:mcp-edit`, `wissetty mcp toggle` the same as `:mcp-toggle`. `wissetty select mcp [--remote] [--query <text>]` opens the list of servers and prints the chosen name. With `--remote` it shows only remote servers.
+
+### Examples
+
+Find a server whose name contains `track` and show its settings and its complete error:
+
+```text
+:mcp-show track
+```
+
+Sign in to a remote server that you choose from the list:
+
+```text
+:mcp-login
+```
+
+In the interactive mode, show the server `tracker` without a list:
+
+```text
+/mcp-show tracker
+```
+
+### Limits of the commands
+
+- For `mcp-show`, `mcp-login` and `mcp-logout`, the list always opens in the shells, and the text after the command is only the search term. In the interactive mode the text is the name of the server.
+- The list of these three commands also contains the servers of a project file that you have not accepted. If you choose one for a login or logout and do not accept the file, the command continues as if you had typed the name for [`wissetty mcp login` or `wissetty mcp logout`](#authenticate-with-oauth): it looks for the name among your own servers, and a logout with the name `all` can sign out of all servers.
+- `:mcp-toggle` does not show or change the servers of a project file. If a project file that you have accepted has a server with the same name, that one is used, so switching your own has no effect in this project.
+- `:mcp-toggle` takes no name and switches whole servers, not single tools.
+- The values of environment variables and headers are hidden in the list and in the output of these commands, but not in the question whether you trust a project file.
+- There are no commands to import or to remove servers. Use [`wissetty mcp`](#inspect-reload-and-remove-servers) or edit the file.
