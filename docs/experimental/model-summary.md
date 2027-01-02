@@ -33,7 +33,6 @@ The summary then contains these notes and, below them, the facts that Wissetty a
 
 - **Where:** `/compact` and `/conversation-compact`, `:compact` and `:conversation-compact` in the shell, `wissetty conversation compact <id>`, and `/compact` in an [editor](acp.md).
 - **Next compaction:** a later `/compact` asks the model to update the notes. An automatic compaction keeps them unchanged.
-- **Messages without an answer:** they stay in the conversation, for example a file that you attached and the model has not seen yet.
 - **Nothing to summarise:** no request is sent.
 - **Interrupt:** `Ctrl+C` while the model writes leaves the conversation as it was.
 

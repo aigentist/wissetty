@@ -87,10 +87,10 @@ impl Compactor {
     /// # Arguments
     ///
     /// * `context` - The context to compact
-    /// * `max` - Summarizes everything that the retention window does not
-    ///   protect, as a manual compaction does. Otherwise the share of the
-    ///   eviction window is summarized, and more only if the token limit
-    ///   requires it.
+    /// * `max` - Summarizes everything except the messages that the retention
+    ///   window protects or the model has not answered yet, as a manual
+    ///   compaction does. Otherwise the share of the eviction window is
+    ///   summarized, and more only if the token limit requires it.
     ///
     /// # Errors
     ///
@@ -102,10 +102,7 @@ impl Compactor {
             .unwrap_or(Compact::DEFAULT_RETENTION_WINDOW);
 
         if max {
-            return match CompactionStrategy::retain(retention).eviction_range(&context) {
-                Some(sequence) => self.compress_single_sequence(context, sequence),
-                None => Ok(Compaction::unchanged(context)),
-            };
+            return self.compact_share(context, 1.0, retention);
         }
 
         let mut share = self
@@ -118,7 +115,7 @@ impl Compactor {
 
         let token_count = *context.token_count();
         loop {
-            let compacted = self.compact_share(&context, share, retention)?;
+            let compacted = self.compact_share(context.clone(), share, retention)?;
             if share >= 1.0
                 || self
                     .compact
@@ -130,35 +127,15 @@ impl Compactor {
         }
     }
 
-    /// Summarizes everything that neither the retention window protects nor
-    /// the model has not answered yet. The context stays unchanged if there is
-    /// nothing to summarize.
-    ///
-    /// # Arguments
-    ///
-    /// * `context` - The context to compact
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the summary cannot be rendered.
-    pub(crate) fn compact_answered(&self, context: &Context) -> anyhow::Result<Compaction> {
-        let retention = self
-            .compact
-            .retention_window
-            .unwrap_or(Compact::DEFAULT_RETENTION_WINDOW);
-        self.compact_share(context, 1.0, retention)
-    }
-
     /// Summarizes at most a share of the context. The messages that the model
     /// has not answered yet, such as new tool results and attachments, are
     /// always kept, because the model would never see them otherwise.
     fn compact_share(
         &self,
-        context: &Context,
+        mut context: Context,
         share: f64,
         retention: usize,
     ) -> anyhow::Result<Compaction> {
-        let mut context = context.clone();
         let answered = context
             .messages
             .iter()
@@ -400,7 +377,7 @@ mod tests {
             .add_message(ContextMessage::user("M1", None))
             .add_entry(MessageEntry::from(answer).usage(usage(100)));
 
-        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+        let compacted = compactor.compact(fixture, true).unwrap().context;
 
         let (summary, text, actual) = summary(&compacted);
         let expected = Some(usage(105));
@@ -419,7 +396,7 @@ mod tests {
             .add_message(ContextMessage::user("M1", None))
             .add_message(ContextMessage::assistant("R1", None, None, None));
 
-        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+        let compacted = compactor.compact(fixture, true).unwrap().context;
 
         let (summary, text, actual) = summary(&compacted);
         let expected = Some(usage(5));
@@ -436,10 +413,11 @@ mod tests {
         let notes = ModelNotes::default().text("Chose SQLite. ".repeat(100));
         let first = Compactor::new(limited.clone(), test_environment())
             .model_notes(notes.clone())
-            .compact_answered(
-                &Context::default()
+            .compact(
+                Context::default()
                     .add_message(ContextMessage::user("M1", None))
                     .add_message(ContextMessage::assistant("R1", None, None, None)),
+                true,
             )
             .unwrap()
             .context;
@@ -470,21 +448,29 @@ mod tests {
     }
 
     #[test]
-    fn test_attachment_without_an_answer_stays() {
-        let compact = Compact::new().retention_window(0usize);
-        let compactor = Compactor::new(compact, test_environment());
+    fn test_manual_compaction_keeps_an_attachment_without_an_answer() {
         let file = TextMessage::new(Role::User, "attached file").droppable(true);
-        let fixture = Context::default()
-            .add_message(ContextMessage::user("M1", None))
-            .add_message(ContextMessage::assistant("R1", None, None, None))
-            .add_message(ContextMessage::user("M2", None))
+        let fixture = (0..8)
+            .fold(Context::default(), |context, _| {
+                context
+                    .add_message(ContextMessage::user("Question", None))
+                    .add_message(ContextMessage::assistant("Answer", None, None, None))
+            })
+            .add_message(ContextMessage::user("explain @notes.txt", None))
             .add_message(ContextMessage::Text(file));
 
-        let compacted = compactor.compact_answered(&fixture).unwrap().context;
+        for (retention, kept) in [(0_usize, 2), (6, 6)] {
+            let compact = Compact::new().retention_window(retention);
+            let compactor = Compactor::new(compact, test_environment());
 
-        let actual = compacted.messages[compacted.messages.len() - 2..].to_vec();
-        let expected = fixture.messages[2..].to_vec();
-        assert_eq!(actual, expected);
+            let compacted = compactor.compact(fixture.clone(), true).unwrap().context;
+
+            // The first question and the summary stand before the kept messages
+            let actual = compacted.messages[2..].to_vec();
+            let expected = fixture.messages[fixture.messages.len() - kept..].to_vec();
+            assert_eq!(actual, expected);
+            assert_eq!(summaries(&compacted).len(), 1);
+        }
     }
 
     #[test]

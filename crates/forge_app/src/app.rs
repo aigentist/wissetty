@@ -418,8 +418,8 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         context: &Context,
         config: &ForgeConfig,
     ) -> Result<(Compaction, Option<String>)> {
-        let unwritten =
-            Compactor::new(agent.compact.clone(), environment.clone()).compact_answered(context)?;
+        let unwritten = Compactor::new(agent.compact.clone(), environment.clone())
+            .compact(context.clone(), true)?;
         if unwritten.replaced.is_empty() {
             return Ok((unwritten, None));
         }
@@ -442,7 +442,7 @@ impl<S: Services + EnvironmentInfra<Config = forge_config::ForgeConfig>> ForgeAp
         let failure = notes.failure.clone();
         let compaction = Compactor::new(agent.compact, environment)
             .model_notes(notes)
-            .compact_answered(context)?;
+            .compact(context.clone(), true)?;
         Ok((compaction, failure))
     }
 

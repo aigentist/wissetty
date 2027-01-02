@@ -303,6 +303,35 @@ fn test_manual_compaction_summarizes_all_but_the_recent_messages() {
 }
 
 #[test]
+fn test_manual_compaction_keeps_an_attached_file_without_an_answer() {
+    let fixture = Session::new().unwrap();
+    std::fs::write(fixture.work().join("notes.txt"), "Use port 4711").unwrap();
+    for _ in 0..8 {
+        fixture.prompt("Hello", vec![Reply::Text("Hi")]).unwrap();
+    }
+    let refused = fixture.prompt("Explain @[notes.txt]", vec![Reply::Refuse]);
+    assert!(refused.is_err());
+
+    fixture
+        .run(&["conversation", "compact", &fixture.id])
+        .unwrap();
+
+    fixture.provider.take_requests();
+    fixture
+        .prompt("Go on", vec![Reply::Text("Finished")])
+        .unwrap();
+    let requests = fixture.provider.take_requests();
+    let request = requests.first().unwrap();
+    assert!(layout(request).contains('S'), "{}", layout(request));
+    let actual = request
+        .iter()
+        .filter(|message| text(message).contains("Use port 4711"))
+        .count();
+    let expected = 1;
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn test_model_writes_notes_for_a_manual_compaction() {
     let fixture = Session::with_setting("model_summary = true").unwrap();
 

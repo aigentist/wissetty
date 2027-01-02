@@ -219,6 +219,10 @@ fn is_nvidia_switch_model(model_id: &ModelId) -> bool {
         "nvidia/nemotron-3-ultra-550b-a55b"
             | "nvidia/nemotron-3.5-super-vl-120b-a12b"
             | "nvidia/nemotron-3.5-bolt-e4b"
+            | "nvidia/nemotron-3.5-lightning-30b-a3b"
+            | "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+            | "poolside/laguna-xs-2.1"
+            | "qwen/qwen4-35b-a3b"
     )
 }
 
@@ -1277,15 +1281,27 @@ mod tests {
 
         let actual = [
             fixture("nvidia/nemotron-3-ultra-550b-a55b", Effort::None),
+            fixture("nvidia/nemotron-3.5-lightning-30b-a3b", Effort::None),
+            fixture(
+                "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                Effort::None,
+            ),
+            fixture("poolside/laguna-xs-2.1", Effort::None),
+            fixture("qwen/qwen4-35b-a3b", Effort::None),
             fixture("nvidia/nemotron-3-ultra-550b-a55b", Effort::High),
         ];
 
+        let off = [
+            Some(serde_json::json!({"enable_thinking": false})),
+            None,
+            None,
+        ];
         let expected = [
-            [
-                Some(serde_json::json!({"enable_thinking": false})),
-                None,
-                None,
-            ],
+            off.clone(),
+            off.clone(),
+            off.clone(),
+            off.clone(),
+            off,
             [None, Some(serde_json::json!("high")), None],
         ];
         assert_eq!(actual, expected);

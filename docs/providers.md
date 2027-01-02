@@ -121,9 +121,14 @@ Some providers let a model think by default, so Wissetty tells them when you cho
 | OpenCode Go | DeepSeek V4 Flash |
 | Requesty | models whose entry in the model list of Requesty names the effort `none`, except Claude |
 | GitHub Copilot | models for which GitHub lists the effort `none` |
-| NVIDIA | Nemotron 3 Ultra, Nemotron 3.5 Super VL and Nemotron 3.5 Bolt |
+| NVIDIA | Nemotron 3 Ultra, Nemotron 3.5 Super VL, Nemotron 3.5 Bolt, Nemotron 3.5 Lightning, Nemotron 3 Nano Omni, Laguna XS 2.1 and Qwen4 35B A3B |
 
-Other models of these providers get no reasoning setting with `none`, so their own default applies and they may still think.
+Other models of these providers get no reasoning setting with `none`, so their own default applies and they may still think:
+
+- **OpenCode Go:** it is not confirmed that DeepSeek V4 Pro accepts `none` there.
+- **Requesty:** the name of a routing policy does not show which model answers, and for Claude `none` would turn thinking on with a small budget.
+- **Requesty and GitHub Copilot:** a model that does not list `none` can refuse the request or use another effort.
+- **NVIDIA:** the other models have no documented switch, or always think, such as Step 5 Preview.
 
 An [agent](customization.md#define-an-agent) can have its own provider and model.
 
