@@ -10,7 +10,7 @@ use forge_config::{ConfigReader, ForgeConfig};
 use forge_domain::TitleFormat;
 use forge_main::{
     AcpCommand, AcpCommandGroup, Cli, Sandbox, TitleDisplayExt, TopLevelCommand, UI,
-    clean_up_terminal, ensure_acp_is_on, migrate_config, run_acp, run_acp_setup,
+    clean_up_terminal_after_panic, ensure_acp_is_on, migrate_config, run_acp, run_acp_setup,
 };
 
 /// Enables ENABLE_VIRTUAL_TERMINAL_PROCESSING on the stdout console handle.
@@ -92,7 +92,7 @@ async fn run() -> Result<ExitCode> {
 
     // Set up panic hook for better error display
     panic::set_hook(Box::new(|panic_info| {
-        clean_up_terminal();
+        clean_up_terminal_after_panic();
         stop_detached_commands();
         let message = if let Some(s) = panic_info.payload().downcast_ref::<&str>() {
             s.to_string()

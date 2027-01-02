@@ -28,7 +28,7 @@ use forge_domain::{
     WorktreeLosses, WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
-use forge_select::{ForgeWidget, SelectRow};
+use forge_select::{ForgeWidget, ProgramStatus, QuestionKind, SelectRow};
 use forge_spinner::SpinnerManager;
 use forge_walker::Walker;
 use futures::future;
@@ -40,7 +40,7 @@ use url::Url;
 use crate::agent_panel::AgentPanel;
 use crate::agent_view::{FRAME_INTERVAL, leave_alternate_screen};
 use crate::cli::{
-    Cli, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
+    Cli, CmdCommand, CommitCommandGroup, ConversationCommand, HookCommand, ListCommand, McpCommand,
     SelectCommand, ShellCommandGroup, TopLevelCommand, WorktreeCommand,
 };
 use crate::clipboard::CopyOutcome;
@@ -59,6 +59,7 @@ use crate::live_input::{ask_for_edit, ask_for_message, waiting_rows};
 use crate::model::{AppCommand, ForgeCommandManager, RenameTarget};
 use crate::pasted_image::{delete_old_images, paste_image};
 use crate::porcelain::Porcelain;
+use crate::program_status::StatusSupport;
 use crate::prompt::{ForgePrompt, get_git_branch};
 use crate::shell::{SetupOptions, Shell, ShellRPrompt, ShellSpec, nerd_font_enabled};
 use crate::state::UIState;
@@ -513,6 +514,7 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     /// Output of the running command, if the command has no terminal
     command_lines: CommandLines,
     image_support: ImageSupport,
+    status_support: StatusSupport,
     /// Draws the pictures of the running turn, if the terminal can show them
     canvas: Option<Canvas>,
     /// Events that the main screen cannot show yet. They are kept here, because
@@ -837,6 +839,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             messages: None,
             command_lines: CommandLines::default(),
             image_support: ImageSupport::default(),
+            status_support: StatusSupport::default(),
             canvas: None,
             deferred: VecDeque::new(),
             layout: None,
@@ -905,8 +908,27 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
 
                 let _ =
                     self.writeln_to_stderr(TitleFormat::error(error_message).display().to_string());
+                if self.is_single_turn() {
+                    // Nothing else reacts to Ctrl+C any more
+                    self.status_support.ask(true).await;
+                    ProgramStatus::shared().fail();
+                }
                 false
             }
+        }
+    }
+
+    /// Returns whether the program runs one turn and ends.
+    fn is_single_turn(&self) -> bool {
+        match &self.cli.subcommands {
+            Some(TopLevelCommand::Cmd(group)) => {
+                matches!(group.command, CmdCommand::Execute { .. })
+            }
+            Some(TopLevelCommand::Conversation(group)) => {
+                matches!(group.command, ConversationCommand::Retry { .. })
+            }
+            Some(_) => false,
+            None => self.cli.is_one_shot() && !self.is_follow_up,
         }
     }
 
@@ -936,6 +958,8 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         if let Some(input) = input {
             return self.answer_prompts(input).await;
         }
+
+        let _session = ProgramStatus::shared().start_session();
 
         // Get initial input from prompt
         // Prompt can fail if it doesn't have access to TTY. If it fails the
@@ -990,6 +1014,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     /// Runs the prompt of the command line and, if the user asked for it, the
     /// prompts that they write after the answer.
     async fn answer_prompts(&mut self, input: String) -> Result<()> {
+        let _session = self
+            .is_follow_up
+            .then(|| ProgramStatus::shared().start_session());
         let mut result = self.answer_prompt(input, false).await;
         if !self.is_follow_up {
             if self.cli.follow_up && !self.config.follow_up && is_terminal() {
@@ -1330,14 +1357,14 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             TopLevelCommand::Cmd(run_group) => {
                 let porcelain = run_group.porcelain;
                 match run_group.command {
-                    crate::cli::CmdCommand::List { custom } => {
+                    CmdCommand::List { custom } => {
                         if custom {
                             self.on_show_custom_commands(porcelain).await?;
                         } else {
                             self.on_show_commands(porcelain).await?;
                         }
                     }
-                    crate::cli::CmdCommand::Execute { commands: args } => {
+                    CmdCommand::Execute { commands: args } => {
                         // Execute the custom command
                         self.init_state(false).await?;
 
@@ -5040,7 +5067,22 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         Ok(())
     }
 
-    async fn on_chat(&mut self, mut chat: ChatRequest) -> Result<()> {
+    /// Runs a turn and reports its status to the terminal.
+    async fn on_chat(&mut self, chat: ChatRequest) -> Result<()> {
+        // Before the key listener, which would read the answer of the terminal
+        self.status_support.ask(self.is_interrupt_unhandled()).await;
+        let turn = ProgramStatus::shared().start_turn();
+        let result = self.run_turn(chat).await;
+        turn.finish(result.is_ok());
+        result
+    }
+
+    /// Returns whether no other code reacts to Ctrl+C during a turn.
+    fn is_interrupt_unhandled(&self) -> bool {
+        self.cli.subcommands.is_some() || self.cli.event.is_some()
+    }
+
+    async fn run_turn(&mut self, mut chat: ChatRequest) -> Result<()> {
         let started_at = Utc::now();
         self.canvas = None;
         if self.config.inline_images {
@@ -5079,10 +5121,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     self.config.message_while_working && self.config.message_during_command;
                 chat = chat.detaches_commands(detaches_commands);
                 if detaches_commands || self.config.agent_view {
-                    // The other modes react to Ctrl+C themselves
-                    let is_interrupt_included =
-                        self.cli.subcommands.is_some() || self.cli.event.is_some();
-                    end_on_signals(is_interrupt_included, clean_up_terminal);
+                    end_on_signals(self.is_interrupt_unhandled(), clean_up_terminal);
                 }
                 if self.config.agent_view {
                     has_agent_view = true;
@@ -5738,9 +5777,11 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
     }
 
     async fn should_continue(&mut self) -> anyhow::Result<bool> {
+        let question = ProgramStatus::shared().open_question(QuestionKind::Question);
         let should_continue = ForgeWidget::confirm("Do you want to continue anyway?")
             .with_default(true)
             .prompt()?;
+        drop(question);
 
         if should_continue.unwrap_or(false) {
             self.spinner.start(None)?;
