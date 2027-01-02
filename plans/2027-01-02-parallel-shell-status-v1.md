@@ -14,19 +14,19 @@ Cause: in `crates/forge_main/src/ui.rs`, `handle_chat_response` stops the spinne
 
 ## Status
 
-- Done: analysis
-- Next: task 1
+- Done: tasks 1-4
+- Next: task 5. All checks pass except `test_release_notes_link_to_pull_requests`, which needs the number of the pull request in the release notes
 - Open questions: none
 
 ## Implementation Plan
 
-- [ ] 1. Add a test to `crates/forge_main/tests/message_while_working.rs`, beside `test_command_of_a_subagent_keeps_the_terminal`, and see it fail without the fix. Two subagents run a command that waits for a file, and both are announced before the first may end. While the second command still runs, the screen has no status line after the end of the first command, and none after its subagent has read a file. Then the second command ends: its output is a line of its own and the status line returns. The turn ends normally.
-- [ ] 2. In the `UI` of `crates/forge_main/src/ui.rs`, count the announced calls that use the terminal.
+- [x] 1. Add a test to `crates/forge_main/tests/message_while_working.rs`, beside `test_command_of_a_subagent_keeps_the_terminal`, and see it fail without the fix. Two subagents run a command that waits for a file, and both are announced before the first may end. While the second command still runs, the screen has no status line after the end of the first command, and none after its subagent has read a file. Then the second command ends: its output is a line of its own and the status line returns. The turn ends normally.
+- [x] 2. In the `UI` of `crates/forge_main/src/ui.rs`, count the announced calls that use the terminal.
   - `ToolCallStart` with `needs_terminal` and without `has_title` adds one. The second announcement with `has_title` belongs to the same call.
   - `ToolCallEnd` of a tool for which `ToolCatalog::requires_stdout` is true takes one away, never below zero.
   - `stream_chat` sets it to zero when a turn starts.
-- [ ] 3. Start the spinner for `ToolCallEnd`, a search and a retry only when the count is zero (depends on 2). Test: task 1 covers the end of a command and of another tool.
-- [ ] 4. In `docs/releases/v1.4.0.md`, remove the known limit about #425 and add the fix under "In the terminal". In the limits of `docs/experimental/tool-layout.md`, remove the rests of the status line and keep the output below the header of another subagent.
+- [x] 3. Start the spinner for `ToolCallEnd`, a search and a retry only when the count is zero (depends on 2). Test: task 1 covers the end of a command and of another tool.
+- [x] 4. In `docs/releases/v1.4.0.md`, remove the known limit about #425 and add the fix under "In the terminal". In the limits of `docs/experimental/tool-layout.md`, remove the rests of the status line and keep the output below the header of another subagent.
 - [ ] 5. Run all checks with the script of `run-quality-check`. Before the merge, remove this plan.
 
 ## Verification Criteria
