@@ -1,7 +1,7 @@
 # 0015: The compaction runs before each request and aims below the token limit
 
 - **Date:** 2026-12-28
-- **Status:** in force
+- **Status:** replaced by [Manual compaction keeps messages without an answer](2027-01-02-manual-compaction-unanswered.md)
 - **Source:** [#233](https://github.com/aigentist/wissetty/issues/233)
 
 ## Decision
