@@ -68,4 +68,4 @@ The whole conversation goes to the provider of the current agent, see [Data sent
 
 ## Background
 
-[Issue #162](https://github.com/aigentist/wissetty/issues/162)
+[Decision about the notes of the model](../decisions/2027-01-02-model-summary.md), [issue #162](https://github.com/aigentist/wissetty/issues/162)
