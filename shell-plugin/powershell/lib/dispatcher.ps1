@@ -64,11 +64,6 @@ function _wissetty_dispatch([string]$Line) {
         $text = $Matches[2]
     }
 
-    if (_wissetty_mcp_is_off $action) {
-        _wissetty_action_default $action $text
-        return
-    }
-
     switch -CaseSensitive -Regex ($action) {
         '^(conversation-new|new|n)$' { _wissetty_action_new $text }
         '^(info|i)$' { _wissetty_action_info }

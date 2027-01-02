@@ -146,7 +146,7 @@ Agents, models and settings:
 | `:permissions` | List the [permission rules](security-and-privacy.md#see-and-change-the-rules) of restricted mode |
 | `:permissions-edit` | Open the file with the [permission rules](security-and-privacy.md#see-and-change-the-rules) in your editor |
 | `:permissions-remove` | Choose a [permission rule](security-and-privacy.md#see-and-change-the-rules) and remove it |
-| `:mcp`, `:mcp-show`, `:mcp-login`, `:mcp-logout`, `:mcp-reload`, `:mcp-edit`, `:mcp-toggle` | [Experimental](experimental/mcp-commands.md): manage your MCP servers |
+| `:mcp`, `:mcp-show`, `:mcp-login`, `:mcp-logout`, `:mcp-reload`, `:mcp-edit`, `:mcp-toggle` | [Manage your MCP servers](mcp.md#manage-servers-with-commands) |
 | `:model`, `:m` | Choose a model for this session |
 | `:reasoning-effort`, `:re` | Choose the reasoning effort for this session |
 | `:config-reload`, `:cr`, `:model-reset`, `:mr` | Drop the session choices |

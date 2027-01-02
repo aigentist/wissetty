@@ -371,11 +371,6 @@
       "type": "boolean",
       "default": false
     },
-    "mcp_commands": {
-      "description": "Experimental: whether there are commands for MCP servers, such as\n`:mcp` in the shell and `/mcp` in the interactive mode. Defaults to\n`false`.",
-      "type": "boolean",
-      "default": false
-    },
     "agent_worktree": {
       "description": "Experimental: whether the main agent can create a git worktree next to\nthe repository and work there when it is asked to. Defaults to `false`.",
       "type": "boolean",

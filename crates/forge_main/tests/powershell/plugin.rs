@@ -9,9 +9,6 @@ use crate::terminal::{Session, Terminal, generated, pwsh};
 
 const COMMANDS: &str = "COMMAND TYPE DESCRIPTION\nsage AGENT Research\nmuse AGENT Plans\nwissetty AGENT Code\nreview CUSTOM Reviews\ntools COMMAND Tools";
 
-/// The list while the experiment with the MCP commands is on
-const MCP_COMMANDS: &str = "COMMAND TYPE DESCRIPTION\nmcp COMMAND a\nmcp-show COMMAND b\nmcp-login COMMAND c\nmcp-logout COMMAND d\nmcp-reload COMMAND e\nmcp-edit COMMAND f\nmcp-toggle COMMAND g\n";
-
 /// Answers to all queries of the plugin.
 fn session() -> Session {
     Session::default().answers(vec![
@@ -556,13 +553,7 @@ fn test_restricted_command_passes_the_state() {
 
 #[test]
 fn test_mcp_commands_use_the_chosen_server() {
-    let Some(mut fixture) = session()
-        .answers(vec![
-            ("list commands", MCP_COMMANDS),
-            ("select mcp", "my server"),
-        ])
-        .start()
-    else {
+    let Some(mut fixture) = session().answers(vec![("select mcp", "my server")]).start() else {
         return;
     };
     for line in [
@@ -600,10 +591,7 @@ fn test_mcp_commands_use_the_chosen_server() {
 
 #[test]
 fn test_mcp_commands_do_nothing_without_a_choice() {
-    let Some(mut fixture) = session()
-        .answers(vec![("list commands", MCP_COMMANDS)])
-        .start()
-    else {
+    let Some(mut fixture) = session().start() else {
         return;
     };
     for line in [":mcp-show", ":mcp-login", ":mcp-logout"] {
@@ -616,30 +604,6 @@ fn test_mcp_commands_do_nothing_without_a_choice() {
         .filter(|call| call.contains("mcp"))
         .collect();
     let expected = ["select|mcp", "select|mcp|--remote", "select|mcp|--remote"];
-    assert_eq!(actual, expected);
-}
-
-#[test]
-fn test_mcp_commands_do_not_exist_while_the_experiment_is_off() {
-    let Some(mut fixture) = session()
-        .answers(vec![
-            ("conversation new", "id-1"),
-            ("list commands", "COMMAND TYPE DESCRIPTION\nmcp CUSTOM Mine"),
-        ])
-        .start()
-    else {
-        return;
-    };
-    for line in [":mcp-show my", ":mcp"] {
-        fixture.run(line);
-    }
-    let actual: Vec<String> = fixture
-        .calls()
-        .into_iter()
-        .map(|(arguments, _)| arguments.join(" "))
-        .filter(|call| call.contains("mcp"))
-        .collect();
-    let expected = ["--agent wissetty cmd execute --cid id-1 -- mcp"];
     assert_eq!(actual, expected);
 }
 

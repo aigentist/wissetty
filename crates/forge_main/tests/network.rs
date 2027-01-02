@@ -105,7 +105,6 @@ fn test_mcp_picker_without_servers_leaves_stdout_empty() {
     let fixture = RecordingProxy::start().unwrap();
 
     let output = command(&["select", "mcp", "--remote"], dir.path(), &fixture)
-        .env("WISSETTY_MCP_COMMANDS", "true")
         .stdin(Stdio::null())
         .output()
         .unwrap();
@@ -155,27 +154,6 @@ fn test_paste_image_prints_a_message_without_a_clipboard() {
 }
 
 #[test]
-fn test_experimental_mcp_commands_are_refused_while_the_experiment_is_off() {
-    let dir = tempfile::tempdir().unwrap();
-    fixture_config(dir.path()).unwrap();
-    let fixture = RecordingProxy::start().unwrap();
-
-    let actual = ["edit", "toggle"].map(|name| {
-        let output = command(&["mcp", name], dir.path(), &fixture)
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        let message = String::from_utf8(output.stderr)
-            .unwrap()
-            .contains("belongs to the experiment \"MCP commands\"");
-        (output.status.code(), message)
-    });
-
-    let expected = [(Some(1), true), (Some(1), true)];
-    assert_eq!(actual, expected);
-}
-
-#[test]
 fn test_mcp_toggle_without_a_terminal_only_prints_the_servers_of_the_user() {
     let dir = tempfile::tempdir().unwrap();
     fixture_config(dir.path()).unwrap();
@@ -190,7 +168,6 @@ fn test_mcp_toggle_without_a_terminal_only_prints_the_servers_of_the_user() {
     let toggle = || {
         let output = command(&["mcp", "toggle"], dir.path(), &fixture)
             .current_dir(&project)
-            .env("WISSETTY_MCP_COMMANDS", "true")
             .stdin(Stdio::null())
             .output()
             .unwrap();
