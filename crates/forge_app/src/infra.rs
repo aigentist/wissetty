@@ -320,18 +320,6 @@ pub trait UserInfra: Send + Sync {
         options: Vec<T>,
     ) -> anyhow::Result<Option<T>>;
 
-    /// Prompts the user to select a single option from an enum that implements
-    /// IntoEnumIterator Returns None if the user interrupts the selection
-    async fn select_one_enum<T>(&self, message: &str) -> anyhow::Result<Option<T>>
-    where
-        T: Clone + std::fmt::Display + Send + 'static + strum::IntoEnumIterator + std::str::FromStr,
-        <T as std::str::FromStr>::Err: std::fmt::Debug,
-    {
-        let options: Vec<T> = T::iter().collect();
-        let selected = self.select_one(message, options).await?;
-        Ok(selected)
-    }
-
     /// Asks the user whether an operation may run. Returns None if there is no
     /// answer, which does not allow the operation.
     ///
@@ -346,7 +334,7 @@ pub trait UserInfra: Send + Sync {
         &self,
         question: PermissionQuestion,
     ) -> anyhow::Result<Option<PolicyPermission>> {
-        self.select_one_enum(&question.message).await
+        self.select_one(&question.message, question.answers()).await
     }
 
     /// Prompts the user to select multiple options from a list

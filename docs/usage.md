@@ -162,6 +162,7 @@ While the agent works, a line below the waiting animation shows what it uses, al
   WISSETTY · anthropic/claude-opus-5-6 · ~/projects/app · main · ctx ~123.8k/1.0M · compact at 185.0k (67%) · 62 tok/s
 ```
 
+- In kitty, Ghostty, WezTerm, foot and iTerm2 from version 3.5 on, a new line of the answer and the animation below it appear together as one picture, so that the animation does not flicker. This uses synchronized output of the terminal. It is not used inside tmux and screen, or in terminals that Wissetty does not recognise from `TERM`, `TERM_PROGRAM` or `LC_TERMINAL`, for example WezTerm over SSH.
 - When the output goes through a pipe, such as in `wissetty -p "…" | tee answer.md`, the animation and this line are shown only until the first output, because they would mix with the text that the other program prints. On Windows this also applies when the output goes to a file.
 - The parts are the agent, the provider and model, the directory, the Git branch, the tokens in the context out of the context window, the number of tokens at which the automatic compaction starts, and the generation speed.
 - The agent, the used tokens and the speed are brighter than the rest. The used tokens turn yellow from 80% of the compaction limit, or of the context window when no limit is known, as for subagents.

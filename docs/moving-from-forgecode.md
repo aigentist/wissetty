@@ -38,7 +38,7 @@ The comparison is with the last state of ForgeCode, commit `a22b49288` of 31 Oct
 ### Security
 
 - When [restricted mode](security-and-privacy.md#restricted-mode-and-permission-rules) creates `permissions.yaml`, the file allows only reading, and Wissetty asks about everything else. In ForgeCode it allowed everything, so restricted mode had no effect. An existing file is not changed, so check yours.
-- "Accept and Remember" stores exactly the command you accepted, with the directory it runs in. ForgeCode stored `git status*` for every directory, which also allowed `git status; rm -rf .`. Rules saved earlier are not changed and still apply everywhere, so check yours.
+- "Accept and Remember" stores exactly the command you accepted, with the directory it runs in. ForgeCode stored `git status*` for every directory, which also allowed `git status; rm -rf .`. Rules saved earlier are not changed and still apply everywhere, so check yours. A file is remembered for its project only, not for the whole computer.
 - In restricted mode, an `allow` rule with a wildcard, such as `git *`, no longer allows a command line that can run another command. Wissetty asks instead.
 - Rules for reading and writing apply to the real file, also when the path is a symbolic link.
 - Restricted mode also checks MCP tools. If you already have a `permissions.yaml`, it asks about them until you add an `mcp` rule.

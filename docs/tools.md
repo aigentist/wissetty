@@ -28,7 +28,7 @@ To see which tools an agent has, run `/tools` in the session (see [Usage](usage.
 | `todo_write`, `todo_read` | Keeps the task list of the session | — |
 | `task` | Delegates work to another [agent](customization.md#define-an-agent) | — |
 
-The last column is the [rule pattern](security-and-privacy.md#restricted-mode-and-permission-rules) that decides whether Wissetty asks you first in restricted mode. "—" means the rules do not cover the tool.
+The last column is the [rule pattern](security-and-privacy.md#restricted-mode-and-permission-rules) that decides whether Wissetty asks you first in restricted mode. "—" means the rules do not cover the tool. In the data directory, `undo` and `plan` are [checked anyway](security-and-privacy.md#files-of-wissetty).
 
 The tools work within limits that you can change in the [configuration](configuration.md):
 

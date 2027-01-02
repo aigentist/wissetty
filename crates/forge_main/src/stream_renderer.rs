@@ -234,6 +234,12 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
 
     /// Finishes any active renderer.
     pub fn finish(&mut self) -> Result<()> {
+        let result = self.finish_renderer();
+        self.show_unfinished_line();
+        result
+    }
+
+    fn finish_renderer(&mut self) -> Result<()> {
         if let Some(active) = self.active.take() {
             let urls = active.finish()?;
             self.show_images(&urls)?;
@@ -242,6 +248,20 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
     }
 
     fn write_styled(&mut self, text: &str, style: Style) -> Result<()> {
+        let result = self.write_lines(text, style);
+        self.show_unfinished_line();
+        result
+    }
+
+    /// Ends the output for which the spinner was paused, when the spinner does
+    /// not do that because the last line is not finished.
+    fn show_unfinished_line(&self) {
+        if self.spinner.is_paused() {
+            self.spinner.pause();
+        }
+    }
+
+    fn write_lines(&mut self, text: &str, style: Style) -> Result<()> {
         self.ensure_renderer(style)?;
         // A picture directly follows the line that has it
         for line in text.split_inclusive('\n') {
@@ -269,7 +289,7 @@ impl<P: ConsoleWriter + 'static> StreamingWriter<P> {
         let needs_switch = self.active.as_ref().is_some_and(|a| a.style != new_style);
 
         if needs_switch {
-            self.finish()?;
+            self.finish_renderer()?;
         }
 
         if self.active.is_none() {
@@ -449,7 +469,7 @@ mod tests {
         }
 
         fn write_err(&self, buf: &[u8]) -> io::Result<usize> {
-            Ok(buf.len())
+            self.write(buf)
         }
 
         fn flush(&self) -> io::Result<()> {
@@ -459,6 +479,57 @@ mod tests {
         fn flush_err(&self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    /// Returns what a terminal with synchronized output gets from this output,
+    /// without the animation before it
+    fn synchronized(write: impl FnOnce(&mut StreamingWriter<RecordingPrinter>)) -> String {
+        let printer = Arc::new(RecordingPrinter::default());
+        let output = || printer.0.lock().unwrap().to_str_lossy().into_owned();
+        let spinner = SharedSpinner::new(SpinnerManager::test_synchronized(printer.clone()));
+        spinner.start(Some("Thinking")).unwrap();
+        while !output().contains("Thinking") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let mut writer = StreamingWriter::new(spinner, printer.clone(), None);
+
+        write(&mut writer);
+
+        let output = output();
+        let text = output.find("Plain").unwrap();
+        let frame = output[..text].rfind("\x1b[?2026h").unwrap();
+        output[frame..].to_string()
+    }
+
+    #[test]
+    fn test_line_of_several_writes_is_one_frame() {
+        let output = synchronized(|writer| {
+            writer.write("Plain **bold** and `code` end\n").unwrap();
+        });
+
+        let line = output.split_inclusive('\n').next().unwrap();
+        let actual = (line.matches("\x1b[?2026").count(), line.contains("end"));
+        let expected = (1, true);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_unfinished_line_does_not_keep_the_frame_open() {
+        let actual = synchronized(|writer| {
+            // The renderer waits for whole lines, so only an error leaves one
+            // unfinished
+            let mut output = StreamDirectWriter {
+                spinner: writer.spinner.clone(),
+                printer: writer.printer.clone(),
+                style: Style::Normal,
+                reasoning: None,
+            };
+            io::Write::write_all(&mut output, b"Plain").unwrap();
+            writer.finish().unwrap();
+        });
+
+        let expected = "\x1b[?2026h\r\x1b[JPlain\x1b[?2026l";
+        assert_eq!(actual, expected);
     }
 
     fn reason(has_header: bool, parts: &[&str]) -> String {

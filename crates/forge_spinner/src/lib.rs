@@ -132,6 +132,40 @@ fn terminal_size() -> (usize, usize) {
         .unwrap_or((80, 24))
 }
 
+/// Returns whether the terminal is known to support synchronized output. It is
+/// not asked, because waiting for the answer would delay every `:` prompt and
+/// take keys that were typed ahead.
+///
+/// # Arguments
+///
+/// * `variable` - Returns the value of an environment variable
+fn is_synchronized(variable: impl Fn(&str) -> Option<String>) -> bool {
+    let value = |name: &str| variable(name).unwrap_or_default();
+    // Inside tmux and screen the variables describe the terminal around them
+    if !value("TMUX").is_empty() || !value("STY").is_empty() {
+        return false;
+    }
+
+    let term = value("TERM");
+    let program = value("TERM_PROGRAM");
+    matches!(term.as_str(), "xterm-kitty" | "xterm-ghostty" | "foot")
+        || term.starts_with("foot-")
+        || matches!(program.as_str(), "ghostty" | "WezTerm")
+        || (program == "iTerm.app" && is_synchronized_iterm(&value("TERM_PROGRAM_VERSION")))
+        || (value("LC_TERMINAL") == "iTerm2"
+            && is_synchronized_iterm(&value("LC_TERMINAL_VERSION")))
+}
+
+/// Returns whether this version of iTerm2 is 3.5 or later, also for a version
+/// such as `3.5beta1`.
+fn is_synchronized_iterm(version: &str) -> bool {
+    let mut numbers = version
+        .split(|character: char| !character.is_ascii_digit())
+        .map_while(|number| number.parse::<u32>().ok());
+    let version = (numbers.next(), numbers.next());
+    version >= (Some(3), Some(5))
+}
+
 /// Returns whether another program reads stdout.
 #[cfg(unix)]
 fn is_stdout_pipe() -> bool {
@@ -338,12 +372,13 @@ struct ActiveSpinner<P: ConsoleWriter> {
     accumulated_elapsed: Duration,
     printer: Arc<P>,
     screen: &'static Screen,
+    is_synchronized: bool,
 }
 
 impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
     fn start(
         printer: Arc<P>,
-        screen: &'static Screen,
+        (screen, is_synchronized): (&'static Screen, bool),
         accumulated_elapsed: Duration,
         message: String,
         hint: Arc<Mutex<Option<String>>>,
@@ -387,7 +422,9 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
                         frame_with_rows(&line, status.as_deref(), &rows, size)
                     })
                 };
-                screen.draw_spinner(draw, |text| write_err(thread_printer.as_ref(), text));
+                screen.draw_spinner(is_synchronized, draw, |text| {
+                    write_err(thread_printer.as_ref(), text)
+                });
 
                 thread::park_timeout(Duration::from_millis(TICK_DURATION_MS));
             }
@@ -401,6 +438,7 @@ impl<P: ConsoleWriter + 'static> ActiveSpinner<P> {
             accumulated_elapsed,
             printer,
             screen,
+            is_synchronized,
         }
     }
 }
@@ -413,13 +451,25 @@ impl<P: ConsoleWriter> ActiveSpinner<P> {
     fn pause(&self) {
         self.paused.store(true, Ordering::Release);
         self.clear_rows();
-        if let Some(handle) = &self.handle {
-            handle.thread().unpark();
-        }
+        self.wake();
+    }
+
+    /// Pauses for output; `resume` or `pause` must follow it.
+    fn pause_for_output(&self) {
+        self.paused.store(true, Ordering::Release);
+        self.screen
+            .clear_spinner_for_output(self.is_synchronized, |text| {
+                write_err(self.printer.as_ref(), text)
+            });
+        self.wake();
     }
 
     fn resume(&self) {
         self.paused.store(false, Ordering::Release);
+        self.wake();
+    }
+
+    fn wake(&self) {
         if let Some(handle) = &self.handle {
             handle.thread().unpark();
         }
@@ -432,9 +482,7 @@ impl<P: ConsoleWriter> ActiveSpinner<P> {
 
     fn finish(&mut self) -> Duration {
         self.stop.store(true, Ordering::Release);
-        if let Some(handle) = &self.handle {
-            handle.thread().unpark();
-        }
+        self.wake();
         if let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
@@ -504,11 +552,14 @@ pub struct SpinnerManager<P: ConsoleWriter> {
     /// emitted, keeping piped output clean.
     is_enabled: bool,
     is_stdout_pipe: bool,
+    /// Whether the terminal can show output and the spinner in one frame.
+    is_synchronized: bool,
 }
 
 impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     /// Creates a new SpinnerManager with the given output printer.
-    /// Automatically detects whether stderr is a terminal and stdout a pipe.
+    /// Automatically detects whether stderr is a terminal and stdout a pipe,
+    /// and whether the terminal supports synchronized output.
     pub fn new(printer: Arc<P>) -> Self {
         Self {
             spinner: None,
@@ -523,6 +574,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
             screen: Screen::shared(),
             is_enabled: std::io::stderr().is_terminal(),
             is_stdout_pipe: is_stdout_pipe(),
+            is_synchronized: is_synchronized(|name| std::env::var(name).ok()),
         }
     }
 
@@ -561,7 +613,7 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
 
         let spinner = ActiveSpinner::start(
             self.printer.clone(),
-            self.screen,
+            (self.screen, self.is_synchronized),
             self.accumulated_elapsed,
             word,
             self.hint.clone(),
@@ -581,10 +633,14 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     }
 
     /// Makes room for output to stdout; call it before each write. Pauses the
-    /// active spinner, or removes it for good if stdout is a pipe.
+    /// active spinner, or removes it for good if stdout is a pipe. Call
+    /// `resume` after the last write, or `pause` if the spinner must stay away,
+    /// because some terminals show the output only then.
     pub fn pause_for_output(&mut self) {
         if !self.is_stdout_pipe {
-            self.pause();
+            if let Some(spinner) = &self.spinner {
+                spinner.pause_for_output();
+            }
             return;
         }
         // The reader of the pipe can print to the same terminal at any later
@@ -703,14 +759,11 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
     /// Writes a line to stderr, suspending the spinner if active.
     pub fn ewrite_ln(&mut self, message: impl ToString) -> Result<()> {
         let msg = message.to_string();
-        let was_active = self.spinner.is_some();
-        if was_active {
-            self.pause();
+        if let Some(spinner) = &self.spinner {
+            spinner.pause_for_output();
         }
         self.eprintln(&msg);
-        if was_active {
-            self.resume();
-        }
+        self.resume();
         Ok(())
     }
 
@@ -729,11 +782,25 @@ impl<P: ConsoleWriter + 'static> SpinnerManager<P> {
         let _ = self.printer.flush_err();
     }
 
+    /// Creates a spinner for tests, also of other crates, that acts as in a
+    /// terminal with synchronized output. It uses its own screen, so that tests
+    /// do not affect each other.
+    #[doc(hidden)]
+    pub fn test_synchronized(printer: Arc<P>) -> Self {
+        let mut spinner = Self::new(printer);
+        spinner.screen = Box::leak(Box::default());
+        spinner.is_enabled = true;
+        spinner.is_stdout_pipe = false;
+        spinner.is_synchronized = true;
+        spinner
+    }
+
     /// Uses its own screen, so that tests do not affect each other.
     #[cfg(test)]
     fn test(printer: Arc<P>) -> Self {
         let mut spinner = Self::new(printer);
         spinner.screen = Box::leak(Box::default());
+        spinner.is_synchronized = false;
         spinner
     }
 
@@ -770,7 +837,7 @@ mod tests {
 
     use super::{
         SpinnerManager, StatusPart, Tone, fit_parts, format_elapsed_time, frame, frame_with_rows,
-        status_text, styled_loader_line,
+        is_synchronized, status_text, styled_loader_line,
     };
 
     /// A simple printer that writes directly to stdout/stderr.
@@ -1211,6 +1278,94 @@ mod tests {
         while printer.output().1.is_empty() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    /// Starts a spinner in a terminal with synchronized output and waits until
+    /// it is drawn.
+    fn fixture_synchronized(printer: &Arc<RecordingPrinter>) -> SpinnerManager<RecordingPrinter> {
+        let mut spinner = SpinnerManager::test_synchronized(printer.clone());
+        spinner.start(Some("Thinking")).unwrap();
+        wait_for_frame(printer);
+        spinner
+    }
+
+    #[test]
+    fn test_line_and_the_next_tick_are_one_frame() {
+        let fixture_printer = Arc::new(RecordingPrinter::default());
+        let mut fixture_spinner = fixture_synchronized(&fixture_printer);
+
+        fixture_spinner.ewrite_ln("warning").unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        fixture_spinner.stop(None).unwrap();
+
+        let output = fixture_printer.output().1;
+        let frame = output
+            .split("\x1b[?2026h")
+            .find(|frame| frame.contains("warning"))
+            .unwrap();
+        assert!(frame.starts_with("\r\x1b[Jwarning\n\r\x1b[J"), "{output:?}");
+        assert!(frame.contains("Thinking"), "{output:?}");
+        assert!(frame.ends_with("\x1b[?2026l"), "{output:?}");
+        assert!(output.ends_with("\x1b[?2026l\r\x1b[J"), "{output:?}");
+    }
+
+    #[test]
+    fn test_pause_and_stop_after_output_end_the_frame() {
+        let fixture: [fn(&mut SpinnerManager<RecordingPrinter>); 2] = [
+            |spinner| spinner.pause(),
+            |spinner| spinner.stop(None).unwrap(),
+        ];
+
+        let actual = fixture.map(|end| {
+            let printer = Arc::new(RecordingPrinter::default());
+            let mut spinner = fixture_synchronized(&printer);
+            spinner.pause_for_output();
+            end(&mut spinner);
+            let output = printer.output().1;
+            output.ends_with("\x1b[?2026h\r\x1b[J\x1b[?2026l")
+        });
+
+        let expected = [true, true];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_only_known_terminals_are_synchronized() {
+        let fixture = [
+            "TERM=xterm-kitty",
+            "TERM=xterm-kitty TMUX=",
+            "TERM=xterm-ghostty",
+            "TERM=foot",
+            "TERM=foot-extra",
+            "TERM=xterm-256color TERM_PROGRAM=ghostty",
+            "TERM=xterm-256color TERM_PROGRAM=WezTerm",
+            "TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.5.0",
+            "LC_TERMINAL=iTerm2 LC_TERMINAL_VERSION=3.10beta2",
+            "LC_TERMINAL=iTerm2 LC_TERMINAL_VERSION=4.0",
+            "TERM_PROGRAM=iTerm.app TERM_PROGRAM_VERSION=3.4.23",
+            "LC_TERMINAL=iTerm2",
+            "TERM=xterm-kitty TMUX=/tmp/tmux-1000/default,1,0",
+            "TERM_PROGRAM=WezTerm STY=1.pts-0.host",
+            "TERM=xterm-256color",
+            "TERM=footage",
+            "",
+        ];
+
+        let actual: Vec<_> = fixture
+            .into_iter()
+            .filter(|variables| {
+                is_synchronized(|name| {
+                    variables
+                        .split(' ')
+                        .filter_map(|variable| variable.split_once('='))
+                        .find(|(key, _)| *key == name)
+                        .map(|(_, value)| value.to_string())
+                })
+            })
+            .collect();
+
+        let expected = fixture[..10].to_vec();
+        assert_eq!(actual, expected);
     }
 
     #[test]

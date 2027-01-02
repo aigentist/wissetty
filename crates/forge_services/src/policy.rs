@@ -15,6 +15,7 @@ use forge_app::{
 use glob::Pattern;
 use tokio::sync::Mutex;
 
+use crate::own_files::{OwnFile, changed_own_file};
 use crate::utils::follow_links;
 
 /// Held while the file with the rules is read or written, because several
@@ -171,23 +172,6 @@ where
         DEFAULT_POLICIES.clone()
     }
 
-    /// Add a policy for a specific operation type
-    async fn add_policy_for_operation(
-        &self,
-        operation: &PermissionOperation,
-    ) -> anyhow::Result<Option<PathBuf>> {
-        if let Some(new_policy) = create_policy_for_operation(operation) {
-            // TODO: Can return a diff later
-            self.with_policies_file(
-                |service| async move { service.modify_policy(new_policy).await },
-            )
-            .await?;
-            Ok(Some(self.permissions_path()))
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Load the policies file. Only for work that holds the file.
     async fn read_policies(&self) -> anyhow::Result<Option<PolicyConfig>> {
         let policies_path = self.permissions_path();
@@ -267,9 +251,19 @@ where
         operation: &PermissionOperation,
         changed: Option<&PermissionOperation>,
     ) -> anyhow::Result<PolicyDecision> {
+        let environment = self.infra.get_environment();
+        let own_file = [Some(operation), changed]
+            .into_iter()
+            .flatten()
+            .filter_map(|form| changed_own_file(form, &environment.base_path))
+            .max();
+        if own_file == Some(OwnFile::Settings) {
+            return Ok(refuse_settings());
+        }
+
         let (policies, path) = self.get_or_create_policies().await?;
 
-        let base = self.infra.get_environment().cwd;
+        let base = environment.cwd;
         let followed = follow_operation_links(operation, &base);
 
         let mut forms: Vec<_> = changed
@@ -285,75 +279,121 @@ where
             .collect();
         forms.extend(from_session);
 
+        let decision = PolicyDecision { path, ..Default::default() };
         match decide(&policies, operation, followed.as_ref(), &forms) {
-            Permission::Deny => Ok(PolicyDecision { allowed: false, path }),
-            Permission::Allow => Ok(PolicyDecision { allowed: true, path }),
-            Permission::Confirm => {
-                // Request user confirmation using UserInfra
-                let location = describe_location(operation, followed.as_ref(), &base);
-                let confirmation_msg = match operation {
-                    PermissionOperation::Read { message, .. } => {
-                        format!("{message}{location}. How would you like to proceed?")
-                    }
-                    PermissionOperation::Write { message, .. } => {
-                        format!("{message}{location}. How would you like to proceed?")
-                    }
-                    PermissionOperation::Execute { command, .. } => {
-                        format!(
-                            "Run command: {}{location}. How would you like to proceed?",
-                            describe_command(command, changed)
-                        )
-                    }
-                    PermissionOperation::Fetch { message, .. } => {
-                        format!("{message}{location}. How would you like to proceed?")
-                    }
-                    PermissionOperation::Mcp { tool, .. } => {
-                        format!("Call MCP tool: {tool}. How would you like to proceed?")
-                    }
-                };
+            Permission::Deny => return Ok(decision),
+            Permission::Allow if own_file.is_none() => return Ok(decision.allowed(true)),
+            Permission::Allow | Permission::Confirm => {}
+        }
 
-                let question =
-                    PermissionQuestion::new(confirmation_msg, changed.unwrap_or(operation).clone());
-                match self.infra.confirm_permission(question).await? {
-                    Some(PolicyPermission::Accept) => Ok(PolicyDecision { allowed: true, path }),
-                    Some(PolicyPermission::AcceptAndRemember) => {
-                        let update_path = self.add_policy_for_operation(operation).await?;
-                        Ok(PolicyDecision { allowed: true, path: update_path.or(path) })
-                    }
-                    Some(PolicyPermission::Reject) | None => {
-                        Ok(PolicyDecision { allowed: false, path })
-                    }
-                }
+        // Only a rule that answers the same question the next time is offered
+        let policy = create_policy_for_operation(operation).filter(|policy| {
+            let policies = policies.clone().add_policy(policy.clone());
+            own_file.is_none()
+                && decide(&policies, operation, followed.as_ref(), &forms) == Permission::Allow
+        });
+        let location = describe_location(operation, followed.as_ref(), &base);
+        let question = PermissionQuestion::new(
+            describe_operation(operation, changed, &location),
+            changed.unwrap_or(operation).clone(),
+        )
+        .can_remember(policy.is_some());
+        match (self.infra.confirm_permission(question).await?, policy) {
+            (Some(PolicyPermission::AcceptAndRemember), Some(policy)) => {
+                self.with_policies_file(
+                    |service| async move { service.modify_policy(policy).await },
+                )
+                .await?;
+                Ok(decision.allowed(true).path(self.permissions_path()))
+            }
+            (Some(PolicyPermission::Accept | PolicyPermission::AcceptAndRemember), _) => {
+                Ok(decision.allowed(true))
+            }
+            (Some(PolicyPermission::Reject) | None, _) => Ok(decision),
+        }
+    }
+
+    async fn check_uncovered_change(
+        &self,
+        operation: &PermissionOperation,
+    ) -> anyhow::Result<PolicyDecision> {
+        let environment = self.infra.get_environment();
+        match changed_own_file(operation, &environment.base_path) {
+            None => Ok(PolicyDecision::default().allowed(true)),
+            Some(OwnFile::Settings) => Ok(refuse_settings()),
+            Some(OwnFile::Other) => {
+                let followed = follow_operation_links(operation, &environment.cwd);
+                let location = describe_location(operation, followed.as_ref(), &environment.cwd);
+                let question = PermissionQuestion::new(
+                    describe_operation(operation, None, &location),
+                    operation.clone(),
+                )
+                .can_remember(false);
+                let allowed = matches!(
+                    self.infra.confirm_permission(question).await?,
+                    Some(PolicyPermission::Accept | PolicyPermission::AcceptAndRemember)
+                );
+                Ok(PolicyDecision::default().allowed(allowed))
             }
         }
     }
 }
 
-/// Creates the policy that remembers an accepted operation. A command is
-/// remembered only for the directory it runs in, everything else for every
-/// directory.
-fn create_policy_for_operation(operation: &PermissionOperation) -> Option<Policy> {
-    fn create_file_policy(
-        path: &std::path::Path,
-        rule_constructor: fn(String) -> Rule,
-    ) -> Option<Policy> {
-        path.extension()
-            .and_then(|ext| ext.to_str())
-            .map(|extension| Policy::Simple {
-                permission: Permission::Allow,
-                rule: rule_constructor(format!("*.{extension}")),
-            })
-    }
+/// Refuses to change a file that decides what the agent may do. No rule allows
+/// it, because such a rule would allow the agent to write its own rules.
+fn refuse_settings() -> PolicyDecision {
+    PolicyDecision::default().reason(
+        "In restricted mode only the user can change the settings and credentials of Wissetty",
+    )
+}
 
+/// Returns the text of the question about an operation.
+fn describe_operation(
+    operation: &PermissionOperation,
+    changed: Option<&PermissionOperation>,
+    location: &str,
+) -> String {
+    let action = match operation {
+        PermissionOperation::Read { message, .. }
+        | PermissionOperation::Write { message, .. }
+        | PermissionOperation::Fetch { message, .. } => message.clone(),
+        PermissionOperation::Execute { command, .. } => {
+            format!("Run command: {}", describe_command(command, changed))
+        }
+        PermissionOperation::Mcp { tool, .. } => format!("Call MCP tool: {tool}"),
+    };
+    format!("{action}{location}. How would you like to proceed?")
+}
+
+/// Returns the pattern that remembers an accepted file: all files with the same
+/// extension in the current directory, or only this file if it is elsewhere. A
+/// file without an extension is not remembered.
+fn file_pattern(path: &Path, cwd: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?;
+    if !path.starts_with(cwd) {
+        return Some(Pattern::escape(path.to_str()?));
+    }
+    let pattern = Path::new(&Pattern::escape(cwd.to_str()?))
+        .join("**")
+        .join(format!("*.{}", Pattern::escape(extension)));
+    Some(pattern.to_string_lossy().into_owned())
+}
+
+/// Creates the policy that remembers an accepted operation. A file is
+/// remembered as [`file_pattern`] says, a command only for the directory it
+/// runs in, and everything else for every directory.
+fn create_policy_for_operation(operation: &PermissionOperation) -> Option<Policy> {
     match operation {
-        PermissionOperation::Read { path, cwd: _, message: _ } => {
-            create_file_policy(path, |pattern| {
-                Rule::Read(ReadRule { read: pattern, dir: None })
+        PermissionOperation::Read { path, cwd, message: _ } => {
+            file_pattern(path, cwd).map(|read| Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Read(ReadRule { read, dir: None }),
             })
         }
-        PermissionOperation::Write { path, cwd: _, message: _ } => {
-            create_file_policy(path, |pattern| {
-                Rule::Write(WriteRule { write: pattern, dir: None })
+        PermissionOperation::Write { path, cwd, message: _ } => {
+            file_pattern(path, cwd).map(|write| Policy::Simple {
+                permission: Permission::Allow,
+                rule: Rule::Write(WriteRule { write, dir: None }),
             })
         }
 
@@ -948,7 +988,7 @@ mod tests {
 
         let expected = Some(Policy::Simple {
             permission: Permission::Allow,
-            rule: Rule::Read(ReadRule { read: "*.rs".to_string(), dir: None }),
+            rule: Rule::Read(ReadRule { read: "/path/to/file.rs".to_string(), dir: None }),
         });
 
         assert_eq!(actual, expected);
@@ -967,7 +1007,7 @@ mod tests {
 
         let expected = Some(Policy::Simple {
             permission: Permission::Allow,
-            rule: Rule::Write(WriteRule { write: "*.json".to_string(), dir: None }),
+            rule: Rule::Write(WriteRule { write: "/path/to/file.json".to_string(), dir: None }),
         });
 
         assert_eq!(actual, expected);
@@ -986,7 +1026,7 @@ mod tests {
 
         let expected = Some(Policy::Simple {
             permission: Permission::Allow,
-            rule: Rule::Write(WriteRule { write: "*.toml".to_string(), dir: None }),
+            rule: Rule::Write(WriteRule { write: "/path/to/file.toml".to_string(), dir: None }),
         });
 
         assert_eq!(actual, expected);
@@ -1117,6 +1157,188 @@ mod tests {
             Permission::Confirm,
             Permission::Confirm,
         ];
+        assert_eq!(actual, expected);
+    }
+
+    fn write_fixture(path: impl Into<PathBuf>, cwd: &Path) -> PermissionOperation {
+        PermissionOperation::Write {
+            path: path.into(),
+            cwd: cwd.to_path_buf(),
+            message: "Modify file".to_string(),
+        }
+    }
+
+    #[test]
+    fn test_remembered_file_allows_its_extension_only_in_the_project() {
+        let fixture = [
+            "/w/app[1]/a.rs",
+            "/w/app[1]/src/deep/b.rs",
+            "/w/app[1]/a.toml",
+            "/w/app1/a.rs",
+            "/w/a.rs",
+        ];
+        let write = |path: &str| write_fixture(path, Path::new("/w/app[1]"));
+
+        let actual = decisions_after_remembering(
+            write("/w/app[1]/src/a.rs"),
+            fixture.into_iter().map(write).collect(),
+        );
+
+        let expected = vec![
+            Permission::Allow,
+            Permission::Allow,
+            Permission::Confirm,
+            Permission::Confirm,
+            Permission::Confirm,
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_remembered_file_outside_the_project_allows_only_that_file() {
+        let write = |path: &str| write_fixture(path, Path::new("/w/app"));
+
+        let actual = decisions_after_remembering(
+            write("/etc/a.*"),
+            ["/etc/a.*", "/etc/a.b", "/w/app/a.*"].map(write).to_vec(),
+        );
+
+        let expected = vec![Permission::Allow, Permission::Confirm, Permission::Confirm];
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn test_remembered_extension_with_a_pattern_character_is_literal() {
+        let write = |path: &str| write_fixture(path, Path::new("/w/app"));
+
+        let actual = decisions_after_remembering(
+            write("/w/app/a.*"),
+            ["/w/app/b.*", "/w/app/b.rs"].map(write).to_vec(),
+        );
+
+        let expected = vec![Permission::Allow, Permission::Confirm];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_no_rule_allows_to_change_the_settings() {
+        let dir = TempDir::new().unwrap();
+        let rules = "policies:\n- permission: allow\n  rule:\n    write: '**/*'\n";
+        let settings = dir.path().join("permissions.yaml");
+        std::fs::write(&settings, rules).unwrap();
+        let fixture = service_fixture(&dir, Some(PolicyPermission::AcceptAndRemember));
+        let cwd = Path::new("/test/cwd");
+        let other = write_fixture("/test/cwd/a.rs", cwd);
+        let own = write_fixture(settings.clone(), cwd);
+
+        let actual = (
+            fixture
+                .check_operation_permission(&other, None)
+                .await
+                .unwrap(),
+            fixture
+                .check_operation_permission(&own, None)
+                .await
+                .unwrap(),
+            fixture
+                .check_operation_permission(&other, Some(&own))
+                .await
+                .unwrap(),
+            fixture.infra.questions.lock().unwrap().len(),
+            std::fs::read_to_string(settings).unwrap(),
+        );
+
+        let expected = (
+            PolicyDecision::default().allowed(true),
+            refuse_settings(),
+            refuse_settings(),
+            0,
+            rules.to_string(),
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_own_files_are_asked_every_time() {
+        let dir = TempDir::new().unwrap();
+        let rules = "policies:\n- permission: allow\n  rule:\n    write: '**/*'\n";
+        std::fs::write(dir.path().join("permissions.yaml"), rules).unwrap();
+        let fixture = service_fixture(&dir, Some(PolicyPermission::AcceptAndRemember));
+        let skill = write_fixture(
+            dir.path().join("skills/new/SKILL.md"),
+            Path::new("/test/cwd"),
+        );
+
+        let decision = fixture
+            .check_operation_permission(&skill, None)
+            .await
+            .unwrap();
+
+        let questions = fixture.infra.questions.lock().unwrap();
+        let actual = (
+            decision,
+            questions
+                .iter()
+                .map(|question| question.can_remember)
+                .collect::<Vec<_>>(),
+            std::fs::read_to_string(dir.path().join("permissions.yaml")).unwrap(),
+        );
+        let expected = (
+            PolicyDecision::default().allowed(true),
+            vec![false],
+            rules.to_string(),
+        );
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test]
+    async fn test_uncovered_change_protects_only_the_files_of_wissetty() {
+        let dir = TempDir::new().unwrap();
+        let fixture = service_fixture(&dir, Some(PolicyPermission::Reject));
+        let cwd = Path::new("/test/cwd");
+
+        let mut actual = Vec::new();
+        for path in [
+            cwd.join("a.rs"),
+            dir.path().join("permissions.yaml"),
+            dir.path().join("AGENTS.md"),
+        ] {
+            let decision = fixture
+                .check_uncovered_change(&write_fixture(path, cwd))
+                .await
+                .unwrap();
+            actual.push((decision, fixture.infra.questions.lock().unwrap().len()));
+        }
+
+        let expected = vec![
+            (PolicyDecision::default().allowed(true), 0),
+            (refuse_settings(), 0),
+            (PolicyDecision::default(), 1),
+        ];
+        assert_eq!(actual, expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    #[cfg(unix)]
+    async fn test_link_out_of_the_project_is_not_remembered() {
+        let data = TempDir::new().unwrap();
+        let work = TempDir::new().unwrap();
+        let project = work.path().join("project");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(work.path().join("other.rs"), "").unwrap();
+        std::os::unix::fs::symlink("../other.rs", project.join("link.rs")).unwrap();
+        let fixture = service_fixture(&data, Some(PolicyPermission::Reject));
+
+        for name in ["a.rs", "link.rs"] {
+            fixture
+                .check_operation_permission(&write_fixture(project.join(name), &project), None)
+                .await
+                .unwrap();
+        }
+
+        let questions = fixture.infra.questions.lock().unwrap();
+        let actual: Vec<_> = questions.iter().map(|q| q.can_remember).collect();
+        let expected = vec![true, false];
         assert_eq!(actual, expected);
     }
 
