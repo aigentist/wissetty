@@ -15,18 +15,18 @@ When the user turns thinking off, models that think by default must be told so. 
 
 ## Status
 
-Planned. The evidence is collected, no code is changed yet. Review round 1 deferred V4 Pro and added Qwen4.
+Review round 2 gave GO. The code, the tests, `docs/providers.md`, decision 0019 and the known limit in the release notes are done.
 
-Next step: task 1.
+Next step: open the pull request, then add the fix with its link to "Models and login" in `docs/releases/v1.4.0.md` (the docs test refuses a point without a link), and remove this plan before the merge.
 
 ## Implementation Plan
 
-- [ ] 1. In `crates/forge_app/src/dto/openai/transformers/pipeline.rs`, add the four ids to `is_nvidia_switch_model`: `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `poolside/laguna-xs-2.1` and `qwen/qwen4-35b-a3b`.
-- [ ] 2. In the table test of `crates/forge_app/src/orch_spec/orch_spec.rs`, add the four models to those that are told, and Step 5 Preview to those that are not. The conversion to the wire form has tests already and does not change.
-- [ ] 3. Update the table in `docs/providers.md`, and say there which cases cannot be turned off and why.
-- [ ] 4. Update the consequences in decision 0019, with the findings about the models left out.
+- [x] 1. In `crates/forge_app/src/dto/openai/transformers/pipeline.rs`, add the four ids to `is_nvidia_switch_model`: `nvidia/nemotron-3.5-lightning-30b-a3b`, `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `poolside/laguna-xs-2.1` and `qwen/qwen4-35b-a3b`.
+- [x] 2. In the table test of `crates/forge_app/src/orch_spec/orch_spec.rs`, add the four models to those that are told, and Step 5 Preview to those that are not. The conversion to the wire form has tests already and does not change.
+- [x] 3. Update the table in `docs/providers.md`, and say there which cases cannot be turned off and why.
+- [x] 4. Update the consequences in decision 0019, with the findings about the models left out.
 - [ ] 5. Update the known limit in `docs/releases/v1.4.0.md` and add the fix to its notes.
-- [ ] 6. Run all quality checks.
+- [x] 6. Run all quality checks. Only `test_end_of_a_long_turn_has_one_signal` in `crates/forge_main/tests/notifications.rs` failed; it fails now and then on an unchanged `main` too, because its delay starts before the program does.
 
 ## Verification Criteria
 
