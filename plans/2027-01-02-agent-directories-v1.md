@@ -8,7 +8,7 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
 
 - Commands of an agent (#534), calling a private agent from outside, automatic rules for read-only agents.
 - Private agents are single files; a directory below `agents/<id>/agents/` is not read.
-- Known limits: changed files need a restart; a directory ignored by Git is not found, as for skills; a session can still be resumed by ID from another project; an unknown name in `skills` or `agents` has no effect.
+- Known limits: changed files need a restart; a session can still be resumed by ID from another project; an unknown name in `skills` or `agents` has no effect.
 
 ## Status
 
@@ -23,11 +23,12 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - Test: parsing a file without the fields, with `[]` and with a list.
 - [ ] 2. Load directories in `crates/forge_repo/src/agent.rs:60`. Depends on 1.
   - Each source gives two batches to the loop in line 72: the single files (`init_agent_dir`, line 121), then the directories with `AGENT.md`. So a directory, valid or not, wins over a file with the same ID. An `AGENT.md` that cannot be read is invalid, not skipped.
+  - `DirectoryReaderInfra` (`crates/forge_app/src/infra.rs:424`) gets a method that lists subdirectories without the Git ignore rules, because single files are read that way too. It also finds the own skills in task 5.
   - The private agents stay attached to their definition until `resolve_agent_conflicts` (line 159) is done, and become a flat list only then. So a replacement replaces everything.
   - A private agent gets the internal ID `<parent>/<id>` before `apply_subagent_tool_config` (line 193), which has a rule for `wissetty`.
   - The `id` in `AGENT.md` must be the name of the directory, otherwise the file is invalid. An invalid one removes earlier definitions with the directory's name; `InvalidDefinition::name()` would return `AGENT`, so the loader passes the name itself.
   - An invalid private agent is reported and left out, and removes nothing else.
-  - Tests with `load_project` (line 469): precedence between the sources and within one, replacement as a whole in both directions, invalid `AGENT.md` next to a valid file of the same name, invalid private agent.
+  - Tests with `load_project` (line 469): precedence between the sources and within one, replacement as a whole in both directions, invalid `AGENT.md` next to a valid file of the same name, invalid private agent, directory ignored by Git.
 - [ ] 3. Keep private agents out of the shared lists. Depends on 2.
   - `get_agents`, `get_agent_infos` and `get_agent_source` of `crates/forge_services/src/agent_registry.rs:131` return shared agents only. `get_agent` still finds a private one by its internal ID.
   - A new registry method returns the agents that a given agent can call: its own ones, then the shared ones that `agents` allows. An own agent hides a shared one of the same name.
@@ -41,7 +42,7 @@ Issue #533, the base of #532. An agent can be a directory `agents/<id>/` with `A
   - `on_show_tools` (`crates/forge_main/src/ui.rs:2715`) asks for the tools of the shown agent, otherwise `wissetty list tool <id>` is wrong.
   - Tests: two agents see different agents in both descriptions; both ways of calling refuse one outside the list, with and without `session_id`; the tool list without the fields is unchanged.
 - [ ] 5. Limit the skills. Depends on 1 and 2.
-  - `SkillRepository` (`crates/forge_domain/src/repo.rs:173`) gets a method that loads the skills of one directory with the existing `load_skills_from_dir`.
+  - `SkillRepository` (`crates/forge_domain/src/repo.rs:173`) gets a method that loads the skills of one directory, with the reading part of `load_skills_from_dir`.
   - `SkillFetchService` (`crates/forge_app/src/services.rs:756`) takes the agent in `list_skills` and `fetch_skill`. Shared skills are filtered by `skills`, and own ones replace shared ones of the same name. Callers: `system_prompt.rs:113` and `tool_executor.rs:532`.
   - Tests: list and fetch for no field, `[]`, a list and an own skill; a skill outside the list gives the existing "not found" error; the prompts of two agents differ.
 - [ ] 6. Bind a subagent session to its agent. Depends on 4.
