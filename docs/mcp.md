@@ -98,7 +98,7 @@ wissetty mcp logout tracker
 wissetty mcp logout all
 ```
 
-The command also prints the login link, in case the browser does not open. The page in the browser shows whether the login worked. If it failed, the terminal shows the reason and the command exits with a status other than 0.
+The command also prints the login link, in case the browser does not open. The page in the browser shows whether the login worked. If it failed, the terminal shows the reason and the command exits with a status other than 0. `mcp logout` does the same when it finds no server with the name that it can use, or when the server is not an HTTP server.
 
 After you sign in, the browser returns to port 8765, or the port of your `redirectUri`, on its own computer, but Wissetty waits on the computer where it runs. If you work over SSH, forward the port before you open the link. `wissetty mcp login tracker --ssh` shows the command with the right port. Run it in a second terminal on the computer with the browser. For the default port it is:
 
