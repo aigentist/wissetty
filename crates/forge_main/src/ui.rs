@@ -24,8 +24,8 @@ use forge_domain::{
     ActiveWorktree, AgentThread, Attachment, AuthMethod, CallKind, ChatResponseContent,
     CommandHookFile, CommandHookStatus, ConsoleWriter, ContextMessage, ENDED_EXPERIMENTS,
     EventValue, Experiment, InvalidDefinition, ListedWorktree, MessageEdit, MessageQueue,
-    ProviderModels, Role, SubagentEvent, ThreadId, TitleFormat, ToolKind, ToolValue, UserCommand,
-    WorktreeLosses, WorktreeRemoval, env_var, format_duration,
+    ProviderModels, Role, SubagentEvent, ThreadId, TitleFormat, ToolCatalog, ToolKind, ToolValue,
+    UserCommand, WorktreeLosses, WorktreeRemoval, env_var, format_duration,
 };
 use forge_fs::ForgeFS;
 use forge_select::{ForgeWidget, Notification, ProgramStatus, QuestionKind, SelectRow};
@@ -516,6 +516,9 @@ pub struct UI<A: ConsoleWriter, F: Fn(ForgeConfig) -> Result<A>> {
     messages: Option<MessageQueue>,
     /// Output of the running command, if the command has no terminal
     command_lines: CommandLines,
+    /// Calls that use the terminal and have not ended. Subagents can announce
+    /// several at the same time.
+    terminal_calls: usize,
     image_support: ImageSupport,
     status_support: StatusSupport,
     /// Draws the pictures of the running turn, if the terminal can show them
@@ -843,6 +846,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
             config,
             messages: None,
             command_lines: CommandLines::default(),
+            terminal_calls: 0,
             image_support: ImageSupport::default(),
             status_support: StatusSupport::default(),
             canvas: None,
@@ -5374,6 +5378,15 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         has_messages
     }
 
+    /// Starts the spinner unless a command still uses the terminal, because its
+    /// output would be written over the status line.
+    fn start_spinner_beside_calls(&mut self, message: Option<&str>) -> Result<()> {
+        if self.terminal_calls == 0 {
+            self.spinner.start(message)?;
+        }
+        Ok(())
+    }
+
     /// Prints finished lines of a command above the footer.
     fn show_command_lines(&mut self, lines: &[String]) -> Result<()> {
         if lines.is_empty() {
@@ -5417,6 +5430,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
         frames.set_missed_tick_behavior(MissedTickBehavior::Delay);
         self.deferred.clear();
         self.command_lines = CommandLines::default();
+        self.terminal_calls = 0;
         let mut is_ended = false;
         loop {
             if is_ended {
@@ -5676,12 +5690,16 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 // Stop spinner only for tools that require stdout/stderr
                 // access, or whose question about the permission comes next
                 let is_command = tool_call.requires_stdout();
+                // The announcement after the title belongs to the same call
+                if needs_terminal && !has_title {
+                    self.terminal_calls += 1;
+                }
                 if needs_terminal || (is_command && !has_title && self.config.restricted) {
                     self.spinner.stop(None)?;
                 } else if is_command {
                     self.spinner.start(None)?;
                 } else if has_layout && tool_call.name == ToolKind::FsSearch.name() {
-                    self.spinner.start(Some("Searching"))?;
+                    self.start_spinner_beside_calls(Some("Searching"))?;
                 }
 
                 // Notify orch that the UI has rendered the tool header.
@@ -5695,6 +5713,9 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                 self.show_command_lines(&lines)?;
             }
             ChatResponse::ToolCallEnd(result) => {
+                if ToolCatalog::requires_stdout(&result.name) {
+                    self.terminal_calls = self.terminal_calls.saturating_sub(1);
+                }
                 for value in result.output.values {
                     if let (Some(canvas), ToolValue::Image(image)) = (self.canvas, value) {
                         writer.finish()?;
@@ -5706,7 +5727,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                         }
                     }
                 }
-                self.spinner.start(None)?;
+                self.start_spinner_beside_calls(None)?;
                 if !self.cli.verbose {
                     return Ok(());
                 }
@@ -5719,7 +5740,7 @@ impl<A: API + ConsoleWriter + 'static, F: Fn(ForgeConfig) -> Result<A> + Send + 
                     .is_some_and(|r| r.suppress_errors)
                 {
                     writer.finish()?;
-                    self.spinner.start(Some("Retrying"))?;
+                    self.start_spinner_beside_calls(Some("Retrying"))?;
                     self.show_turn_title(TitleFormat::error(cause.as_str()))?;
                 }
             }
